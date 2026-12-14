@@ -7,7 +7,7 @@ import { lscLock, lscPin } from "./pins.ts";
 /** npm's lockfile for the pinned lemmascript package and every package it pulls in, as pdd-kit ships it. */
 export const lscLockFile = fileURLToPath(new URL("./lsc-lock.json", import.meta.url));
 
-/** Its name in a project's trust gate folder (.github/pdd-kit/), beside the trust gate, where CI installs lsc from it. */
+/** Its name in a project's trust gate folder (.github/pdd-kit/), beside the trust gate, where CI checks it against the pin. */
 export const lscLockName = "lemmascript-lock.json";
 
 /** The package.json the lockfile belongs to: lemmascript at the pin, and nothing else. */
@@ -20,7 +20,7 @@ export const lscRootPackage = `${JSON.stringify({ name: "pdd-kit-lsc", private: 
  * makes, so `npm ci` there installs exactly that tree. It exits 1, naming the file, when the hash differs or the file
  * can't be read.
  */
-export const lscLockScript = [
+export const lscLockCheck = [
   'const { createHash } = require("node:crypto");',
   'const { mkdirSync, writeFileSync } = require("node:fs");',
   'const { join } = require("node:path");',
@@ -33,6 +33,10 @@ export const lscLockScript = [
   'text = bytes.toString("utf8").replace(/\\r\\n/g, "\\n");',
   'const sha = createHash("sha256").update(text).digest("hex");',
   `if (sha !== ${JSON.stringify(lscLock.sha256)}) { process.stderr.write(lock + " has SHA-256 " + sha + ", not ${lscLock.sha256}, the lockfile pdd-kit pins for lemmascript ${lscPin.version}, so nothing was installed" + again + "\\n"); process.exit(1); }`,
+].join("\n");
+
+export const lscLockScript = [
+  lscLockCheck,
   "mkdirSync(folder, { recursive: true });",
   'writeFileSync(join(folder, "package-lock.json"), text);',
   `writeFileSync(join(folder, "package.json"), ${JSON.stringify(lscRootPackage)});`,

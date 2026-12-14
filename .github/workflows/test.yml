@@ -605,7 +605,7 @@ jobs:
 
   # On a Linux whose C library is musl, in Alpine containers on x64 and arm64: each verifier whose pinned tools have no
   # musl build stops at its first install step and in pdd-kit's own installs, with no network at all, naming the
-  # platforms it has; lsc and the TLA+ tools, which have none to need, still install with the network. Without the
+  # platforms it has. The independent lsc bootstrap still installs with the network. Without the
   # native module, an install stops and says how to build it.
   musl:
     name: musl installs (Alpine, ${{ matrix.os }})
@@ -672,8 +672,8 @@ jobs:
       - name: Stop each verifier with no musl build before it downloads anything, with no network
         run: docker run --rm --network none -v "$PWD:/repo" -w /repo "$IMAGE" node --test --test-force-exit packages/core/test/musl-installs.test.ts
 
-      - name: Install lsc and the TLA+ tools on musl, with the network
-        run: docker run --rm -e PDD_KIT_MUSL_NETWORK=1 -v "$PWD:/repo" -w /repo "$IMAGE" sh -c 'apk add --no-cache curl && node --test --test-force-exit --test-name-pattern "lsc and the TLA" packages/core/test/musl-installs.test.ts'
+      - name: Bootstrap lsc on musl, with the network
+        run: docker run --rm -e PDD_KIT_MUSL_NETWORK=1 -v "$PWD:/repo" -w /repo "$IMAGE" sh -c 'apk add --no-cache curl && node --test --test-force-exit --test-name-pattern "the independent lsc bootstrap" packages/core/test/musl-installs.test.ts'
 
       - name: Without the native module, an install stops and says how to build it, with no network
         run: |
@@ -1068,12 +1068,26 @@ jobs:
           ELAN_HOME="$elan_home"
           export ELAN_HOME
           if [ -n "$windows" ]; then elan_dir="$(system_run cygpath -u "$ELAN_HOME")"; else elan_dir="$ELAN_HOME"; fi
-          lean_home="$elan_dir/toolchains/leanprover--lean4---v4.34.0"
+          lean_home="$elan_dir/toolchains/"'\''leanprover--lean4---v4.34.0'\''
           lean_bin="$lean_home/bin"
           if [ -n "$windows" ]; then exe=.exe; else exe=; fi
+          if ! { [ -f "$lean_bin/lake$exe" ] && [ -x "$lean_bin/lake$exe" ] && [ -f "$lean_bin/lean$exe" ] && [ -x "$lean_bin/lean$exe" ]; }; then
+            managed="$(node -e '\''const { resolve, join, delimiter } = require("node:path");
+          const version = process.argv[1];
+          const home = resolve((process.env.PDD_KIT_TOOLS_HOME ?? "").trim() || join(require("node:os").homedir(), ".pdd-kit", "tools"), "lean", version);
+          const build = JSON.parse(require("node:fs").readFileSync(join(home, "pdd-kit-build.json"), "utf8"));
+          const platform = process.platform === "win32" ? "win32-x64" : process.platform + "-" + process.arch;
+          if (build.tool === "lean" && build.version === version && build.platform === platform && !home.includes(delimiter) && !/[\x00-\x1f\x7f]/.test(home)) process.stdout.write(home);'\'' -- '\''4.34.0'\'' 2>/dev/null)" || managed=
+            if [ -n "$managed" ]; then
+              ELAN_HOME="$managed"
+              if [ -n "$windows" ]; then elan_dir="$(system_run cygpath -u "$ELAN_HOME")"; else elan_dir="$ELAN_HOME"; fi
+              lean_home="$elan_dir/toolchains/"'\''leanprover--lean4---v4.34.0'\''
+              lean_bin="$lean_home/bin"
+            fi
+          fi
           LAKE="$lean_bin/lake$exe"
           LEAN="$lean_bin/lean$exe"
-          { [ -f "$LAKE" ] && [ -x "$LAKE" ] && [ -f "$LEAN" ] && [ -x "$LEAN" ]; } || { printf '\''%s\n'\'' "Lean 4.34.0 isn'\''t where elan finds it ($lean_home), so elan didn'\''t run and downloaded nothing: install it with PDD Kit'\''s pinned Lean install first" >&2; exit 1; }
+          { [ -f "$LAKE" ] && [ -x "$LAKE" ] && [ -f "$LEAN" ] && [ -x "$LEAN" ]; } || { printf '\''%s%s%s\n'\'' '\''Lean 4.34.0 isn'\''\'\'''\''t where elan finds it ('\'' "$lean_home" '\''), so elan didn'\''\'\'''\''t run and downloaded nothing: install it with PDD Kit'\''\'\'''\''s pinned Lean install first'\'' >&2; exit 1; }
           spelling_names="$(LC_ALL=C system_run awk '\''BEGIN { for (name in ENVIRON) print name }'\'')" || { printf '\''%s\n'\'' "the environment'\''s variable names can'\''t be read, so elan didn'\''t run and downloaded nothing" >&2; exit 1; }; spelling_status=0; spelled="$(printf '\''%s\n'\'' "$spelling_names" | LC_ALL=C system_run grep -ixE '\''ELAN_TOOLCHAIN|LAKE_OVERRIDE_LEAN|LEAN|LEAN_SYSROOT|LAKE_HOME|ELAN|LEAN_CC|LEAN_AR|CURL'\'')" || spelling_status=$?; [ "$spelling_status" -le 1 ] || { printf '\''%s\n'\'' "the environment'\''s variable names can'\''t be read, so elan didn'\''t run and downloaded nothing" >&2; exit 1; }; for name in $spelled; do unset "$name"; done
           LAKE_OVERRIDE_LEAN=false
           LEAN="$lean_bin/lean$exe"
@@ -1082,7 +1096,7 @@ jobs:
           export LAKE_OVERRIDE_LEAN LEAN LEAN_SYSROOT ELAN
           PATH="$lean_bin:$PATH"
           export PATH
-          ELAN_TOOLCHAIN=leanprover/lean4:v4.34.0
+          ELAN_TOOLCHAIN='\''leanprover/lean4:v4.34.0'\''
           export ELAN_TOOLCHAIN
           lake_package() {
             top="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
@@ -1206,12 +1220,26 @@ jobs:
           ELAN_HOME="$elan_home"
           export ELAN_HOME
           if [ -n "$windows" ]; then elan_dir="$(system_run cygpath -u "$ELAN_HOME")"; else elan_dir="$ELAN_HOME"; fi
-          lean_home="$elan_dir/toolchains/leanprover--lean4---v4.34.0"
+          lean_home="$elan_dir/toolchains/"'\''leanprover--lean4---v4.34.0'\''
           lean_bin="$lean_home/bin"
           if [ -n "$windows" ]; then exe=.exe; else exe=; fi
+          if ! { [ -f "$lean_bin/lake$exe" ] && [ -x "$lean_bin/lake$exe" ] && [ -f "$lean_bin/lean$exe" ] && [ -x "$lean_bin/lean$exe" ]; }; then
+            managed="$(node -e '\''const { resolve, join, delimiter } = require("node:path");
+          const version = process.argv[1];
+          const home = resolve((process.env.PDD_KIT_TOOLS_HOME ?? "").trim() || join(require("node:os").homedir(), ".pdd-kit", "tools"), "lean", version);
+          const build = JSON.parse(require("node:fs").readFileSync(join(home, "pdd-kit-build.json"), "utf8"));
+          const platform = process.platform === "win32" ? "win32-x64" : process.platform + "-" + process.arch;
+          if (build.tool === "lean" && build.version === version && build.platform === platform && !home.includes(delimiter) && !/[\x00-\x1f\x7f]/.test(home)) process.stdout.write(home);'\'' -- '\''4.34.0'\'' 2>/dev/null)" || managed=
+            if [ -n "$managed" ]; then
+              ELAN_HOME="$managed"
+              if [ -n "$windows" ]; then elan_dir="$(system_run cygpath -u "$ELAN_HOME")"; else elan_dir="$ELAN_HOME"; fi
+              lean_home="$elan_dir/toolchains/"'\''leanprover--lean4---v4.34.0'\''
+              lean_bin="$lean_home/bin"
+            fi
+          fi
           LAKE="$lean_bin/lake$exe"
           LEAN="$lean_bin/lean$exe"
-          { [ -f "$LAKE" ] && [ -x "$LAKE" ] && [ -f "$LEAN" ] && [ -x "$LEAN" ]; } || { printf '\''%s\n'\'' "Lean 4.34.0 isn'\''t where elan finds it ($lean_home), so elan didn'\''t run and downloaded nothing: install it with PDD Kit'\''s pinned Lean install first" >&2; exit 1; }
+          { [ -f "$LAKE" ] && [ -x "$LAKE" ] && [ -f "$LEAN" ] && [ -x "$LEAN" ]; } || { printf '\''%s%s%s\n'\'' '\''Lean 4.34.0 isn'\''\'\'''\''t where elan finds it ('\'' "$lean_home" '\''), so elan didn'\''\'\'''\''t run and downloaded nothing: install it with PDD Kit'\''\'\'''\''s pinned Lean install first'\'' >&2; exit 1; }
           spelling_names="$(LC_ALL=C system_run awk '\''BEGIN { for (name in ENVIRON) print name }'\'')" || { printf '\''%s\n'\'' "the environment'\''s variable names can'\''t be read, so elan didn'\''t run and downloaded nothing" >&2; exit 1; }; spelling_status=0; spelled="$(printf '\''%s\n'\'' "$spelling_names" | LC_ALL=C system_run grep -ixE '\''ELAN_TOOLCHAIN|LAKE_OVERRIDE_LEAN|LEAN|LEAN_SYSROOT|LAKE_HOME|ELAN|LEAN_CC|LEAN_AR|CURL'\'')" || spelling_status=$?; [ "$spelling_status" -le 1 ] || { printf '\''%s\n'\'' "the environment'\''s variable names can'\''t be read, so elan didn'\''t run and downloaded nothing" >&2; exit 1; }; for name in $spelled; do unset "$name"; done
           LAKE_OVERRIDE_LEAN=false
           LEAN="$lean_bin/lean$exe"
@@ -1220,7 +1248,7 @@ jobs:
           export LAKE_OVERRIDE_LEAN LEAN LEAN_SYSROOT ELAN
           PATH="$lean_bin:$PATH"
           export PATH
-          ELAN_TOOLCHAIN=leanprover/lean4:v4.34.0
+          ELAN_TOOLCHAIN='\''leanprover/lean4:v4.34.0'\''
           export ELAN_TOOLCHAIN
           lake_package() {
             top="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
@@ -1541,6 +1569,8 @@ jobs:
       - name: 'Run TLC on every configuration in models/tla'
         run: |
           sh -c 'set -u
+          jre="${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/"'\''temurin-jre'\''/'\''21.0.13.1+2'\''
+          if [ -x "$jre/bin/java" ]; then java() { "$jre/bin/java" "$@"; }; fi
           jar="${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/tla2tools/1.7.4/tla2tools.jar"
           [ -f "$jar" ] || { echo "No tla2tools.jar 1.7.4 at $jar: run the TLA+ backend'\''s install command first." >&2; exit 1; }
           made=$(mktemp -d "${TMPDIR:-/tmp}/pdd-kit-tlc.XXXXXX") || { echo "No scratch folder could be made for TLC, so it didn'\''t run." >&2; exit 1; }

@@ -517,6 +517,18 @@ lean_lib UnzipRules where
   srcDir := "src/backends"
   roots := #[`«unzip-rules.types», `«unzip-rules.def», `«unzip-rules.proof», `«unzip-rules.test.types», `«unzip-rules.test.def», `«unzip-rules.test.proof»]
 
+-- src/backends/verifier-access-rules.ts and its tests
+lean_lib VerifierAccessRules where
+  srcDir := "src/backends"
+  roots := #[`«verifier-access-rules.types», `«verifier-access-rules.def», `«verifier-access-rules.proof»,
+    `«verifier-access-rules.test.types», `«verifier-access-rules.test.def», `«verifier-access-rules.test.proof»]
+
+-- src/backends/verifier-selection-rules.ts and its tests
+lean_lib VerifierSelectionRules where
+  srcDir := "src/backends"
+  roots := #[`«verifier-selection-rules.types», `«verifier-selection-rules.def», `«verifier-selection-rules.proof»,
+    `«verifier-selection-rules.test.types», `«verifier-selection-rules.test.def», `«verifier-selection-rules.test.proof»]
+
 -- src/backends/verus/backend-rules.ts and its tests
 lean_lib VerusBackendRules where
   srcDir := "src/backends/verus"

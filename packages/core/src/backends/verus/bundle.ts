@@ -1,56 +1,28 @@
-import { accessSync, constants, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { onPath, platformOf, toolsHome, type ArtifactTable, type PinnedTool } from "../install.ts";
-import { requirePinnedRustup, rustupInstallLines } from "../rustup.ts";
-import { nameVerusZ3, verusBundleName, verusInstallLines, verusPlatforms } from "./account.ts";
-import { checkoutsOf, pathEntries } from "./environment.ts";
+import { onPath, pinnedToolHome, platformOf, toolsHome } from "../install.ts";
+import { verifierTool } from "../verifier-archives.ts";
+import { archivedRust, nameVerusZ3, rustToolchainReady, verusBundleName, verusInstallLines } from "./account.ts";
+import { bundleVersion, checkoutsOf, pathEntries } from "./environment.ts";
+import { programOnPath } from "../path-program.ts";
 import type { Command } from "../types.ts";
-import { verusRelease } from "./release.ts";
+import { verusRelease, verusRust } from "./release.ts";
+import { tripleOf } from "./toolset-rules.ts";
 
-/**
- * The release bundle of the pinned Verus release for the machine the command runs on, as CI and pdd-setup install it:
- * into pdd-kit's tools folder (`${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/verus/<version>/.verus/verus-<bundle>`, such
- * as `verus-x86-linux`), outside the checkout, where {@link verusTool} installs it and the trust account trusts it; never
- * into the project, whose programs the account never runs. The zip's SHA-256 is checked against the pin before anything
- * is unpacked, in a folder of its own (see verusInstallLines). VERUS_RELEASES_URL names a mirror in GitHub's layout.
- */
 export const verusBundle: Command = { argv: ["sh", "-c", verusInstallLines(verusRelease).join("\n")] };
-
-/**
- * The same install, as setup runs it on the machine pdd-kit runs on: the bundle of Node's own platform, which the ready
- * check and the trust account look for, even where Node runs emulated (x64 on an ARM64 machine) and uname names another.
- */
-export const verusBundleHere: Command = { argv: ["sh", "-c", verusInstallLines(verusRelease, platformOf()).join("\n")], lock: { tool: "verus", version: verusRelease.version } };
-
-/**
- * The Verus release's bundle for each platform it is pinned on, as pdd-kit installs it for itself (see pinnedToolHome):
- * each zip from the release's own downloads, or the mirror VERUS_RELEASES_URL names in GitHub's layout, its SHA-256
- * checked before it is unpacked into `.verus`.
- */
-export const verusArtifacts = (): ArtifactTable => ({
-  base: `${process.env.VERUS_RELEASES_URL || "https://github.com/verus-lang/verus/releases/download"}/release/${verusRelease.version}/`,
-  files: Object.fromEntries(verusPlatforms(verusRelease).map(platform => {
-    const [system, arch] = platform.split("-");
-    return [platform, { file: `verus-${verusRelease.version}-${verusBundleName(system, arch)}.zip`, sha256: (verusRelease.sha256 as Record<string, string>)[platform]!, into: ".verus" }];
-  })),
-});
-
-/** The Rust toolchain the unpacked bundle's version.json names, installed with rustup (and rustup first when it is missing); nothing when it names none. */
-export const verusBundleToolchain: Command = { argv: ["sh", "-c", [
-  "set -eu",
-  `t="$(sed -n 's/.*"toolchain": *"\\([^ "]*\\).*/\\1/p' .verus/verus-${verusBundleName()}/version.json)"`,
-  '[ -n "$t" ] || exit 0',
-  ...rustupInstallLines("rustup", "none"),
-  '"$(command -v rustup || echo "${CARGO_HOME:-$HOME/.cargo}/bin/rustup")" toolchain install "$t" --profile minimal',
-].join("\n")] };
 
 /**
  * Puts the Verus release bundle in `folder` first on this process's PATH, so the sessions and commands it starts later
  * run it, with its Z3 named for them (see nameVerusZ3), so that `cargo verus` finds a crate nothing changed in fresh.
  */
 export function useVerus(folder: string): void {
+  const rust = archivedRust(join(toolsHome(), "rust", verusRust.version), verusToolchain);
+  if (rust) {
+    onPath(rust.bin);
+    Object.assign(process.env, rust.env);
+  }
   onPath(folder);
   nameVerusZ3(folder);
 }
@@ -114,15 +86,30 @@ export function installedPinnedVerus(project: string, env: NodeJS.ProcessEnv = p
 }
 
 /** The pinned Verus as pdd-kit installs it for itself: the release bundle and the Rust toolchain it names. */
-export const verusTool: PinnedTool = {
-  tool: "verus",
-  version: verusRelease.version,
-  installed: async dir => isPinnedVerus(bundledVerus(dir)),
-  artifacts: () => verusArtifacts(),
-  install: () => {
-    requirePinnedRustup("verus", verusRelease.version, "rustup");
-    return [verusBundleToolchain];
-  },
-  hosts: ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "static.rust-lang.org"],
-  relocatable: true,
-};
+export const verusTool = verifierTool("verus", verusRelease.version, async dir => {
+  const binary = bundledVerus(dir);
+  const folder = dirname(binary);
+  return isPinnedVerusSync(binary) && bundleVersion(folder)?.toolchain.split(" ")[0] === verusToolchain
+    && ["z3", "cargo-verus", "rust_verify"].every(name => programOnPath(name, { PATH: folder }) !== undefined);
+}, async dir => isPinnedVerusSync(bundledVerus(dir)));
+
+export const verusToolchain = `${verusRust.version}-${tripleOf(platformOf())}`;
+export const rustTool = verifierTool("rust", verusRust.version, async dir => archivedRust(dir, verusToolchain) !== undefined);
+
+export async function resolveVerus(signal: AbortSignal, existing?: string): Promise<string> {
+  const home = join(toolsHome(), verusTool.tool, verusTool.version);
+  const managed = existing === undefined || existing === dirname(bundledVerus(home));
+  const folder = managed ? dirname(bundledVerus(await pinnedToolHome(verusTool, signal))) : existing;
+  const archive = managed && existsSync(join(home, "pdd-kit-build.json"));
+  if (archive || existing === undefined || bundleVersion(folder)?.toolchain.split(" ")[0] === verusToolchain) {
+    const legacy = !archive && programOnPath("rustup") && programOnPath("cargo") && rustToolchainReady(process.env.RUSTUP_HOME || join(homedir(), ".rustup"), verusToolchain);
+    if (!legacy) await pinnedToolHome(rustTool, signal);
+  }
+  return folder;
+}
+
+export async function installVerus(signal: AbortSignal, existing?: string): Promise<string> {
+  const folder = await resolveVerus(signal, existing);
+  useVerus(folder);
+  return folder;
+}

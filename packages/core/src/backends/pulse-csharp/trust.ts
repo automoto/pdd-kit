@@ -45,7 +45,7 @@ import { commandProgram, notOnPath, spawnProgram } from "../../program-launch.ts
 import { TrustLedger } from "../../trust/ledger.ts";
 import { matchTrusted, readSourceText, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } from "./dotnet.ts";
-import { sdkGlobalJson } from "./setup.ts";
+import { palcsPaths, sdkGlobalJson } from "./setup.ts";
 import { printedPath, printedTail, printedText } from "../../workflows/lib/printed-path.ts";
 
 /** The attributes whose every use is trust pal-csharp takes, each of which needs its TRUSTED comment. */
@@ -55,7 +55,7 @@ export const trustedAttributes: readonly string[] = ["PulseBody", "IncludePulse"
 export const palcsIrFile = "palcs.ir";
 
 /** palcs's build folder in a pal-csharp checkout, which holds the compiler, its annotations and the Roslyn it binds with. */
-export const palcsBin = (home: string) => join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0");
+export const palcsBin = (home: string) => dirname(palcsPaths(home).palcsDll);
 
 /**
  * The program that reads, from the compilation palcs makes of the given files, every attribute the compiler binds to a

@@ -20,11 +20,10 @@ spec written before that is a guess someone has to undo; and it wires no CI work
 
 Do setup inline and without asking: a request that needs formal verification already authorizes
 installing what the backend needs. Never use `sudo` or a system package manager; when something needs
-one, report the exact command for the user to run as a blocker. Some install commands that
-`knowledge` prints use one themselves, and say so before they do: on macOS, the `pulse-csharp`
-install that builds F\* from source first installs the Homebrew packages that the build needs and
-that are missing. When there is no Homebrew, it stops and prints the commands to run. Report those
-commands as a blocker. Preserve the host's working toolchain,
+one, report the exact command for the user to run as a blocker. `pdd-kit tool <backend> install` reuses
+installed tools and downloads missing verifier archives from the pinned GitHub release. If `gh` isn't
+signed in or the account can't read the release, stop and report the tool, version, host and error.
+Leave signing in to the user. Don't build a substitute or change the pin. Preserve the host's working toolchain,
 existing behavior and unrelated changes. Don't commit, publish, launch, deploy or touch production
 unless asked. Setup is complete only when the backend's real check command exits 0 on real code;
 tests, `--version` and a successful binding build don't count.
@@ -36,7 +35,8 @@ Each unit goes to the backend `pdd-plan` chose for it. For each backend in scope
 skills to load, the tools it installs, its ready check, its check and prove commands, its folder
 layout, and what its CI installs and runs. Load those skills, run the ready check, and when it fails
 run the install commands in order and the ready check again. Use the versions pdd-kit installs, never
-ones from a guide or memory.
+ones from a guide or memory. For LemmaScript, run `pdd-kit tool lemmascript install` again after writing
+the lakefile, so the package can find its prebuilt dependencies.
 
 Record setup for the person (`pdd-kit-manual`, Show the person where the run is): before the installs,
 `pdd-kit tool progress record --setup <backend> setup.install`; while you connect the code in steps 2 and 3,

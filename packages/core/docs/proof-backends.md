@@ -72,7 +72,7 @@ Every backend has `mutate`, `differential`, and `spec-quality` (see [Spec qualit
 | **LemmaScript** | `report FILE [--axioms]` | Runs `lsc` on a TypeScript file, and reports its specs, warnings, drift, and soundness checks. `--axioms` also runs Lean's axiom audit on the built modules beside the file. |
 | **Pulse for C** | `survey` | Lists the C constructs that PAL cannot verify in place. |
 | **Pulse for C** | `report` | Runs PAL and F\* on C files, and reports the diagnostics, the verification status, and escapes. |
-| **Pulse for C** | `toolchain` | Finds the `fstar.exe` on your `PATH`. Then it checks that F\*, and the KaRaMeL and Z3 in that F\* install, match their pinned SHA-256 checksums. |
+| **Pulse for C** | `toolchain` | Finds the pinned F* installation in the tools folder or on `PATH`. Then it checks that F\*, and the KaRaMeL and Z3 in that F\* install, match their pinned SHA-256 checksums. |
 | **Pulse for C#** | `report` | Runs `palcs` and F\* on C# files, and reports the diagnostics, the verification status, and escapes. |
 | **Pulse for C#** | `il` | Checks the compiled C# for `PalLang` calls left in production code, and for `.csproj` files that define `PAL` in a Release or Debug build. |
 | **TLA+** | `tlc SPEC_FILE` | Runs the TLC model checker, and gives one outcome: `PASS`, `COUNTEREXAMPLE` with its trace, `UNCHECKED`, or `ERROR`. `UNCHECKED` means that TLC did not check every state, for example after a timeout or a depth bound. |
@@ -140,45 +140,15 @@ To add the proof to CI, ask your agent: "Ship the proof, and add it to CI." Its 
 2. Run `pdd-kit tool BACKEND knowledge`. Its CI section lists the install steps for the pinned tools, then the steps that check the proof.
 3. Add each of those steps to your CI job, in order. Each step must fail the job on a non-zero exit.
 
-The CI job does not run PDD Kit, so it does not need PDD Kit's Node.js 24.20 or later. It needs Node.js 18 or later, for `trust-gate.mjs`. For Verus, it also needs Cargo, and on Linux, glibc 2.38 or later.
+Install PDD Kit on the runner first and put `pdd-kit` on `PATH`. The install step runs `pdd-kit tool BACKEND install`. For downloads, GitHub CLI (`gh`) must be signed in to github.com with read access to `githubnext/pdd-kit`. A token for a different repository may not have that access. Never expose credentials to untrusted code.
 
-The check step runs the proof tool and then the gate, so a broken proof fails the build. For Verus, the knowledge output starts its CI section like this:
+The proof steps run the pinned tools and the committed gate. A broken proof fails the build. For example, on a runner with PDD Kit installed, a Verus job starts with:
 
-```text
-CI, so the project's CI fails when the proof breaks, before anything is published or deployed. ...
-Then each of these, failing the job on a non-zero exit:
-- For every crate with [package.metadata.verus], verify it and run the committed .github/pdd-kit/trust-gate.mjs verus ...
+```sh
+pdd-kit tool verus install
 ```
 
-<details>
-<summary>A sample GitHub Actions job for Verus</summary>
-
-The job runs on a runner with glibc 2.38 or later, such as GitHub's Ubuntu 24.04 runner. The steps install the pinned tools and run the committed gate, so the runner needs Node.js 18 or later, for `trust-gate.mjs`, and not PDD Kit. Each `run` value is a step that `pdd-kit tool verus knowledge` prints:
-
-```yaml
-name: Proof
-on: [push, pull_request]
-jobs:
-  proof:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - name: Install rustup, where the runner has none
-        run: INSTALL_RUSTUP_STEP
-      - name: Install the Rust channel that Verus names
-        run: INSTALL_RUST_STEP
-      - name: Install the pinned Verus release
-        run: INSTALL_VERUS_STEP
-      - name: Verify every crate, and run the trust gate
-        run: CHECK_STEP
-```
-
-Replace `INSTALL_RUSTUP_STEP`, `INSTALL_RUST_STEP`, `INSTALL_VERUS_STEP`, and `CHECK_STEP` with the four commands in the CI section of the knowledge output, in that order. Write a command that has several lines as a YAML block, `run: |`. After you update PDD Kit, print the steps again, because the pinned versions in them can change.
-
-</details>
+Then run the check step from `pdd-kit tool verus knowledge` to verify every crate and run the committed gate. Write a command that has several lines as a YAML block, `run: |`. After updating PDD Kit, print the steps again because the pins and checks can change.
 
 TLA+ has no trust gate. Its CI steps run TLC on every configuration in `models/tla`, and fail on a violation, an error, or an unchecked result.
 
@@ -331,10 +301,12 @@ Several plans can prove one crate in parallel, each on its own branch. First, wh
 
 ## Where the proof tools install
 
-PDD Kit installs each pinned proof tool the first time a request needs it, and checks it against its pin:
+PDD Kit reuses installed tools and installs missing verifiers on demand. To prepare a backend in advance, run `pdd-kit tool BACKEND install` in your project, then `pdd-kit tool BACKEND ready`. Downloads use GitHub CLI (`gh`) signed in to github.com with read access to `githubnext/pdd-kit`. Each archive comes from the release pinned by PDD Kit and must match its SHA-256 before it is unpacked. If a download or a platform check fails, PDD Kit stops rather than choosing another build.
 
 - **Tools folder:** `~/.pdd-kit/tools/<tool>/<version>/`. To use another folder, set `PDD_KIT_TOOLS_HOME`.
 - **LemmaScript's `lsc`:** PDD Kit runs only the copy in its tools folder, and so does the committed trust gate. An `lsc` on your `PATH` is ignored, even one at the pinned version. On Windows, `pdd-kit tool lemmascript report` skips claimcheck, because its own `lsc extract` cannot be pinned to that copy.
-- **PAL and `palcs` checkouts:** PDD Kit selects the checkout that `PDD_KIT_PAL_HOME` or `PDD_KIT_PALCS_HOME` names. Without the variable, it selects the one in `.pdd-kit/vendor/` in your project, which setup can make. If that checkout is not built at the pinned commit, PDD Kit installs one in the tools folder.
+- **Lean and Lake:** After adding a lakefile that requires `.pdd-kit/vendor/LemmaScript`, run `pdd-kit tool lemmascript install` to configure the prebuilt packages. Leave `.lake/package-overrides.json` on this machine.
+- **PAL and pal-csharp:** A checkout built at the pinned commit, in `.pdd-kit/vendor/` or named by `PDD_KIT_PAL_HOME` or `PDD_KIT_PALCS_HOME`, can still be used. Otherwise the tools folder holds the binaries. C# setup installs the annotations assembly in the project and gets the pinned .NET SDK separately from Microsoft.
+- **TLA+:** A fresh install includes Java and TLC. Apalache installs when first used.
 - **Offline:** To work offline, set `ATOMIC_OFFLINE=1` or `PI_OFFLINE=1`. PDD Kit then downloads nothing, and stops if a tool is missing. An empty value, `0`, `false`, `no`, or `off` leaves offline mode off.
 - **Source:** To read a tool's source at the exact pinned version, run `pdd-kit tool BACKEND source`.

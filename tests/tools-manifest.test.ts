@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { crc32 } from "node:zlib";
 
 import { temporary } from "../packages/core/test/support/hermetic.ts";
@@ -72,6 +73,29 @@ function run(builds: Record<string, unknown>[], extra: Record<string, string>, i
   const read = (name: string) => { try { return readFileSync(join(dist, name), "utf8"); } catch { return undefined; } };
   return { status: result.status, stderr: result.stderr, sums: read("SHA256SUMS"), manifest: read("tools-manifest.json") };
 }
+
+test("pin-archives checks the manifest digest before emitting only the release and archive pins", async () => {
+  const build = { tool: "demo", version: "1", platform: "win32-x64" };
+  const result = run([build], {}, { tools: [{ ...build, platforms: [build.platform], aliases: { "win32-arm64": build.platform } }] }, tag, commit);
+  assert.ok(result.manifest, result.stderr);
+  const dir = temporary("pdd-kit-verifier-pins-");
+  const file = join(dir, "tools-manifest.json");
+  writeFileSync(file, result.manifest);
+  const generate = (sha: string) => spawnSync(process.execPath, [join(repo, "scripts/tools/pin-archives.mjs"), file, sha], { encoding: "utf8" });
+  const wrong = generate("0".repeat(64));
+  assert.notEqual(wrong.status, 0);
+  assert.match(wrong.stderr, /Manifest SHA-256/);
+  assert.equal(wrong.stdout, "");
+  const sha256 = createHash("sha256").update(result.manifest).digest("hex");
+  const generated = generate(sha256);
+  assert.equal(generated.status, 0, generated.stderr);
+  const module = join(dir, "verifier-pins.ts");
+  writeFileSync(module, generated.stdout);
+  const { verifierRelease, verifierPins } = await import(pathToFileURL(module).href);
+  assert.deepEqual(verifierRelease, { tag, commit, sha256 });
+  const archive = { ...build, file: "demo-1-win32-x64.zip", sha256: result.sums!.slice(0, 64) };
+  assert.deepEqual(verifierPins, [{ ...archive, platform: "win32-arm64", alias: build.platform }, archive]);
+});
 
 const lean = (platform: string) => ({ tool: "lean", version: "4.1", platform });
 const inventory = { tools: [{ tool: "lean", version: "4.1", platforms: ["linux-x64", "win32-x64"], aliases: { "win32-arm64": "win32-x64" } }, { tool: "tla2tools", version: "1.8", platforms: null }], sources: [] };

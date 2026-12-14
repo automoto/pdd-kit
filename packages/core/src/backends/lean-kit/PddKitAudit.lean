@@ -114,8 +114,9 @@ def main (args : List String) : IO UInt32 := do
   let env ← importModules (moduleArgs.map fun module => { module := module.toName }) {}
   let defaultRoot := (← IO.currentDir) / ".lake" / "build"
   let rootDirs := if rootArgs.isEmpty then #[defaultRoot] else rootArgs.map System.FilePath.mk
-  let buildRoots ← rootDirs.mapM fun dir => return (← IO.FS.realPath dir).toString ++ "/"
-  let toolchain := (← IO.FS.realPath ((← findSysroot) / "lib" / "lean")).toString ++ "/"
+  let separator := System.FilePath.pathSeparator.toString
+  let buildRoots ← rootDirs.mapM fun dir => return (← IO.FS.realPath dir).normalize.toString ++ separator
+  let toolchain := (← IO.FS.realPath ((← findSysroot) / "lib" / "lean")).normalize.toString ++ separator
   let audited (olean : System.FilePath) :=
     if allPackages then !olean.toString.startsWith toolchain else buildRoots.any (olean.toString.startsWith ·)
   let mut project : NameSet := {}
@@ -123,7 +124,7 @@ def main (args : List String) : IO UInt32 := do
   let mut toolchainModules : Array Name := #[]
   for h : index in [0:env.header.moduleNames.size] do
     let module := env.header.moduleNames[index]
-    let olean ← IO.FS.realPath (← findOLean module)
+    let olean := (← IO.FS.realPath (← findOLean module)).normalize
     if olean.toString.startsWith toolchain then toolchainModules := toolchainModules.push module
     if audited olean then
       IO.println (Json.compress (Json.mkObj [("module", toJson module)]))

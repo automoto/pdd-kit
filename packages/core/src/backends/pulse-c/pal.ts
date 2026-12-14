@@ -1,30 +1,46 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { access } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { processFailure, runProcess, shellQuote } from "../../workflows/lib/processes.ts";
 import { programOnPath } from "../path-program.ts";
+import { isBuiltCheckout, toolsHome } from "../install.ts";
 import type { ToolPin, Unit } from "../types.ts";
 import { printedPath, printedText } from "../../workflows/lib/printed-path.ts";
 
 /** PAL at the commit the backend pins; it has no releases, only nightly tags. */
 export const palPin = { tool: "pal", version: "5bff9b42a0fce69d8b991746b64f40ce8830725f", source: "https://github.com/FStarLang/pal" } as const satisfies ToolPin;
 
-/** Where pdd-setup checks PAL out and builds it, under the project: git-ignored, like every pinned checkout pdd-kit vendors. */
 export const palCheckout = ".pdd-kit/vendor/pal";
 
-/** The PAL checkout to use: PDD_KIT_PAL_HOME when set, else the one pdd-setup makes in the project. */
-export const palHome = (cwd: string, env: NodeJS.ProcessEnv = process.env) => resolve(cwd, env.PDD_KIT_PAL_HOME || palCheckout);
+const managedPal = (env: NodeJS.ProcessEnv) => resolve(toolsHome(env), palPin.tool, palPin.version);
 
-/** The pieces of a PAL checkout the commands use: `cargo build`'s `pal`, the annotation header, and the Palow library with its checked files. */
-export const palPaths = (home: string) => ({
-    pal: join(home, "target", "debug", "pal"),
-    header: join(home, "test", "pal.h"),
-    library: join(home, "pulse"),
-    libraryCache: join(home, "pulse", "_cache"),
-});
+export function externalPalArchive(cwd: string, env: NodeJS.ProcessEnv = process.env) {
+    if (!env.PDD_KIT_PAL_HOME) return;
+    const home = resolve(cwd, env.PDD_KIT_PAL_HOME);
+    if (home !== managedPal(env) && existsSync(join(home, "pdd-kit-build.json"))) return home;
+}
+
+export function palHome(cwd: string, env: NodeJS.ProcessEnv = process.env) {
+    const archive = externalPalArchive(cwd, env);
+    if (archive) return archive;
+    const checkout = resolve(cwd, env.PDD_KIT_PAL_HOME || palCheckout);
+    const managed = managedPal(env);
+    if (checkout === managed || !existsSync(managed)) return checkout;
+    return isBuiltCheckout(checkout, palPin.version, join(checkout, "target", "debug", "pal")) ? checkout : managed;
+}
+
+export function palPaths(home: string) {
+    const packaged = existsSync(join(home, "pdd-kit-build.json"));
+    return {
+        pal: packaged ? join(home, "bin", process.platform === "win32" ? "pal.exe" : "pal") : join(home, "target", "debug", "pal"),
+        header: join(home, packaged ? "include" : "test", "pal.h"),
+        library: join(home, "pulse"),
+        libraryCache: join(home, "pulse", "_cache"),
+    };
+}
 
 /** One diagnostic PAL wrote to diagnostics.json, in LSP's shape: `severity` 1 is an error. */
 export interface PalDiagnostic { file: string; line: number; column: number; severity: number; message: string }
@@ -149,7 +165,7 @@ export async function survey(files: readonly string[], cwd: string, signal: Abor
     const home = palHome(cwd);
     const { pal } = palPaths(home);
     if (!files.length) return { lines: [], passErrors: [], problems: ["no .c file for PAL to translate"], command: "", setUp: true };
-    if (!await access(pal).then(() => true, () => false)) return { lines: [], passErrors: [], problems: [`PAL isn't built at ${pal}: run pdd-setup, which clones PAL at ${palPin.version} and builds it`], command: "", setUp: false };
+    if (!await access(pal).then(() => true, () => false)) return { lines: [], passErrors: [], problems: [`PAL isn't built at ${pal}: run pdd-setup, which installs PAL at ${palPin.version}`], command: "", setUp: false };
     const out = await mkdtemp(join(tmpdir(), "pdd-kit-pal-survey-"));
     try {
         const run = await runPal(home, files, out, { signal });

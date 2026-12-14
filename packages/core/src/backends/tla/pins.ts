@@ -1,12 +1,12 @@
-import { createHash } from "node:crypto";
-import { constants, createReadStream } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import { access } from "node:fs/promises";
-import { join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 
 import { processFailure, runProcess, shellQuote } from "../../workflows/lib/processes.ts";
-import { pinnedToolHome, toolsHome, ToolInstallStop, type PinnedTool } from "../install.ts";
-import { matchesPin, pinnedInstallLines, verifiedDownloadLines } from "../pinned-download-rules.ts";
-import type { Platform } from "../install.ts";
+import { pinnedToolHome, toolsHome, type PinnedTool, type Platform } from "../install.ts";
+import { absolutePathFolders, pathName } from "../path-program.ts";
+import { matchesPin, verifiedDownloadLines } from "../pinned-download-rules.ts";
+import { fileSha256, verifierText, verifierTool } from "../verifier-archives.ts";
 
 /** The TLA+ tools release the backend is pinned to: the jar holding TLC and SANY, its SHA-256, and the commit its tag names. */
 export const tlaToolsPin = {
@@ -54,7 +54,6 @@ export const javaRuntimePin = {
   sources: { url: `${temurinRelease}/OpenJDK21U-jdk-sources_21.0.13.1_2.tar.gz`, sha256: "427e3eaec042f61c93258b5a42c86f3ddbad45a2ba95132dd4a3e3c07414bc8c" },
 } as const satisfies { tool: string; version: string; commit: string; archives: Partial<Record<Platform, { url: string; sha256: string }>>; sources: { url: string; sha256: string } };
 
-const releaseHosts = ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"];
 const installTimeoutMs = 15 * 60_000;
 
 /** The pinned jar's place in pdd-kit's tools folder, where the backend's install puts it and every command runs it from. */
@@ -70,34 +69,16 @@ export const tlaJarInShell = `"\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/${tl
 export const verifiedDownload = (file: string, url: string, sha256: string) =>
   verifiedDownloadLines(shellQuote(`${file}.part`), shellQuote(file), shellQuote(url), sha256);
 
-/** A pinned install's shell script: under `set -eu`, `file` downloaded from `url` and kept only with `sha256`, then `after`. */
-const pinnedInstall = (file: string, url: string, sha256: string, after: string[] = []) =>
-  pinnedInstallLines(shellQuote(`${file}.part`), shellQuote(file), shellQuote(url), sha256, after).join("\n");
-
-/** The SHA-256 of a file, or undefined when it can't be read. */
-export async function fileSha256(path: string): Promise<string | undefined> {
-  const hash = createHash("sha256");
-  try {
-    for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
-  } catch {
-    return undefined;
-  }
-  return hash.digest("hex");
+function checkerTool({ tool, version }: Pick<PinnedTool, "tool" | "version">, installed: PinnedTool["installed"]): PinnedTool {
+  return { ...verifierTool(tool, version, installed, installed), timeoutMs: installTimeoutMs };
 }
 
-/** tla2tools.jar at its pinned release, from `url`: installed when the jar in the folder has the pinned SHA-256. */
-export const tlaToolsTool = (url: string = tlaToolsPin.url): PinnedTool => ({
-  tool: tlaToolsPin.tool,
-  version: tlaToolsPin.version,
-  installed: async dir => {
-    const sum = await fileSha256(join(dir, "tla2tools.jar"));
-    return matchesPin(sum !== undefined, sum ?? "", tlaToolsPin.sha256);
-  },
-  install: () => [{ argv: ["sh", "-c", pinnedInstall("tla2tools.jar", url, tlaToolsPin.sha256)] }],
-  hosts: releaseHosts,
-  relocatable: true,
-  timeoutMs: installTimeoutMs,
-});
+export async function tlaJarInstalled(dir: string): Promise<boolean> {
+  const sum = await fileSha256(join(dir, "tla2tools.jar"));
+  return matchesPin(sum !== undefined, sum ?? "", tlaToolsPin.sha256);
+}
+
+export const tlaToolsTool = () => checkerTool(tlaToolsPin, tlaJarInstalled);
 
 const apalacheFolder = `apalache-${apalachePin.version}`;
 
@@ -105,17 +86,12 @@ const apalacheFolder = `apalache-${apalachePin.version}`;
 export const apalacheBinary = (dir: string, platform: NodeJS.Platform = process.platform) =>
   join(dir, apalacheFolder, "bin", platform === "win32" ? "apalache-mc.bat" : "apalache-mc");
 
-/** Apalache at its pinned release, from `url`: the archive's SHA-256 is checked before it is unpacked. */
-export const apalacheTool = (url: string = apalachePin.url): PinnedTool => ({
-  tool: apalachePin.tool,
-  version: apalachePin.version,
-  installed: async dir => await access(apalacheBinary(dir), constants.X_OK).then(() => true, () => false)
-    && await access(join(dir, apalacheFolder, "lib", "apalache.jar")).then(() => true, () => false),
-  install: () => [{ argv: ["sh", "-c", pinnedInstall("apalache.tgz", url, apalachePin.sha256, ["tar xzf apalache.tgz", "rm apalache.tgz"])] }],
-  hosts: releaseHosts,
-  relocatable: true,
-  timeoutMs: installTimeoutMs,
-});
+export async function apalacheInstalled(dir: string): Promise<boolean> {
+  return await access(apalacheBinary(dir), constants.X_OK).then(() => true, () => false)
+    && await access(join(dir, apalacheFolder, "lib", "apalache.jar")).then(() => true, () => false);
+}
+
+export const apalacheTool = () => checkerTool(apalachePin, apalacheInstalled);
 
 /** The Java runtime's major release from what `java -version` prints, such as 21 for `openjdk version "21.0.3"` and 8 for `"1.8.0_402"`. */
 export function javaRelease(versionOutput: string): number | undefined {
@@ -125,27 +101,36 @@ export function javaRelease(versionOutput: string): number | undefined {
   return major === 1 && quoted[2] !== undefined ? Number(quoted[2]) : major;
 }
 
-/**
- * Stops unless a Java runtime of at least `release` is on PATH. pdd-kit installs the TLA+ tools, not Java, so a missing
- * or older Java stops with what to install.
- */
-export async function requireJava(release: number, purpose: string, signal: AbortSignal): Promise<void> {
-  const run = await runProcess(["java", "-version"], { cwd: process.cwd(), timeoutMs: 60_000, signal });
-  const failure = processFailure(run, 60_000);
-  const found = failure === undefined ? javaRelease(`${run.stderr}\n${run.stdout}`) : undefined;
-  if (found !== undefined && found >= release) return;
-  const seen = failure !== undefined ? `\`java -version\` ${failure}` : found === undefined ? "`java -version` printed no version pdd-kit can read" : `the Java on PATH is ${found}`;
-  throw new ToolInstallStop("java", `${release} or later`, `${purpose} runs on Java ${release} or later, and ${seen}. pdd-kit installs the TLA+ tools but not Java: install a Java runtime (the system's package, or a JDK such as Eclipse Temurin), put \`java\` on PATH, and run this again.`);
+const javaBinary = (dir: string) => join(dir, "bin", process.platform === "win32" ? "java.exe" : "java");
+
+async function javaVersion(binary: string, signal: AbortSignal): Promise<string> {
+  const run = await runProcess([binary, "-version"], { cwd: process.cwd(), timeoutMs: 60_000, signal });
+  return processFailure(run, 60_000) === undefined ? `${run.stderr}\n${run.stdout}` : "";
 }
 
-/** Makes the pinned tla2tools.jar the one this run's TLC commands use, installing it into pdd-kit's tools folder when it isn't there. */
-export async function ensureTlaTools(signal: AbortSignal): Promise<string> {
-  await requireJava(tlaToolsPin.javaRelease, "TLC", signal);
-  return join(await pinnedToolHome(tlaToolsTool(), signal), "tla2tools.jar");
+const jre = verifierTool(javaRuntimePin.tool, javaRuntimePin.version, async (dir, signal) => {
+  const release = await verifierText(dir, "release");
+  return release.includes(`JAVA_RUNTIME_VERSION="${javaRuntimePin.version}`) && release.includes('IMAGE_TYPE="JRE"')
+    && (await javaVersion(javaBinary(dir), signal)).includes(javaRuntimePin.version);
+});
+
+async function ensureJava(checker: PinnedTool, release: number, signal: AbortSignal): Promise<NodeJS.ProcessEnv> {
+  if (!existsSync(javaBinary(join(toolsHome(), jre.tool, jre.version)))
+    && await checker.installed(join(toolsHome(), checker.tool, checker.version), signal)
+    && (javaRelease(await javaVersion("java", signal)) ?? 0) >= release) return process.env;
+  const home = resolve(await pinnedToolHome(jre, signal));
+  const path = pathName(process.env, process.platform) ?? "PATH";
+  return { ...process.env, JAVA_HOME: home, [path]: `${join(home, "bin")}${delimiter}${absolutePathFolders().join(delimiter)}` };
 }
 
-/** The pinned `apalache-mc`, installed the first time a unit asks for Apalache's symbolic checks. */
-export async function ensureApalache(signal: AbortSignal): Promise<string> {
-  await requireJava(apalachePin.javaRelease, "Apalache", signal);
-  return apalacheBinary(await pinnedToolHome(apalacheTool(), signal));
+export async function ensureTlaTools(signal: AbortSignal) {
+  const tool = tlaToolsTool();
+  const env = await ensureJava(tool, tlaToolsPin.javaRelease, signal);
+  return { jar: join(await pinnedToolHome(tool, signal), "tla2tools.jar"), env };
+}
+
+export async function ensureApalache(signal: AbortSignal) {
+  const tool = apalacheTool();
+  const env = await ensureJava(tool, apalachePin.javaRelease, signal);
+  return { binary: apalacheBinary(await pinnedToolHome(tool, signal)), env };
 }

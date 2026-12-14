@@ -7,10 +7,9 @@ import { leavesFolder } from "../../leaves-folder.ts";
 import { normalizeLanguage } from "../../workflows/lib/divergence-probes.ts";
 import { processFailure, runProcess } from "../../workflows/lib/processes.ts";
 import { realPathAsStored } from "../../workflows/lib/repository-paths.ts";
-import { pinnedToolHome } from "../install.ts";
 import { filesOnDisk } from "../planned.ts";
 import type { Command, Support, Unit } from "../types.ts";
-import { bundledVerus, installedPinnedVerus, useVerus, verusProgram, verusTool } from "./bundle.ts";
+import { installedPinnedVerus, installVerus, verusProgram } from "./bundle.ts";
 import { innerAttributeLines, jsonLines } from "./verus-result-rules.ts";
 import { printedPath } from "../../workflows/lib/printed-path.ts";
 
@@ -127,10 +126,7 @@ const probeTimeoutMs = 120_000;
  * runs the same Verus and finds a crate nothing changed in fresh.
  */
 export async function pinnedVerus(project: string, signal: AbortSignal): Promise<string> {
-  const found = installedPinnedVerus(project);
-  const folder = found ?? dirname(bundledVerus(await pinnedToolHome(verusTool, signal)));
-  useVerus(folder);
-  return verusProgram(folder);
+  return verusProgram(await installVerus(signal, installedPinnedVerus(project)));
 }
 
 type Diagnostic = { message: string; code: string | null; level: string; line?: number };

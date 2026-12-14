@@ -31,7 +31,7 @@ const reportHelp: ToolHelp = {
   options: [],
   exitCodes: [
     { term: "0", description: "Ran palcs and F* and printed the report (or PROBLEM diagnostics)." },
-    { term: "1", description: "palcs isn't built (run pdd-setup), or the run couldn't complete." },
+    { term: "1", description: "The installation lacks palcs, or the run failed." },
     { term: "2", description: "An argument or option was missing, or wasn't recognized." },
   ],
   example: "pdd-kit tool pulse-csharp report src/Ledger.cs",
@@ -46,7 +46,7 @@ const report: BackendTool = {
     const home = palcsHome(cwd);
     const files = csharpArguments(args, cwd);
     if (!files.length) throw new UsageError("Name the C# files to check: pdd-kit tool pulse-csharp report <file.cs>…");
-    const fix = "Run pdd-setup, which builds pal-csharp's palcs at its pin.";
+    const fix = "Run pdd-kit tool pulse-csharp install to install the pinned palcs archive.";
     await requireBuilt("palcs", palcsPaths(home).palcsDll, fix, false);
     const out = await mkdtemp(join(tmpdir(), "pdd-kit-pulse-csharp-report-"));
     const lines: string[] = [];
@@ -58,7 +58,7 @@ const report: BackendTool = {
       for (const file of files) lines.push(...csharpMarkers(await readFile(file, "utf8").catch(() => "")).map(marker => `C# ${file.replace(`${cwd}/`, "")}:${marker.line}: ${marker.marker}: ${marker.text}`));
       const paths = palcsPaths(home);
       for (const name of palcs.modules) {
-        const argv = [paths.fstar, "--cache_checked_modules", "--cache_dir", join(out, "cache"), "--already_cached", ["Prims", "FStar", "Pulse", "Pulse.Main", ...pulseLibraries.slice(2)].join(","), "--include", paths.library, "--include", paths.libraryCache, "--include", out, "--report_assumes", "warn", "--message_format", "json", name];
+        const argv = [paths.fstar, "--smt", paths.z3, "--cache_checked_modules", "--cache_dir", join(out, "cache"), "--already_cached", ["Prims", "FStar", "Pulse", "Pulse.Main", ...pulseLibraries.slice(2)].join(","), "--include", paths.library, "--include", paths.libraryCache, "--include", out, "--report_assumes", "warn", "--message_format", "json", name];
         // F*'s output is read as F* prints it with no locale of the user's, as every tool output pdd-kit reads is.
         const run = await runProcess(["sh", "-c", 'exec "$@" 2>&1', "sh", ...argv], { cwd: out, signal, env: { ...process.env, LC_ALL: "C" } });
         lines.push(`$ ${argv.map(shellQuote).join(" ")}`, `exit ${run.exit_code ?? "none"}${run.timed_out ? ", timed out" : ""}`, ...describeFStarOutput(run.stdout));
@@ -123,7 +123,7 @@ const trustHelp: ToolHelp = {
   ],
   options: [
     { term: "--out <dir>", description: "Required. Directory holding palcs outputs, palcs.ir, and F* .messages files." },
-    { term: "--palcs <dir>", description: "Required. Path to the pinned pal-csharp checkout." },
+    { term: "--palcs <dir>", description: "Required. Path to the pinned pal-csharp installation." },
     { term: "--project <file.csproj>", description: "Optional. Target .csproj evaluated by dotnet msbuild. Default: the nearest .csproj in a parent directory of the first file." },
     { term: "--root <dir>", description: "Repository root used to resolve relative paths. Default: Git top level, else the current directory." },
   ],
@@ -134,7 +134,7 @@ const trustHelp: ToolHelp = {
   ],
   example: [
     "pdd-kit tool pulse-csharp trust --out /tmp/palcs-out \\",
-    "  --palcs ~/.pdd-kit/tools/pal-csharp src/Ledger.cs",
+    "  --palcs \"$PDD_KIT_PALCS_HOME\" src/Ledger.cs",
   ].join("\n"),
   expectedOutput: `assumptions: 0\n${justifiedLine}`,
 };

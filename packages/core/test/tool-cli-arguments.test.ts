@@ -7,7 +7,7 @@ import { mkdir, readdir, readFile, realpath, rm, symlink, truncate, writeFile } 
 import { basename, delimiter, isAbsolute, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
-import { palcsSdkPin, sdkInstalledMark } from "../src/backends/pulse-csharp/setup.ts";
+import { palcsPin, palcsSdkPin, sdkInstalledMark } from "../src/backends/pulse-csharp/setup.ts";
 import { databaseLimit } from "../src/backends/pulse-c/build.ts";
 import { registry } from "../src/backends/registry.ts";
 import { shArgv, shProgram } from "../src/backends/sh.ts";
@@ -411,7 +411,7 @@ test("mutate's own Verus check runs in the unit's crate under --root, run from a
   assert.notEqual(process.cwd(), project);
   const own = await tool("verus", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work"), "--out", join(dir, "out.json"), "backend/src/lib.rs");
   assert.equal(own.code, 1, own.err);
-  assert.ok(own.err.includes("\n$ cd ./backend && sh -c 'o=\"$(mktemp)\"\n"), own.err);
+  assert.ok(own.err.includes("\n$ cd ./backend && sh -c '"), own.err);
   assert.ok(own.err.includes("\ns=0; cargo verus verify --fwd-verus-args-to roots --tests > \"$o\" 2>&1 || s=$?\n"), own.err);
   // cargo refuses the crate before Verus verifies anything, so the check exits 125: it can't test what it was given.
   assert.ok(own.err.includes("the check fails on the unmutated files (exit 125)"), own.err);
@@ -778,6 +778,9 @@ test("pulse-csharp's own check covers the unit's project and its SPOTs, never an
   // an Ensures it can't read (x - 1), and writes a module that F* fails unless Inc keeps its Requires, and its Ensures
   // through the SPOT.
   const vendored = join(project, ".pdd-kit", "vendor", "pal-csharp");
+  await mkdir(join(vendored, ".git"), { recursive: true });
+  await writeFile(join(vendored, ".git", "HEAD"), `${palcsPin.version}\n`);
+  setVariables(t, { PDD_KIT_PALCS_HOME: vendored });
   const palcs = join(vendored, "src", "Pal.Tool", "bin", "Debug", "net10.0");
   await mkdir(palcs, { recursive: true });
   await writeFile(join(palcs, "palcs"), "#!/bin/sh\necho \"palcs's own launcher ran\" >&2\nexit 99\n", { mode: 0o755 });

@@ -46,7 +46,8 @@ test("pdd-kit tool <backend> knowledge prints the backend's setup and shipping k
         for (const name of Object.keys(backend.tools)) assert.ok(out.includes(`pdd-kit tool ${backend.id} ${name}`), `${backend.id}: tool ${name}`);
         assert.match(out, /check `[^`]+`; prove `[^`]+`/, `${backend.id}: the unit's runner commands`);
         assert.ok(out.trimEnd().endsWith("</backend>"));
-        if (backend.id === "pulse-csharp") assert.ok(out.includes("(cache .pdd-kit/vendor/pal-csharp/tools/fstar between runs under the key pal-csharp-fstar-b6b10e72d9cd42a56e5b09c25208de61119bf484-<the runner's OS and architecture>: restore it before the install steps, and save it after this step when the restore missed, even if a later step fails)"), "pulse-csharp: CI keeps pal-csharp's F* by its pinned commit");
+        assert.ok(ci.includes(`\`pdd-kit tool ${backend.id} install\``), `${backend.id}: CI installs the pinned tools`);
+        assert.match(ci, /gh.*githubnext\/pdd-kit/, `${backend.id}: CI needs access to the GitHub release`);
     }
     const verus = (await tool("verus", "knowledge", "src/unit.rs")).out;
     assert.match(verus, /\nCommit these with the verified code, each written by its command outside CI; the steps run them:\n- \.github\/pdd-kit\/trust-gate\.mjs, written by `pdd-kit tool verus trust-gate`: /);

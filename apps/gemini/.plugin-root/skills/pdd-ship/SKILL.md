@@ -58,8 +58,10 @@ the person where the run is): `ship.build` when you wire the build, `ship.ci` wh
   say so as a blocker rather than presenting the release as ready.
 - **CI gate.** In the project's existing CI, add the backend's install steps (cached by the keys it names)
   and its check, failing the job on a non-zero exit, before any step that publishes or deploys. CI
-  installs the backend's own tools through those steps and runs them and the checks committed in the
-  project, so the gate runs alike in any repository, fork or runner: write each file the knowledge lists
+  needs `pdd-kit` on `PATH` for `pdd-kit tool <backend> install`. When the tools aren't cached, the
+  runner's `gh` must be able to read the pinned release. Report missing access as a blocker. Don't put
+  credentials in the workflow or give them to untrusted jobs. The proof steps run the installed tools
+  and the checks committed in the project: write each file the knowledge lists
   for CI with the command it names, beside the verified code, and include it in the change; write them
   again whenever pdd-kit or the backend's tools change. Put those steps in the workflow itself, their
   commands as the knowledge prints them, not behind a wrapper script: a wrapper drifts from pdd-kit's

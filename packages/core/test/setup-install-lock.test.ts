@@ -6,21 +6,17 @@ import { delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { runUnderInstallLock, ToolInstallStop } from "../src/backends/install.ts";
-import { backendSetupKnowledge } from "../src/backends/knowledge.ts";
+import { runUnderInstallLock, setupCommand, ToolInstallStop } from "../src/backends/install.ts";
+import { shellLine } from "../src/backends/knowledge.ts";
+import { pulseCBootstrap } from "../src/backends/pulse-c/index.ts";
 import { fstarChecksums, fstarPin } from "../src/backends/pulse-c/toolchain.ts";
-import { registry } from "../src/backends/registry.ts";
 import { eventually, untilExit } from "./support/eventually.ts";
 import { temporary } from "./support/hermetic.ts";
 
-// pdd-setup runs each install command knowledge prints, in the project, as it is: two pdd-setup runs at once ran them
-// side by side, with nothing to make them take turns (H-932).
-
-/** The install commands `pdd-kit tool <backend> knowledge` prints for pdd-setup, in order, as shell lines. */
-function installLines(backend: string): string[] {
-    const text = backendSetupKnowledge(registry.find(entry => entry.id === backend)!);
-    const from = text.indexOf("install, in order: `") + "install, in order: `".length;
-    return text.slice(from, text.indexOf("`; then run the ready check again", from)).split("`; then `");
+function bootstrapLine(tool: string): string {
+    const command = pulseCBootstrap.find(step => step.lock?.tool === tool);
+    assert.ok(command, `pulse-c's bootstrap has a locked ${tool} step`);
+    return shellLine(setupCommand(command));
 }
 
 /** Writes `text` as an executable program `name` in `bin`. */
@@ -29,7 +25,6 @@ function program(bin: string, name: string, text: string): void {
     chmodSync(join(bin, name), 0o755);
 }
 
-/** Starts `line` in `sh` in `cwd` with `env`, as pdd-setup runs it. */
 const start = (line: string, cwd: string, env: NodeJS.ProcessEnv) => spawn("sh", ["-c", line], { cwd, env, stdio: "ignore" });
 
 /** Whether two of the `start`/`end` intervals `log` holds, one per line as `start|end <id> <seconds>`, overlap. */
@@ -45,7 +40,7 @@ function overlapping(log: string): boolean {
 
 const linuxX64 = process.platform === "linux" && process.arch === "x64" ? false : "pulse-c's F* install has its Linux build for x86_64 only";
 
-test("pdd-setup's F* install, run four times at once into one home, takes turns: each run unpacks and moves F* in alone, and F* is there whole", { skip: linuxX64 }, async t => {
+test("the F* bootstrap, run four times at once into one home, takes turns: each run unpacks and moves F* in alone, and F* is there whole", { skip: linuxX64 }, async t => {
     const root = temporary("pdd-kit-fstar-race-");
     const home = join(root, "home");
     const bin = join(root, "bin");
@@ -64,8 +59,7 @@ test("pdd-setup's F* install, run four times at once into one home, takes turns:
     program(bin, "curl", `#!/bin/sh\nout=; while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac; done\necho "start $$ $(date +%s.%N)" >> ${JSON.stringify(log)}\ncp ${JSON.stringify(archive)} "$out"\nsleep 1\necho "end $$ $(date +%s.%N)" >> ${JSON.stringify(log)}\n`);
     program(bin, "sha256sum", `#!/bin/sh\n[ -f "$1" ] || { echo "sha256sum: $1: No such file or directory" >&2; exit 1; }\ncase "$1" in *fstar.archive) h=${fstarChecksums.archive} ;; */bin/fstar.exe) h=${fstarChecksums["fstar.exe"]} ;; */bin/krml) h=${fstarChecksums.krml} ;; */z3) h=${fstarChecksums.z3} ;; *) h=0 ;; esac\necho "$h  $1"\n`);
     program(bin, "node", `#!/bin/sh\ncase "$1" in *sha256-tree.mjs) [ -d "$2" ] && echo ${fstarChecksums.krmllib} ;; *) exec ${JSON.stringify(process.execPath)} "$@" ;; esac\n`);
-    const line = installLines("pulse-c").find(entry => entry.includes(".local/fstar"))!;
-    assert.ok(line, "pulse-c's install has its F* step");
+    const line = bootstrapLine("fstar");
     const env = { ...process.env, HOME: home, PDD_KIT_TOOLS_HOME: join(root, "tools"), PATH: `${bin}${delimiter}${process.env.PATH ?? ""}` };
     const runs = [1, 2, 3, 4].map(() => start(line, root, env));
     const statuses = await Promise.all(runs.map(async run => (await untilExit(run, { signal: t.signal })).code));
@@ -75,7 +69,7 @@ test("pdd-setup's F* install, run four times at once into one home, takes turns:
     assert.equal(installed.length, 2004, "F* is there whole, never emptied by another run's clean-up");
 });
 
-test("pdd-setup's PAL install, run again while it builds in the project, waits for that build: two builds never run in one checkout", { skip: process.platform === "win32" ? "the stand-ins are sh scripts" : false }, async t => {
+test("the PAL bootstrap, run again while it builds in the project, waits for that build: two builds never run in one checkout", { skip: process.platform === "win32" ? "the stand-ins are sh scripts" : false }, async t => {
     const root = temporary("pdd-kit-pal-race-");
     const project = join(root, "project");
     const bin = join(root, "bin");
@@ -87,9 +81,8 @@ test("pdd-setup's PAL install, run again while it builds in the project, waits f
     program(bin, "git", `#!/bin/sh\nif [ "$1" = clone ]; then mkdir -p "$3/.git"; fi\nexit 0\n`);
     for (const tool of ["clang-23", "clang++-23", "llvm-config-23"]) program(bin, tool, "#!/bin/sh\nexit 0\n");
     program(bin, "make", `#!/bin/sh\ndir=; while [ $# -gt 0 ]; do case "$1" in -C) dir="$2"; shift 2 ;; *) shift ;; esac; done\necho "start $$ $(date +%s.%N)" >> ${JSON.stringify(log)}\nmkdir -p "$dir/target/lib"; : > "$dir/target/lib/libpal.a"\nfor part in 1 2 3; do echo "build $$ part $part" >> "$dir/target/lib/libpal.a"; sleep 0.4; done\necho "end $$ $(date +%s.%N)" >> ${JSON.stringify(log)}\n`);
-    const line = installLines("pulse-c").find(entry => entry.includes("vendor/pal"))!;
-    assert.ok(line, "pulse-c's install has its PAL step");
-    const env = { ...process.env, PDD_KIT_TOOLS_HOME: join(root, "tools"), PATH: `${bin}${delimiter}${process.env.PATH ?? ""}` };
+    const line = bootstrapLine("pal");
+    const env = { ...process.env, PDD_KIT_PAL_HOME: undefined, PDD_KIT_TOOLS_HOME: join(root, "tools"), PATH: `${bin}${delimiter}${process.env.PATH ?? ""}` };
     // The second run starts once the first one's build has.
     const first = start(line, project, env);
     await eventually(() => existsSync(log) && readFileSync(log, "utf8").includes("start"), { signal: t.signal });

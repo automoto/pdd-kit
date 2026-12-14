@@ -39,6 +39,8 @@ test("install matrix: an install command that stops with pdd-kit's message for a
   const message = "pdd-kit pins no archive of Lean 4.34.0 for this machine (Linux-x86_64-musl), so nothing was installed";
   const outcome = await install(backend("exit 1", "true", `echo '${message}' >&2; exit 1`, "echo never runs"), project, nothing, env);
   assert.deepEqual([outcome.state, outcome.reason], ["refused", message]);
+  const archive = "pdd-kit has no build of it for this platform, linux-x64-musl: it installs it on linux-x64 with glibc.";
+  assert.equal((await install(backend("exit 1", `echo '${archive}' >&2; exit 1`), project, nothing, env)).state, "refused");
   const fstar = "pdd-kit pins the F* 2026.10.25 checksums for Linux and Windows on x86_64 only, so it installs nothing here";
   assert.equal((await install(backend("exit 1", `echo '${fstar}' >&2; exit 1`), project, nothing, env)).state, "refused");
 });
@@ -109,15 +111,15 @@ test("install matrix: the LemmaScript cell lays its project out with the lsc pdd
   const { project, tools, env } = await places(t);
   // pdd-kit's install of the pinned lsc, whose gen writes the module it names, as lsc does beside the source.
   await fakeLscPackage(tools, "const fs = require(\"node:fs\"); const file = process.argv.at(-1); fs.writeFileSync(file.replace(/\\.ts$/, \".def.lean\"), \"-- pinned lsc\\n\"); console.log(`Generated: ${file}`);");
-  await mkdir(join(project, ".pdd-kit", "vendor", "LemmaScript"), { recursive: true });
-  await writeFile(join(project, ".pdd-kit", "vendor", "LemmaScript", "lean-toolchain"), "leanprover/lean4:v4.34.0\n");
+  assert.equal(cells.lemmascript!.files["lean-toolchain"], "leanprover/lean4:v4.34.0\n");
+  assert.equal(cells.lemmascript!.after?.[0], "pdd-kit tool lemmascript install", "configure the archived packages after the lakefile exists");
   for (const [file, text] of Object.entries(cells.lemmascript!.files)) {
     await mkdir(join(project, file, ".."), { recursive: true });
     await writeFile(join(project, file), text);
   }
   // A PATH with no lsc on it, as a runner's has once pdd-kit installed lsc in its tools folder.
   const path = (process.env.PATH ?? "").split(":").filter(folder => !folder.includes("lemmascript")).join(":");
-  for (const line of cells.lemmascript!.after ?? []) {
+  for (const line of cells.lemmascript!.after!.slice(1)) {
     const ran = await sh(line, project, { ...env, PATH: path });
     assert.equal(ran.code, 0, `${line}: ${ran.out}`);
   }

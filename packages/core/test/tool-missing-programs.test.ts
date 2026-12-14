@@ -29,11 +29,10 @@ test("a tool whose program isn't installed exits 1 with the fix instead of a rep
   const cases: [string[], RegExp][] = [
     [["verus", "report", "--crate", home], /^verus report couldn't run: cargo isn't installed or isn't on PATH \(.+\)\. Install Rust with rustup; pdd-setup installs the toolchain Verus pins\.\n$/],
     [["verus", "build", "--crate", home], /^verus build couldn't run: cargo isn't installed or isn't on PATH /],
-    // The pinned lsc isn't in the tools folder, and npm, which installs it there, isn't on PATH.
-    [["lemmascript", "report", "a.ts"], /^lemmascript report couldn't run: lemmascript \S+ isn't installed, and installing it into \S+ failed: `npm ci [^`]+` could not start: .+ or install it with pdd-setup\. Then run this again\.\n$/],
-    [["pulse-c", "survey", "a.c"], /^pulse-c survey couldn't run: PAL isn't built at \S+\. Run pdd-setup, which clones PAL at [0-9a-f]{40} and builds it\.\n$/],
+    [["lemmascript", "report", "a.ts"], /^lemmascript report couldn't run: lemmascript \S+ isn't installed.*githubnext\/pdd-kit.*there is no gh on PATH.*gh auth login/],
+    [["pulse-c", "survey", "a.c"], /^pulse-c survey couldn't run: PAL isn't built at \S+\. Run pdd-setup, which installs PAL at [0-9a-f]{40}\.\n$/],
     [["pulse-c", "report", "a.c"], /^pulse-c report couldn't run: PAL isn't built at \S+\. Run pdd-setup/],
-    [["pulse-csharp", "report", "a.cs"], /^pulse-csharp report couldn't run: palcs isn't built at \S+\. Run pdd-setup, which builds pal-csharp's palcs at its pin\.\n$/],
+    [["pulse-csharp", "report", "a.cs"], /^pulse-csharp report couldn't run: palcs isn't built at \S+\. Run pdd-kit tool pulse-csharp install to install the pinned palcs archive\.\n$/],
     [["pulse-csharp", "il", "a.cs"], /^pulse-csharp il couldn't run: dotnet isn't on PATH: install \.NET SDK \d+\.\d+\.\d+ exactly \(pdd-setup does/],
   ];
   for (const [args, message] of cases) {
@@ -65,7 +64,7 @@ test("a program a checkout should hold that is a folder, can't be run, or can't 
       assert.equal(result.code, 1, `${what}, ${args.join(" ")}: ${result.stdout}${result.stderr}`);
       assert.equal(result.stdout, "", `${what}, ${args.join(" ")}`);
       assert.match(result.stderr, message, `${what}, ${args.join(" ")}`);
-      assert.match(result.stderr, /Run pdd-setup, which /, `${what}, ${args.join(" ")}: the fix`);
+      assert.match(result.stderr, args[0] === "pulse-csharp" ? /Run pdd-kit tool pulse-csharp install/ : /Run pdd-setup, which /, `${what}, ${args.join(" ")}: the fix`);
     }
   };
   await mkdir(pal, { recursive: true });

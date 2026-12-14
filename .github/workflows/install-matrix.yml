@@ -123,7 +123,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')"
+          tag="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 100 --json tagName --jq '[.[].tagName | select(startswith("tools-") | not)][0] // empty')"
           [ -n "$tag" ] || { echo "::error::$GITHUB_REPOSITORY has no release to install"; exit 1; }
           # A release names glibc Linux's builds linux-x64 and linux-arm64, and every other build by its platform.
           build="${INSTALL_MATRIX_PLATFORM%-gnu}"
@@ -159,9 +159,8 @@ jobs:
           echo "BASE=$base" >> "$GITHUB_ENV"
           if [ -n "$IMAGE" ]; then
             # What a person installs first on Alpine: bash and curl for the installer, git, the GitHub CLI for a
-            # repository that needs their sign-in, and Java for TLA+.
+            # repository that needs their sign-in.
             packages=(bash curl git github-cli)
-            [ "${BACKEND:-}" != tla ] || packages+=(openjdk21-jre)
             docker run -d --name leg -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -v "$RUNNER_TEMP:$RUNNER_TEMP" "$IMAGE" tail -f /dev/null
             docker exec leg apk add --no-cache "${packages[@]}"
           fi
@@ -240,7 +239,6 @@ jobs:
     name: ${{ matrix.backend }} (${{ matrix.leg.platform }})
     needs: backends
     runs-on: ${{ matrix.leg.host }}
-    # pal-csharp builds F* from source when the cache doesn't hold it, and LemmaScript fetches Mathlib's prebuilt files.
     timeout-minutes: 240
     strategy:
       fail-fast: false
@@ -347,54 +345,29 @@ jobs:
           call scripts\install.cmd -Minimal || exit /b 1
           if exist packages\natives\target rmdir /s /q packages\natives\target
 
-      # pal-csharp builds its F* from source, about 35 minutes on these runners. Like pal-csharp's own CI, the job keeps
-      # the build in the Actions cache by the commit it pins and the platform, so only the first run at a pin builds it.
-      # The install then finds it built, needs no OCaml, and builds palcs and the Pulse library as before. Restore and
-      # save are separate steps, so a build that a later step fails after is still kept.
-      - name: Name pal-csharp's F* in the cache
-        id: fstar
-        if: matrix.backend == 'pulse-csharp'
+      - name: Prepare the Windows C headers and compiler for PAL
+        if: matrix.backend == 'pulse-c' && matrix.leg.platform == 'win32-x64'
         run: |
-          commit="$(node --input-type=module -e "const { palcsFStar } = await import('./packages/core/src/backends/pulse-csharp/setup.ts'); console.log(palcsFStar.commit)")"
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
-          echo "key=pal-csharp-fstar-$commit-$INSTALL_MATRIX_PLATFORM" >> "$GITHUB_OUTPUT"
-
-      - name: Restore pal-csharp's F*
-        id: fstar-cache
-        if: matrix.backend == 'pulse-csharp'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.PROJECT }}/.pdd-kit/vendor/pal-csharp/tools/fstar
-          key: ${{ steps.fstar.outputs.key }}
+          MSYSTEM=UCRT64 CHERE_INVOKING=1 /c/msys64/usr/bin/bash -lc 'pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-headers mingw-w64-ucrt-x86_64-gcc'
+          echo 'PAL_SYSROOT=C:/msys64/ucrt64' >> "$GITHUB_ENV"
+          echo 'CC=C:/msys64/ucrt64/bin/gcc.exe' >> "$GITHUB_ENV"
 
       - name: install (${{ matrix.backend }})
-        run: in-leg node scripts/install-matrix.ts install "$BACKEND" --project "$PROJECT"
-
-      # Only a whole build at the pin is kept: an executable fstar.exe, and the pinned commit in version.txt, which
-      # install-fstar.sh writes last.
-      - name: Check pal-csharp's F* is the pinned build
-        id: fstar-built
-        if: always() && matrix.backend == 'pulse-csharp' && steps.fstar-cache.outputs.cache-hit != 'true'
         env:
-          COMMIT: ${{ steps.fstar.outputs.commit }}
-        run: |
-          fstar="$PROJECT/.pdd-kit/vendor/pal-csharp/tools/fstar"
-          if [ -n "$COMMIT" ] && [ -f "$fstar/bin/fstar.exe" ] && [ -x "$fstar/bin/fstar.exe" ] && [ "$(cat "$fstar/version.txt" 2>/dev/null)" = "$COMMIT" ]; then
-            echo "built=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Save pal-csharp's F*
-        if: always() && steps.fstar-built.outputs.built == 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.PROJECT }}/.pdd-kit/vendor/pal-csharp/tools/fstar
-          key: ${{ steps.fstar.outputs.key }}
+          GH_TOKEN: ${{ github.token }}
+        run: in-leg node scripts/install-matrix.ts install "$BACKEND" --project "$PROJECT"
 
       - name: prove (${{ matrix.backend }})
         run: in-leg node scripts/install-matrix.ts prove "$BACKEND" --project "$PROJECT"
 
       - name: refute (${{ matrix.backend }})
         run: in-leg node scripts/install-matrix.ts refute "$BACKEND" --project "$PROJECT"
+
+      - name: Install Clang for the Linux PAL trust tests
+        if: matrix.backend == 'pulse-c' && runner.os == 'Linux' && !matrix.leg.image
+        run: |
+          install="$(node --input-type=module -e 'import { llvmInstall } from "./packages/core/src/backends/pulse-c/llvm-install.ts"; console.log(llvmInstall.argv.at(-1))')"
+          sh -c "$install"
 
       - name: real-tool tests (${{ matrix.backend }})
         run: in-leg node scripts/install-matrix.ts real-tests "$BACKEND" --project "$PROJECT"

@@ -3935,6 +3935,17 @@ const buildHere = (platforms, here = hostPlatform()) => {
 return { hostPlatform, systemProgramLine, systemLineOf, systemLine, systemPatterns, platformsText, buildGuardLine, patternsOf, buildHere };
 })();
 
+// backends/tools-home.ts
+const module_backends_tools_home = (() => {
+/**
+ * Where pdd-kit keeps the backends' tools it installs, one folder per tool and version, shared by every project and run
+ * on the machine: PDD_KIT_TOOLS_HOME, else ~/.pdd-kit/tools. It imports only Node's own modules, since the committed
+ * trust gate finds the pinned lsc there too.
+ */
+const toolsHome = (env = process.env) => env.PDD_KIT_TOOLS_HOME?.trim() || join(homedir(), ".pdd-kit", "tools");
+return { toolsHome };
+})();
+
 // backends/unzip-rules.ts
 const module_backends_unzip_rules = (() => {
 /**
@@ -4378,9 +4389,10 @@ return { leanOverrides, replacedName, keptVariables, pathIndex, pinnedSettings, 
 // backends/lean-kit/elan.ts
 const module_backends_lean_kit_elan = (() => {
 const { buildGuardLine, systemLine, systemProgramLine } = module_backends_system;
+const { toolsHome } = module_backends_tools_home;
 const { findUnzipLines, unzipLine } = module_backends_unzip_rules;
 const { elanPin, elanToolchainFolder, leanToolchainPin } = module_backends_lean_kit_pins;
-const { keptVariables, leanOverrides, pathIndex, pinnedSettings } = module_backends_lean_kit_toolchain_rules;
+const { keptVariables, pathIndex, pinnedSettings } = module_backends_lean_kit_toolchain_rules;
 const { printedPath } = module_workflows_lib_printed_path;
 /**
  * Each target elan and Lean may publish an archive for, with what `$system` (system.ts's systemLine) reads on the
@@ -4541,45 +4553,6 @@ function leanToolchainInstallLines() {
         `system_run mv "$work/place/\${dest##*/}" "$toolchains/" 2>/dev/null || { [ -f "$dest/bin/lean" ] || [ -f "$dest/bin/lean.exe" ]; } || { printf '%s\\n' "the toolchain couldn't be moved to $dest, and no toolchain with bin/lean is there, so nothing was installed" >&2; exit 1; }`,
     ];
 }
-/**
- * The shell lines that let elan run only the pinned Lean toolchain, never one it would download. elan 4.4.0 downloads
- * any toolchain it selects that isn't installed, with no checksum and no setting that turns that off
- * (`Cfg::find_override_toolchain_or_default`, src/elan/config.rs, and `Toolchain::install_from_dist_if_not_installed`,
- * src/elan/toolchain.rs). So these lines settle the elan home as `elanHomeLines` does and export it, and stop unless the
- * pinned toolchain's `bin` there holds an executable `lean` and `lake` under this system's names (`lean.exe` and
- * `lake.exe` under Git for Windows). They set LAKE and LEAN to those programs' absolute paths: the commands after them
- * run `"$LAKE"` (and `"$LAKE" env "$LEAN"` where they need Lake's environment), never a `lake` or `lean` PATH names, so
- * an unusable pinned program can't fall through to another. They remove every spelling of ELAN_TOOLCHAIN and of each of
- * `leanOverrides`, the variables Lake reads to pick a toolchain or a program, then set the pinned toolchain's own, as
- * `pinnedLeanChildEnvironment` does: LAKE_OVERRIDE_LEAN false, so Lake uses the Lean beside it, LEAN and LEAN_SYSROOT the
- * pinned lean and toolchain folder, and ELAN empty, so Lake starts no elan. They put that `bin` first on PATH, for the tools the pinned lake starts itself, and export `ELAN_TOOLCHAIN` naming the
- * toolchain, which elan takes before any directory override or lean-toolchain file (`Cfg::find_override`) should anything
- * still ask elan.
- */
-function pinnedLeanLines() {
-    return [
-        systemProgramLine,
-        ...elanHomeLines(),
-        `lean_home="$elan_dir/toolchains/${elanToolchainFolder(leanToolchainPin.toolchain)}"`,
-        'lean_bin="$lean_home/bin"',
-        'if [ -n "$windows" ]; then exe=.exe; else exe=; fi',
-        'LAKE="$lean_bin/lake$exe"',
-        'LEAN="$lean_bin/lean$exe"',
-        `{ [ -f "$LAKE" ] && [ -x "$LAKE" ] && [ -f "$LEAN" ] && [ -x "$LEAN" ]; } || { printf '%s\\n' "${missingLean("$lean_home")}" >&2; exit 1; }`,
-        // Every spelling of ELAN_TOOLCHAIN and of each variable Lake reads to pick a toolchain or a program goes (Windows reads
-        // names in any case), then the pinned toolchain's own, as pinnedLeanChildEnvironment gives them.
-        unsetEverySpelling(["ELAN_TOOLCHAIN", ...leanOverrides()]),
-        'LAKE_OVERRIDE_LEAN=false',
-        'LEAN="$lean_bin/lean$exe"',
-        'LEAN_SYSROOT="$lean_home"',
-        "ELAN=",
-        "export LAKE_OVERRIDE_LEAN LEAN LEAN_SYSROOT ELAN",
-        'PATH="$lean_bin:$PATH"',
-        "export PATH",
-        `ELAN_TOOLCHAIN=${leanToolchainPin.toolchain}`,
-        "export ELAN_TOOLCHAIN",
-    ];
-}
 /** The toolchain names a refusal prints as they are: any other text a lean-toolchain holds is the repository's, never printed. */
 const toolchainName = /^leanprover\/lean4:v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$/;
 /**
@@ -4623,7 +4596,7 @@ const missingLean = (folder) => `Lean ${leanToolchainPin.version} isn't where el
  * toolchain's `bin` doesn't hold an executable `lean` and `lake` there under this system's names. It never falls back to a
  * lake on PATH.
  */
-async function pinnedLeanInstalled(env = process.env, platform = process.platform) {
+async function elanLeanInstalled(env = process.env, platform = process.platform) {
     const windows = platform === "win32";
     const paths = windows ? win32 : posix;
     const named = env.ELAN_HOME !== undefined ? "ELAN_HOME" : "HOME";
@@ -4645,8 +4618,24 @@ async function pinnedLeanInstalled(env = process.env, platform = process.platfor
     const program = (name) => paths.join(bin, windows ? `${name}.exe` : name);
     const runnable = async (path) => (await stat(path).catch(() => undefined))?.isFile() === true && (windows || await access(path, constants.X_OK).then(() => true, () => false));
     if (!await runnable(program("lean")) || !await runnable(program("lake")))
-        return { problem: missingLean(folder) };
+        return { missing: true, problem: missingLean(folder) };
     return { lake: program("lake"), lean: program("lean"), env: pinnedLeanChildEnvironment(env, { home, folder, bin, lean: program("lean") }, platform) };
+}
+async function pinnedLeanInstalled(env = process.env, platform = process.platform) {
+    const lean = await elanLeanInstalled(env, platform);
+    if (!("missing" in lean) || platform !== process.platform)
+        return lean;
+    const home = (platform === "win32" ? win32 : posix).resolve(toolsHome(env), "lean", leanToolchainPin.version);
+    try {
+        const build = JSON.parse(await readFile(`${home}/pdd-kit-build.json`, "utf8"));
+        const expected = platform === "win32" ? "win32-x64" : `${platform}-${process.arch}`;
+        if (build.tool !== "lean" || build.version !== leanToolchainPin.version || build.platform !== expected)
+            return lean;
+    }
+    catch {
+        return lean;
+    }
+    return elanLeanInstalled({ ...env, ELAN_HOME: home }, platform);
 }
 /**
  * The environment to run lake or lean with in the Lake package at `dir`, as `pinnedLeanLines` and
@@ -4664,7 +4653,7 @@ async function pinnedLeanEnvironment(dir, env = process.env) {
     }
     return pinnedLeanInstalled(env, process.platform);
 }
-return { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLeanPackageLines, pinnedLeanChildEnvironment, pinnedLeanInstalled, pinnedLeanEnvironment };
+return { unsetEverySpelling, elanHomeLines, elanInstallLines, leanToolchainInstallLines, pinnedLeanPackageLines, pinnedLeanChildEnvironment, missingLean, elanLeanInstalled, pinnedLeanInstalled, pinnedLeanEnvironment };
 })();
 
 // readers/lean-commands-rules.ts
@@ -6946,17 +6935,6 @@ async function generateLeanWith(lsc, file, cwd) {
     return { ...refused.length ? { refused: refused.join("; ") } : {}, files, before, warnings: lscWarnings(run.stderr, run.stdout) };
 }
 return { lscReason, lscWarnings, lscGenDenied, generateLeanWith };
-})();
-
-// backends/tools-home.ts
-const module_backends_tools_home = (() => {
-/**
- * Where pdd-kit keeps the backends' tools it installs, one folder per tool and version, shared by every project and run
- * on the machine: PDD_KIT_TOOLS_HOME, else ~/.pdd-kit/tools. It imports only Node's own modules, since the committed
- * trust gate finds the pinned lsc there too.
- */
-const toolsHome = (env = process.env) => env.PDD_KIT_TOOLS_HOME?.trim() || join(homedir(), ".pdd-kit", "tools");
-return { toolsHome };
 })();
 
 // backends/lemmascript/lsc-package-rules.ts
@@ -16499,6 +16477,13 @@ const { readEntries } = module_readers_git_list_entries;
  * nothing. Given the bytes git printed, a listing that isn't UTF-8 is unread too, never read with a name changed. The
  * listing is read by git-list-entries.ts's proved reader; the decoding and the words of each unread part are this file's.
  */
+/** A setup step needs every path, never just the readable part of a listing. */
+function completeGitList(output) {
+    const list = readNulList(output);
+    if (list.unread.length)
+        throw new Error(["git ls-files -z gave an incomplete list:", ...list.unread].join("\n"));
+    return list.records;
+}
 /** The entries of a `-z` listing, in git's order, and each part of it that isn't one. */
 function readNulList(output) {
     let text;
@@ -16520,7 +16505,7 @@ function readNulList(output) {
         unread.push(`entry ${at} is empty, which git never lists`);
     return { records: read.records, unread };
 }
-return { readNulList };
+return { completeGitList, readNulList };
 })();
 
 // readers/nm-line.ts
@@ -17723,7 +17708,9 @@ function readPalCommand(text, cwd) {
             return `it holds ${word}, which isn't an -I, -D or --include`;
     }
     const absolute = resolve(cwd, pal);
-    return { pal: absolute, home: dirname(dirname(dirname(absolute))), options, includes };
+    const parent = dirname(dirname(absolute));
+    const headerDir = basename(dirname(absolute)) === "bin" ? join(parent, "include") : join(dirname(parent), "test");
+    return { pal: absolute, headerDir, options, includes };
 }
 /** The clang PAL was built with: the link PAL's build makes beside it, else `clang-23`. */
 function palClang(command) {
@@ -19717,8 +19704,7 @@ function standardFix(pal) {
 }
 /** The tokens' files as paths, read from the folder the preprocessor ran in; `<built-in>` and the like stay as they are. */
 const located = (tokens, cwd) => tokens.map(token => token.file.startsWith("<") ? token : { ...token, file: resolve(cwd, token.file) });
-/** The `-I` folders PAL had that the build has too: all but the PAL checkout's own `test`, which holds its pal.h. */
-const buildIncludes = (command) => command.options.flatMap((option, index) => option === "-I" && command.options[index + 1] !== join(command.home, "test") ? [command.options[index + 1]] : []);
+const buildIncludes = (command) => command.options.flatMap((option, index) => option === "-I" && command.options[index + 1] !== command.headerDir ? [command.options[index + 1]] : []);
 /**
  * Every C file the git PATH's absolute folders name tracks in the repository at `root`; when no git repository holds `root`,
  * every C file under it outside hidden folders and node_modules; or why which C files the repository holds can't be told:
@@ -20149,9 +20135,9 @@ async function palTrust(options) {
     };
     const palHeaders = new Map();
     /** Whether `file` is a pal.h that is the PAL checkout's own, byte for byte. */
-    const isPalHeader = (file, home) => {
+    const isPalHeader = (file, headerDir) => {
         if (!palHeaders.has(file))
-            palHeaders.set(file, basename(file) !== "pal.h" ? Promise.resolve(false) : Promise.all([readFile(file, "utf8"), readFile(join(home, "test", "pal.h"), "utf8")]).then(([mine, pal]) => mine === pal, () => false));
+            palHeaders.set(file, basename(file) !== "pal.h" ? Promise.resolve(false) : Promise.all([readFile(file, "utf8"), readFile(join(headerDir, "pal.h"), "utf8")]).then(([mine, pal]) => mine === pal, () => false));
         return palHeaders.get(file);
     };
     const databases = new Map();
@@ -20482,7 +20468,7 @@ async function palTrust(options) {
             const palNames = declarationNames(reading.read);
             const buildNames = declarationNames(reading.build);
             for (const file of files) {
-                if (await isPalHeader(file, command.home))
+                if (await isPalHeader(file, command.headerDir))
                     continue;
                 const pal = palFiles.get(file) ?? [];
                 const build = buildFiles.get(file) ?? [];
@@ -21130,6 +21116,7 @@ const module_backends_pulse_csharp_setup = (() => {
 const { sh } = module_shell_lines;
 const { absolutePathLines } = module_backends_path_program;
 const { posixSh } = module_backends_sh;
+const { toolsHome } = module_backends_tools_home;
 const { buildGuardLine, platformsText, systemLine, systemProgramLine } = module_backends_system;
 /** pal-csharp at the commit the design pins; it has no tags. */
 const palcsPin = { tool: "pal-csharp", version: "b569258c78f65366a5591f75f82b558d6f3f52db", source: "https://github.com/FStarLang/pal-csharp" };
@@ -21311,7 +21298,8 @@ const pinnedDotnetLines = [
 const palcsLines = [
     ...pinnedSdkLines,
     'if pinned_sdk; then palcs_dotnet="$sdk/dotnet"; else palcs_dotnet=""; fi',
-    sh `palcs() { if [ -n "$palcs_dotnet" ]; then ${sh.raw(pinnedEnv)} "$palcs_dotnet" "$d/src/Pal.Tool/bin/Debug/net10.0/palcs.dll" "$@"; else printf '%s %s%s\\n' ${`palcs runs only on .NET SDK ${palcsSdkPin.version} in`} "$sdk" ${", and that folder doesn't have it: run pdd-setup, which installs it there"} >&2; return 127; fi; }`.text,
+    'dll="$d/src/Pal.Tool/bin/Debug/net10.0/palcs.dll"',
+    sh `palcs() { if [ -n "$palcs_dotnet" ]; then ${sh.raw(pinnedEnv)} "$palcs_dotnet" "$dll" "$@"; else printf '%s %s%s\\n' ${`palcs runs only on .NET SDK ${palcsSdkPin.version} in`} "$sdk" ${", and that folder doesn't have it: run pdd-setup, which installs it there"} >&2; return 127; fi; }`.text,
 ];
 /**
  * Every NuGet package restoring pal-csharp's palcs at `palcsPin` brings in, with the SHA-256 of its .nupkg from
@@ -21379,22 +21367,45 @@ const macosBuildToolsLine = [
 /** The opam switch pal-csharp's F* source build runs in, with the packages its CI installs. */
 const opamSwitch = "pal-csharp";
 const opamPackages = ["ocamlfind", "batteries", "pprint", "ppx_deriving", "ppx_deriving_yojson", "stdint", "yojson", "zarith"];
-/** The pieces of a pal-csharp checkout the commands use: the built `palcs`, the annotations assembly, the Pulse library with its checked files, the F* `make tools` installs and the Z3 in that install. */
-const palcsPaths = (home) => ({
-    palcs: join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0", "palcs"),
-    palcsDll: join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0", "palcs.dll"),
-    annotations: join(home, "src", "Pal.Annotations", "bin", "Debug", "net10.0", "Pal.Annotations.dll"),
-    library: join(home, "pulse"),
-    libraryCache: join(home, "pulse", "_cache"),
-    fstar: join(home, "tools", "fstar", "bin", "fstar.exe"),
-    fstarVersion: join(home, "tools", "fstar", "version.txt"),
-    z3: join(home, "tools", "fstar", "lib", "fstar", `z3-${palcsFStar.z3}`, "bin", "z3"),
-});
+const palcsRunLines = [
+    'd="${PDD_KIT_PALCS_HOME:-}"',
+    sh `[ -n "$d" ] || d=${palcsCheckout}`.text,
+    ...palcsLines,
+    sh `cache="$tools/"${palcsPin.tool}/${palcsPin.version}`.text,
+    sh `built() { [ ! -e "$1/pdd-kit-build.json" ] && [ -f "$1/src/Pal.Tool/bin/Debug/net10.0/palcs.dll" ] && [ -f "$1/.git/HEAD" ] && [ "$(cat "$1/.git/HEAD")" = ${palcsPin.version} ]; }`.text,
+    'configured_archive() { [ -n "${PDD_KIT_PALCS_HOME:-}" ] && [ -f "$d/pdd-kit-build.json" ]; }',
+    'if ! configured_archive && ! built "$d"; then',
+    sh `    if built "$cache/"${palcsCheckout}; then d="$cache/"${palcsCheckout}; else d="$cache"; fi`.text,
+    'fi',
+    'if [ -f "$d/pdd-kit-build.json" ]; then',
+    '    dll="$d/palcs/palcs.dll"',
+    sh `    fs="$tools/fstar/"${palcsFStar.commit}`.text,
+    'else',
+    '    built "$d" || { echo "The pinned pal-csharp is not installed. Run pdd-setup." >&2; exit 1; }',
+    '    dll="$d/src/Pal.Tool/bin/Debug/net10.0/palcs.dll"',
+    '    fs="$d/tools/fstar"',
+    'fi',
+    'fstar="$fs/bin/fstar.exe"',
+    sh `z3="$fs/lib/fstar/z3-"${palcsFStar.z3}/bin/z3`.text,
+];
+const palcsPaths = (home, archive = existsSync(join(home, "pdd-kit-build.json"))) => {
+    const bin = archive ? join(home, "palcs") : join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0");
+    const fs = archive ? resolve(toolsHome(), "fstar", palcsFStar.commit) : join(home, "tools", "fstar");
+    return {
+        palcs: join(bin, "palcs"),
+        palcsDll: join(bin, "palcs.dll"),
+        annotations: join(archive ? bin : join(home, "src", "Pal.Annotations", "bin", "Debug", "net10.0"), "Pal.Annotations.dll"),
+        library: join(home, "pulse"),
+        libraryCache: join(home, "pulse", "_cache"),
+        fstar: join(fs, "bin", "fstar.exe"),
+        fstarVersion: join(fs, "version.txt"),
+        z3: join(fs, "lib", "fstar", `z3-${palcsFStar.z3}`, "bin", "z3"),
+    };
+};
 const pins = [
     palcsPin,
     palcsSdkPin,
-    { tool: "ocaml", version: "5.3.0, with opam's ocamlfind batteries pprint ppx_deriving ppx_deriving_yojson stdint yojson zarith", source: "https://opam.ocaml.org" },
-    { tool: "fstar", version: palcsFStar.commit, source: "pal-csharp's tools/fstar-source.txt: FStarLang/FStar PR #4798 merged with master, built by make tools with its own libraries' proofs admitted (ADMIT=1), as F*'s release builds are" },
+    { tool: "fstar", version: palcsFStar.commit, source: "pal-csharp's tools/fstar-source.txt: F* PR #4798 merged with master, with its own libraries' proofs admitted as in F* releases" },
     { tool: "z3", version: palcsFStar.z3, source: "pal-csharp's tools/fstar-source.txt" },
 ];
 /** Microsoft's archive of the pinned SDK for `platform` (see palcsSdkPin). */
@@ -21646,16 +21657,17 @@ const palcsInstall = {
 const palcsSmoke = {
     argv: [posixSh, "-c", [
             "set -eu",
-            `d=${palcsCheckout}`,
-            ...palcsLines,
+            ...palcsRunLines,
             'w="$(mktemp -d)"',
             "trap 'rm -rf \"$w\"' EXIT",
             "printf '%s\\n' 'using PalLang;' 'public static class Smoke {' '  [Requires(\"x < 100\")]' '  [Ensures(\"Result == x + 1\")]' '  public static int Inc(int x) => x + 1;' '}' > \"$w/Smoke.cs\"",
             'palcs -o "$w/out" "$w/Smoke.cs"',
-            `for f in "$w"/out/*.fsti "$w"/out/*.fst; do [ -e "$f" ] || continue; "$d/tools/fstar/bin/fstar.exe" --cache_checked_modules --cache_dir "$w/cache" --already_cached Prims,FStar,Pulse,Pulse.Main,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/out" "$f"; done`,
+            'checked=0',
+            `for f in "$w"/out/*.fsti "$w"/out/*.fst; do [ -e "$f" ] || continue; checked=1; "$fstar" --smt "$z3" --cache_checked_modules --cache_dir "$w/cache" --already_cached Prims,FStar,Pulse,Pulse.Main,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/out" "$f"; done`,
+            '[ "$checked" = 1 ] || { echo "palcs generated no module for the smoke test." >&2; exit 1; }',
         ].join("\n")],
 };
-return { palcsPin, palcsFStar, palcsFStarBuild, dotnetRuntimePin, palcsSdkPin, sdkGlobalJson, dotnetSdkFolder, sdkInstalledMark, sdkCliHome, palcsLines, palcsPackages, palcsCheckout, opamSwitch, palcsPaths, pins, dotnetInstall, opamPin, ocamlInstall, palcsInstall, palcsSmoke };
+return { palcsPin, palcsFStar, palcsFStarBuild, dotnetRuntimePin, palcsSdkPin, sdkGlobalJson, dotnetSdkFolder, sdkInstalledMark, sdkCliHome, palcsLines, palcsPackages, palcsCheckout, opamSwitch, palcsRunLines, palcsPaths, pins, dotnetInstall, opamPin, ocamlInstall, palcsInstall, palcsSmoke };
 })();
 
 // backends/pulse-csharp/dotnet.ts
@@ -21828,14 +21840,14 @@ const { commandProgram, notOnPath, spawnProgram } = module_program_launch;
 const { TrustLedger } = module_trust_ledger;
 const { matchTrusted, readSourceText } = module_backends_trust_kit_sites;
 const { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } = module_backends_pulse_csharp_dotnet;
-const { sdkGlobalJson } = module_backends_pulse_csharp_setup;
+const { palcsPaths, sdkGlobalJson } = module_backends_pulse_csharp_setup;
 const { printedPath, printedTail, printedText } = module_workflows_lib_printed_path;
 /** The attributes whose every use is trust pal-csharp takes, each of which needs its TRUSTED comment. */
 const trustedAttributes = ["PulseBody", "IncludePulse", "IncludePulseFile", "PulseType", "SpecBinding", "SpecType", "SpecOp", "SpecCtor", "SpecCase", "RegionOp", "NonNull"];
 /** The file palcs's `--print-ir` output is kept in, beside the modules it wrote. */
 const palcsIrFile = "palcs.ir";
 /** palcs's build folder in a pal-csharp checkout, which holds the compiler, its annotations and the Roslyn it binds with. */
-const palcsBin = (home) => join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0");
+const palcsBin = (home) => dirname(palcsPaths(home).palcsDll);
 /**
  * The program that reads, from the compilation palcs makes of the given files, every attribute the compiler binds to a
  * type in PalLang, each error the compilation has, and each attribute it can't bind: one JSON line apiece with its file

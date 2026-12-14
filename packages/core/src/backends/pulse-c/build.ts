@@ -43,8 +43,7 @@ export function runCommand(argv: readonly string[], cwd: string, env: NodeJS.Pro
   });
 }
 
-/** PAL's command line as `pal.argv` keeps it: PAL's path, the checkout it is built in, its `-I` folders and `-D` definitions in order, and the headers it preincluded. */
-export type PalCommand = { pal: string; home: string; options: string[]; includes: string[] };
+export type PalCommand = { pal: string; headerDir: string; options: string[]; includes: string[] };
 
 /** PAL's command line from `pal.argv`, relative paths read from `cwd`, or why it can't be read. */
 export function readPalCommand(text: string, cwd: string): PalCommand | string {
@@ -66,7 +65,9 @@ export function readPalCommand(text: string, cwd: string): PalCommand | string {
     else return `it holds ${word}, which isn't an -I, -D or --include`;
   }
   const absolute = resolve(cwd, pal);
-  return { pal: absolute, home: dirname(dirname(dirname(absolute))), options, includes };
+  const parent = dirname(dirname(absolute));
+  const headerDir = basename(dirname(absolute)) === "bin" ? join(parent, "include") : join(dirname(parent), "test");
+  return { pal: absolute, headerDir, options, includes };
 }
 
 /** The clang PAL was built with: the link PAL's build makes beside it, else `clang-23`. */

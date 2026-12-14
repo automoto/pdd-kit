@@ -15,7 +15,10 @@ const { verusRelease, verusRust } = await load("verus/release.ts");
 const { fstarPin, fstarDarwinLibraries } = await load("pulse-c/toolchain.ts");
 const { palPin, palLlvmDarwinX64, palWindowsSources } = await load("pulse-c/pal.ts");
 const { palcsNightly } = await load("pulse-csharp/nightly.ts");
-const { palcsPin, dotnetRuntimePin } = await load("pulse-csharp/setup.ts");
+const { palcsPin, dotnetRuntimePin, pins: palcsInstallerPins } = await load("pulse-csharp/setup.ts");
+const palcsFStarVersion = process.argv[3] === "--installer"
+  ? palcsInstallerPins.find(pin => pin.tool === "fstar").version
+  : palcsNightly.commit;
 const { tlaToolsPin, apalachePin, javaRuntimePin } = await load("tla/pins.ts");
 const { leanToolchainPin } = await load("lean-kit/pins.ts");
 const { lscPin } = await load("lemmascript/pins.ts");
@@ -29,7 +32,7 @@ const tools = [
   { tool: "verus", version: verusRelease.version, platforms: all },
   { tool: "rust", version: verusRust.version, platforms: all },
   { tool: "fstar", version: fstarPin.version, platforms: unixAndWindows, aliases: onArmWindows },
-  { tool: "fstar", version: palcsNightly.commit, platforms: unix },
+  { tool: "fstar", version: palcsFStarVersion, platforms: unix },
   { tool: "tla2tools", version: tlaToolsPin.version, platforms: null },
   { tool: "apalache", version: apalachePin.version, platforms: null },
   { tool: "temurin-jre", version: javaRuntimePin.version, platforms: unixAndWindows, aliases: onArmWindows },

@@ -4,15 +4,16 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 
 import { fstarSkills } from "../fstar-kit/index.ts";
 import { unitSource } from "../layout.ts";
-import { isBuiltCheckout, pinnedCheckout, requireBuild, toolsHome, type PinnedTool } from "../install.ts";
+import { verifierInstall, verifierInstallCommand } from "../verifier-archives.ts";
+import { ensurePalcs, installPalcs, palcsTool } from "./install.ts";
 import { filesOnDisk } from "../planned.ts";
 import type { Command, ProjectLayout, ProofBackend, Support, Unit } from "../types.ts";
-import { csharpFiles, palcsDotnet, palcsHome, palcsLine, runPalcs } from "./palcs.ts";
-import { dotnetInstall, ocamlInstall, palcsFStar, palcsInstall, palcsLines, palcsPaths, palcsPin, palcsCheckout, palcsSdkPin, palcsSmoke, pins } from "./setup.ts";
+import { csharpFiles, palcsHome, palcsLine, runPalcs } from "./palcs.ts";
+import { palcsFStar, palcsRunLines, palcsPaths, palcsPin, palcsSmoke, pins } from "./setup.ts";
 import { lemmaConditionalAwk } from "./markers.ts";
 import { pulseCsharpTerms } from "./terms.ts";
 import { pulseCsharpTools } from "./tools.ts";
-import { shellQuote } from "../../workflows/lib/processes.ts";
+import { sh, shellQuote } from "../../shell-lines.ts";
 import { specQualityTools } from "../spec-quality-tools.ts";
 import { sourceTool } from "../source.ts";
 import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
@@ -32,10 +33,10 @@ export const pulseCsharpLayout = {
     crosscheck: "<project>'s own test project",
 } as const satisfies ProjectLayout;
 
-const home = `\${PDD_KIT_PALCS_HOME:-${palcsCheckout}}`;
+const install = verifierInstallCommand("pulse-csharp");
 
 /** pal-csharp's F* flags that check one generated module: its libraries from their checked files, the Pulse library and the generated modules searched. */
-const fstarFlags = '--cache_checked_modules --cache_dir "$w/cache" --already_cached Prims,FStar,Pulse,Pulse.Main,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/out"';
+const fstarFlags = sh.raw('--smt "$z3" --cache_checked_modules --cache_dir "$w/cache" --already_cached Prims,FStar,Pulse,Pulse.Main,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/out"');
 
 /**
  * A shell line that fails, naming each, when a `[Lemma]` in the C# files `files` (shell words) lacks `[Conditional("PAL")]`,
@@ -51,7 +52,7 @@ const lemmasErased = (files: string) => `LC_ALL=C awk ${shellQuote(lemmaConditio
 const fstarEachModule = (indent = "") => [
     `${indent}for f in "$w"/out/*.fsti "$w"/out/*.fst; do`,
     `${indent}  [ -e "$f" ] || continue`,
-    `${indent}  s=0; "$d/tools/fstar/bin/fstar.exe" ${fstarFlags} --report_assumes warn --message_format json "$f" > "$f.messages" 2>&1 || s=$?`,
+    sh`  s=0; "$fstar" ${fstarFlags} --report_assumes warn --message_format json "$f" > "$f.messages" 2>&1 || s=$?`.text,
     `${indent}  cat "$f.messages"`,
     `${indent}  [ "$s" -eq 0 ] || exit "$s"`,
     `${indent}done`,
@@ -78,8 +79,7 @@ function palcsAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Co
     return {
         argv: ["sh", "-c", [
             "set -eu",
-            `d="${home}"`,
-            ...palcsLines,
+            ...palcsRunLines,
             lemmasErased(files.map(shellQuote).join(" ")),
             'w="$(mktemp -d)"',
             "trap 'rm -rf \"$w\"' EXIT",
@@ -91,7 +91,7 @@ function palcsAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Co
                 ...fstarEachModule(),
                 `pdd-kit tool pulse-csharp trust --out "$w/out" --palcs "$d" ${files.map(shellQuote).join(" ")}`,
                 `case "\${CI:-}" in "" | 0 | false) ;; *) pdd-kit tool pulse-csharp trust-gate --check --dir "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/${trustGateFolder}" ;; esac`,
-            ] : [`for f in "$w"/out/*.fsti "$w"/out/*.fst; do [ -e "$f" ] || continue; "$d/tools/fstar/bin/fstar.exe" ${fstarFlags} --report_assumes warn "$f"; done`],
+            ] : [sh`for f in "$w"/out/*.fsti "$w"/out/*.fst; do [ -e "$f" ] || continue; "$fstar" ${fstarFlags} --report_assumes warn "$f"; done`.text],
         ].join("\n")],
     };
 }
@@ -149,26 +149,6 @@ async function projectSources(unit: Unit, project: string, signal: AbortSignal):
     };
 }
 
-/** The pinned pal-csharp as pdd-kit installs it for itself: its checkout, built by the same setup commands pdd-setup runs, in a folder of its own. */
-export const palcsTool: PinnedTool = {
-    tool: "pal-csharp",
-    version: palcsPin.version,
-    // palcs runs as palcs.dll under the pinned SDK's dotnet (see palcsDotnet), so that is what a build must leave.
-    installed: async dir => isBuiltCheckout(dir, palcsPin.version, palcsPaths(dir).palcsDll, false),
-    install: () => {
-        // pal-csharp's F* checks with its Z3: where that Z3 has no build, it stops before it downloads anything.
-        requireBuild({ tool: "pal-csharp", version: palcsPin.version }, `pal-csharp's Z3 ${palcsFStar.z3}`, Object.keys(palcsFStar.z3Builds));
-        return [dotnetInstall, ocamlInstall, palcsInstall];
-    },
-    // The commands run in the install's own folder: the tools folder they install the pinned SDK in is the one pdd-kit
-    // reads, made absolute from where pdd-kit runs.
-    env: dir => ({ PDD_KIT_PALCS_HOME: dir, PDD_KIT_TOOLS_HOME: resolve(toolsHome()) }),
-    // On macOS, Homebrew's formulae API and its bottles (ghcr.io, which redirects to pkg-containers.githubusercontent.com)
-    // too: F*'s build installs GNU make and tools there (macosBuildFormulae), and opam the libraries' system packages.
-    hosts: ["github.com", "dot.net", "builds.dotnet.microsoft.com", "api.nuget.org", "opam.ocaml.org", "formulae.brew.sh", "ghcr.io", "pkg-containers.githubusercontent.com"],
-    relocatable: false,
-};
-
 /**
  * Whether pal-csharp can translate the unit: `palcs` on its C# files, translation only. Any error-level PALCS
  * diagnostic is a refusal, with each diagnostic's id and line as a reason, and names no fallback. At
@@ -176,7 +156,7 @@ export const palcsTool: PinnedTool = {
  * PALCS0594, and general LINQ, PALCS0622, are errors at lines 103 and 115; `[Admit]`, PALCS0900, and `Pal.Assume`,
  * PALCS0902, are warnings at lines 147 and 149), and src/Pal.Compiler/Diagnostics/Diagnostics.cs:78 writes the
  * severity into diagnostics.json in lower case, so an error is `"error"`. An F*
- * failure isn't a refusal. A palcs that isn't built at the pinned commit is installed first (see `pinnedCheckout`); one that
+ * failure isn't a refusal. A palcs that isn't built at the pinned commit is installed first; one that
  * can't be installed, or that crashes without a diagnostic, stops resolution instead.
  * palcs translates only the C# the project has: C# the plan will create isn't there to translate, and is written in what
  * palcs takes, so a unit with only new C# is verified in place.
@@ -188,7 +168,7 @@ async function supports(unit: Unit, signal: AbortSignal, project?: string): Prom
     const inPlace: Support = { ok: true, relation: { kind: "in-place", erasure: { argv: ["dotnet", "build", "-c", "Release"], cwd: relative(cwd, dirname(all[0]!)) || "." } } };
     const { existing: files } = await filesOnDisk(all, cwd);
     if (!files.length) return inPlace;
-    const palcsHome_ = await pinnedCheckout(palcsHome(cwd), "PDD_KIT_PALCS_HOME", palcsTool, home => palcsPaths(home).palcsDll, signal, false);
+    const palcsHome_ = await ensurePalcs(cwd, signal, true);
     const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-palcs-supports-"));
     try {
         const translation = await runPalcs(palcsHome_, files, join(scratch, "out"), cwd, signal);
@@ -207,9 +187,8 @@ export const pulseCsharp = {
     title: "Pulse through pal-csharp, verifying the C# in place",
     languages: ["csharp"],
     supports,
-    // The check and prove commands run palcs only on the tools folder's SDK, so it is installed there too.
-    ensureTool: async (cwd, signal) => { await pinnedCheckout(palcsHome(cwd), "PDD_KIT_PALCS_HOME", palcsTool, home => palcsPaths(home).palcsDll, signal, false); await palcsDotnet(cwd, signal); },
-    setup: { pins, layout: pulseCsharpLayout, install: [dotnetInstall, ocamlInstall, palcsInstall], ready: palcsSmoke },
+    ensureTool: async (cwd, signal) => { await ensurePalcs(cwd, signal); },
+    setup: { pins, layout: pulseCsharpLayout, install: [install], ready: palcsSmoke },
     translators: [{
         id: "palcs",
         tool: "palcs",
@@ -218,16 +197,12 @@ export const pulseCsharp = {
         direction: "to-formal",
         preference: "preferred",
         languages: ["csharp"],
-        run: (unit, out) => ({ argv: [join(dotnetSdkHome(), "dotnet"), palcsPaths(palcsCheckout).palcsDll, "-o", out, ...unit.files.filter(file => file.endsWith(".cs"))] }),
+        run: (unit, out) => ({ argv: [join(dotnetSdkHome(), "dotnet"), palcsPaths(palcsHome(process.cwd())).palcsDll, "-o", out, ...unit.files.filter(file => file.endsWith(".cs"))] }),
         notes: "One Pulse module per translated member. palcs exits 0 with warnings only, and [Admit] (PALCS0900) and Pal.Assume (PALCS0902) are warnings (src/Pal.Compiler/Diagnostics/Catalog.cs:147,149 at b569258c; src/Pal.Tool/Program.cs:148 exits 1 only on an error), so read diagnostics.json, not the exit code.",
     }],
     commands: { check: unit => palcsAndFStar(unit, false), prove: unit => palcsAndFStar(unit, true), checksTogether: true, sources: projectSources },
     ci: {
-        install: [
-            { name: `Install the .NET SDK pdd-kit pins (${palcsSdkPin.version}) that pal-csharp builds with`, run: dotnetInstall, cacheKey: [`dotnet-sdk-${palcsSdkPin.version}`] },
-            { name: "Install OCaml 5.3.0 and the opam packages pal-csharp's F* source build needs, unless that F* is already built", run: ocamlInstall, cacheKey: ["ocaml-5.3.0"] },
-            { name: "Check out pal-csharp at its pinned commit and build its F* (about 35 minutes on a 4-core runner, and nothing when the cache holds it), palcs and its Pulse library", run: palcsInstall, cacheKey: ["pal-csharp-fstar", palcsFStar.commit], cachePath: `${palcsCheckout}/tools/fstar` },
-        ],
+        install: [{ name: "Install the pinned pal-csharp, F* and .NET SDK", run: install }],
         files: [{
             path: `${trustGateFolder}/${trustGateFile}`,
             write: { argv: ["pdd-kit", "tool", "pulse-csharp", "trust-gate"] },
@@ -238,8 +213,7 @@ export const pulseCsharp = {
             run: {
                 argv: ["sh", "-c", [
                     "set -eu",
-                    `d="${home}"`,
-                    ...palcsLines,
+                    ...palcsRunLines,
                     'top="$(mktemp -d)"',
                     "trap 'rm -rf \"$top\"' EXIT",
                     'covered=""',
@@ -265,8 +239,8 @@ export const pulseCsharp = {
         }],
     },
     skills: ["pulse-csharp", ...fstarSkills],
-    tools: { ...pulseCsharpTools, ...specQualityTools("in-place", pins), source: sourceTool("pulse-csharp", pulseCsharpSources) },
+    tools: { install: verifierInstall("pulse-csharp", installPalcs), ...pulseCsharpTools, ...specQualityTools("in-place", pins), source: sourceTool("pulse-csharp", pulseCsharpSources) },
     terms: pulseCsharpTerms,
 } satisfies ProofBackend;
 
-export { palcsFStar };
+export { palcsFStar, palcsTool };

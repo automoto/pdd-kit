@@ -121,9 +121,10 @@ Everything sits in the user's own package; nothing goes in a folder of its own.
 - **The Lake package is the TypeScript package**: `lakefile.lean` and `lean-toolchain` beside its `package.json`. Its
   `lean-toolchain` names the Lean toolchain LemmaScript pins, which `pdd-kit tool lemmascript knowledge` lists. Check,
   prove and CI stop on any other toolchain, and on an `ELAN_HOME` that is set but isn't an absolute path, so elan never
-  downloads a toolchain nothing checked. The lakefile requires LemmaScript from the project's
-  `.pdd-kit/vendor/LemmaScript`, where setup checks it out beside Velvet, with a `lean_lib` per folder of verified
-  TypeScript (`srcDir` names the folder, `roots` each module):
+  downloads a toolchain nothing checked. Keep the `require` path to `.pdd-kit/vendor/LemmaScript` and add a
+  `lean_lib` per folder of verified TypeScript (`srcDir` names the folder, `roots` each module). After writing
+  the lakefile, run `pdd-kit tool lemmascript install`. It reuses a built checkout at the pin or writes local
+  `.lake/package-overrides.json` paths to the prebuilt packages. Don't commit these machine-specific paths.
 
   ```lean
   import Lake
@@ -142,7 +143,7 @@ Everything sits in the user's own package; nothing goes in a folder of its own.
   its release. Next to `foo.ts`,
   `lsc gen --backend=lean foo.ts` writes `foo.types.lean` and `foo.def.lean`: generated, never edited,
   the same bytes on every run. You write `foo.spec.lean` (ghost definitions, lemmas) and `foo.proof.lean`. Module names are
-  global across the Lake packages. Setup leaves LemmaScript's checkout with only its core library, so its own examples
+  global across the Lake packages. The installed LemmaScript package includes only its core library, so its own examples
   (`clamp`, `swap` and others) take no name from you; `//@ lean-module <name>` settles a clash between two of your files.
   It names all four files after `<name>`, beside the TypeScript file: lsc writes `<name>.types.lean` and `<name>.def.lean`,
   you write `<name>.spec.lean` and `<name>.proof.lean`, and the lakefile's `roots` list `«<name>.def»` and the others.

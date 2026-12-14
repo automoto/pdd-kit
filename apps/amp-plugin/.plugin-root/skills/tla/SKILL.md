@@ -64,8 +64,8 @@ The single-run `pdd-kit tool tla tlc` wrapper exits `0` only on `PASS`, and `1` 
 `UNCHECKED` run (`125` when TLC couldn't read the spec or configuration). Read the verdict and the printed `exit` line
 too. The unit's prove command is the gate CI runs.
 
-Put `java` on `PATH` before running TLC. The backend installs and checks the checksum of the TLA+ tools jar, not Java.
-The same jar contains TLC and the SANY parser.
+`pdd-kit tool tla install` installs the pinned Java runtime and the TLA+ tools jar, which contains TLC and the SANY
+parser. The backend finds the runtime in its tools folder. Apalache installs on first use.
 
 ## Model
 

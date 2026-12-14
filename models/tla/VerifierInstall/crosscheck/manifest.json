@@ -1,0 +1,29 @@
+{
+  "replay": [
+    "node",
+    "replay.mjs"
+  ],
+  "coverage": ["node", "coverage.mjs"],
+  "files": [
+    "models/tla/McpRoots/crosscheck/coverage.mjs",
+    "models/tla/VerifierInstall/crosscheck/coverage.mjs",
+    "packages/core/src/backends/install.ts",
+    "packages/core/src/backends/install-rules.ts",
+    "packages/core/src/backends/verifier-access-rules.ts",
+    "packages/core/src/backends/verifier-selection-rules.ts",
+    "packages/core/src/backends/verifier-archives.ts",
+    "packages/core/src/backends/verifier-pins.ts",
+    "packages/core/src/backends/artifact-rules.ts",
+    "packages/core/src/backends/artifact-source.ts",
+    "packages/core/src/tool-manifest-rules.ts",
+    "packages/core/src/backends/tla/pins.ts",
+    "packages/core/scripts/artifact-install.mjs",
+    "packages/core/scripts/image-unpack.mjs",
+    "packages/core/test/support/zip.ts",
+    "models/tla/VerifierInstall/VerifierInstall.tla",
+    "models/tla/VerifierInstall/crosscheck/TraceVerifierInstall.tla",
+    "models/tla/VerifierInstall/crosscheck/record.mjs",
+    "models/tla/VerifierInstall/crosscheck/replay.mjs",
+    "models/tla/VerifierInstall/crosscheck/gh.mjs"
+  ]
+}

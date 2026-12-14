@@ -9578,7 +9578,7 @@ const module_backends_verus_account = (() => {
 const { AsyncLocalStorage } = node_async_hooks;
 const { spawn, spawnSync } = node_child_process;
 const { createHash, randomBytes } = node_crypto;
-const { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync, readSync, statSync, writeFileSync } = node_fs;
+const { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, statSync, writeFileSync } = node_fs;
 const { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } = node_fs_promises;
 const { homedir, tmpdir } = node_os;
 const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } = node_path;
@@ -12172,6 +12172,26 @@ function rustflagProblems(flags, where, label = "CONFIG") {
  * registry's token), which change no byte of a locked crate. PATH is rebuilt and VERUS_Z3_PATH set (see buildEnvironment).
  */
 const passedVariables = /^(?:HOME|USER|LOGNAME|USERNAME|LANG|TMPDIR|TMP|TEMP|SystemRoot|SYSTEMROOT|SystemDrive|windir|ComSpec|USERPROFILE|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|ProgramData|ProgramFiles|ProgramFiles\(x86\)|ProgramW6432|CommonProgramFiles|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE|OS|HTTPS?_PROXY|https?_proxy|NO_PROXY|no_proxy|SSL_CERT_FILE|SSL_CERT_DIR|SSH_AUTH_SOCK|CARGO_HOME|RUSTUP_HOME|RUSTUP_TOOLCHAIN|CARGO_REGISTRY_TOKEN|CARGO_REGISTRIES_[A-Z0-9_]+_TOKEN|CARGO_(?:HTTP|NET)_[A-Z0-9_]+)$/;
+function rustToolchainReady(home, toolchain) {
+    const root = join(home, "toolchains", toolchain);
+    return !root.includes(delimiter) && ["cargo", "rustc", "rustdoc"].every(name => onPath(name, { PATH: join(root, "bin") }) !== undefined)
+        && ["core", "std"].every(name => existsSync(join(root, "lib", "rustlib", "src", "rust", "library", name, "src", "lib.rs")));
+}
+function archivedRust(dir, toolchain) {
+    const bin = join(dir, "bin");
+    const home = join(dir, "rustup");
+    try {
+        const build = JSON.parse(readFileSync(join(dir, "pdd-kit-build.json"), "utf8"));
+        if (build.tool !== "rust" || build.platform !== hostPlatform() || build.version !== toolchain.split("-")[0])
+            return undefined;
+        if (!rustToolchainReady(home, toolchain) || !["rustup", "cargo", "rustc", "rustdoc"].every(name => onPath(name, { PATH: bin }) !== undefined))
+            return undefined;
+        return { bin, env: { RUSTUP_HOME: home, RUSTUP_TOOLCHAIN: toolchain, RUSTUP_AUTO_INSTALL: "0" } };
+    }
+    catch {
+        return undefined;
+    }
+}
 /**
  * The environment a crate's account runs in, and what in the caller's environment `env` would make the build that ships
  * there other than what Verus checked (see the trust boundary at the top of this module). `env` in the result is the
@@ -12197,6 +12217,11 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
     const inside = (folder) => under(folder, untrusted);
     const trusted = trustedFolders(env, platform).filter(folder => !inside(folder));
     const isTrusted = (file) => under(file, trusted) && !inside(file);
+    const tools = env.PDD_KIT_TOOLS_HOME?.trim() || join(env.HOME || env.USERPROFILE || homedir(), ".pdd-kit", "tools");
+    const release = realPath(join(tools, "verus", verusVersion, ".verus", `verus-${verusBundleName(platform)}`));
+    const rust = isTrusted(release) ? accountRust(tools, release) : undefined;
+    if (rust && !inside(rust.bin) && !inside(rust.env.RUSTUP_HOME))
+        trusted.push(rust.bin, rust.env.RUSTUP_HOME);
     const pathName = Object.keys(env).find(name => name.toUpperCase() === "PATH") ?? "PATH";
     const entries = (env[pathName] ?? "").split(delimiter);
     // Each program the build runs by name, as each program that starts one finds it. On POSIX every one of them (execvp,
@@ -12328,12 +12353,20 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
             break;
         }
     }
+    const clean = {};
+    for (const [name, value] of Object.entries(env))
+        if (value !== undefined && passedVariables.test(name))
+            clean[name] = value;
+    const hostPath = kept.join(delimiter);
+    const hostRust = env.RUSTUP_HOME || env.RUSTUP_TOOLCHAIN || (hostPath && ["cargo", "rustc", "rustup"].some(name => onPath(name, { PATH: hostPath }, platform)));
+    if (rust && !hostRust && isTrusted(rust.env.RUSTUP_HOME) && [rust.bin, rust.toolchainBin].every(folder => isTrusted(folder) && !runsUntrusted(folder, new Set()))) {
+        kept.unshift(rust.bin);
+        Object.assign(clean, rust.env);
+    }
     // With no verus on that PATH, the pinned release in pdd-kit's tools folder, where pdd-kit's own install and the documented
     // one put it, goes first on it when it really is in a trusted folder and every program in it is: so neither a CI job nor
     // a shell has to put it on PATH, and nothing from it runs before that is known.
     if (onPath("verus", { PATH: kept.join(delimiter), PATHEXT: cleanPathExtensions }, platform) === undefined) {
-        const tools = env.PDD_KIT_TOOLS_HOME?.trim() || join(env.HOME || env.USERPROFILE || homedir(), ".pdd-kit", "tools");
-        const release = realPath(join(tools, "verus", verusVersion, ".verus", `verus-${verusBundleName(platform)}`));
         if (existsSync(release) && statSync(release).isDirectory() && isTrusted(release) && !runsUntrusted(release, new Set()))
             kept.unshift(release);
     }
@@ -12378,16 +12411,30 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
         else if (/^(?:LD_PRELOAD|LD_AUDIT|LD_LIBRARY_PATH|DYLD_.+|COMPILER_PATH|GCC_EXEC_PREFIX|LIBRARY_PATH|CPATH|C_INCLUDE_PATH|CPLUS_INCLUDE_PATH|(?:CC|CXX|LD|AR|CFLAGS|CXXFLAGS|LDFLAGS)(?:_.+)?|(?:MOLD|LLVM|CLANG)_.+)$/.test(name))
             refuse("hands a C compiler, the linker or the loader other code, programs, flags or search paths");
     }
-    const clean = {};
-    for (const [name, value] of Object.entries(env))
-        if (value !== undefined && passedVariables.test(name))
-            clean[name] = value;
     clean[pathName] = kept.join(delimiter);
     if (windows)
         clean.PATHEXT = cleanPathExtensions;
     if (bundled !== undefined)
         clean.VERUS_Z3_PATH = bundled;
     return { env: clean, untrusted, trusted, problems, lines, refused };
+}
+function accountRust(tools, release) {
+    try {
+        const version = JSON.parse(readFileSync(join(release, "version.json"), "utf8"));
+        const target = /^(\d+\.\d+\.\d+)-[a-zA-Z0-9_-]+/.exec(version.verus.toolchain);
+        if (!target)
+            return undefined;
+        const dir = join(realPath(tools), "rust", target[1]);
+        const rust = archivedRust(dir, target[0]);
+        if (!rust || realPathAsStored(rust.bin) !== rust.bin || realPathAsStored(rust.env.RUSTUP_HOME) !== rust.env.RUSTUP_HOME)
+            return undefined;
+        const toolchainBin = realPathAsStored(join(rust.env.RUSTUP_HOME, "toolchains", target[0], "bin"));
+        if (under(toolchainBin, [rust.env.RUSTUP_HOME]))
+            return { ...rust, toolchainBin };
+    }
+    catch {
+        return undefined;
+    }
 }
 /**
  * The name Verus gives its release bundle for a platform, as Node names the platform: the processor (`x86` for x64),
@@ -12477,7 +12524,7 @@ function missingVerus(environment, release, platform = process.platform) {
     const here = hostPlatform(platform);
     if (!verusPlatforms(release).includes(here))
         return { why, fix: `Verus ${release.version} has no build for this platform, ${here}, so pdd-kit can't install it here: pdd-kit installs it on ${platformsText(verusPlatforms(release))}. Check this crate on one of those platforms.` };
-    return { why, fix: `${leave || "I"}nstall Verus ${release.version} in pdd-kit's tools folder, outside the checkout, with the command below, which checks the release's SHA-256 before it unpacks anything; the account finds it there itself. Then run this again:\n  ${verusInstallLines(release, here).join("; ")}` };
+    return { why, fix: `${leave || "I"}nstall Verus ${release.version} in pdd-kit's tools folder, outside the checkout, with the command below, which checks the release's SHA-256 before it unpacks anything; the account finds it there itself. Then run this again:\n  pdd-kit tool verus install` };
 }
 /** The verus the account runs: the first on the PATH of `environment`, as Rust's Command finds it. */
 function accountVerus(environment, platform = process.platform) {
@@ -13437,14 +13484,14 @@ async function checkTrust(args, release) {
     if ("problem" in verus || verus.version !== verusVersion) {
         const program = accountVerus(environment);
         const found = "problem" in verus ? verus.problem : `the Verus on PATH${program === undefined ? "" : `, ${program},`} is ${verus.version}`;
-        process.stderr.write(`trust-gate.mjs verus reads the VIR log of Verus ${verusVersion}, and ${found}, so it compared nothing. Install Verus ${verusVersion} in pdd-kit's tools folder, outside the checkout, with the command below, which checks the release's SHA-256 before it unpacks anything, and take the Verus of another release off PATH: the check finds the tools folder's itself when PATH has no verus. Or write trust-gate.mjs again with \`pdd-kit tool verus trust-gate\` from the pdd-kit whose Verus is the one CI installs, and commit it. To install:\n  ${verusInstallLines(release, `${process.platform}-${process.arch}`).join("; ")}\n`);
+        process.stderr.write(`trust-gate.mjs verus reads the VIR log of Verus ${verusVersion}, and ${found}, so it compared nothing. Install Verus ${verusVersion} in pdd-kit's tools folder, outside the checkout, with the command below, which checks the release's SHA-256 before it unpacks anything, and take the Verus of another release off PATH: the check finds the tools folder's itself when PATH has no verus. Or write trust-gate.mjs again with \`pdd-kit tool verus trust-gate\` from the pdd-kit whose Verus is the one CI installs, and commit it. To install:\n  pdd-kit tool verus install\n`);
         return 1;
     }
     const account = await trustAccount(crate, options.expect, spawnCommand, release, options.files);
     process.stdout.write(`${account.lines.join("\n")}\n`);
     return account.matches ? 0 : 1;
 }
-return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, accountTargetsHome, accountTargetsMark, systemToolTimeoutMs, boundedRun, windowsToolPath, cutShort, logDrift, specModuleName, specModulePaths, forgetBinary, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, spotsIn, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
+return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, accountTargetsHome, accountTargetsMark, systemToolTimeoutMs, boundedRun, windowsToolPath, cutShort, logDrift, specModuleName, specModulePaths, forgetBinary, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, spotsIn, rustToolchainReady, archivedRust, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
 })();
 
 const verusGateModule = module_backends_verus_account;

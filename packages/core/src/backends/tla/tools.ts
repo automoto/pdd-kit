@@ -54,11 +54,11 @@ const tlc: BackendGate = {
     // TLC reads the last -config it is given, so its own -config would check another configuration than the one this
     // reads, judges by and records in the run's receipt.
     if (options.some(option => option === "-config" || option.startsWith("-config="))) throw new UsageError("Name the configuration with --config, not TLC's own -config: pdd-kit tool tla tlc reads and records the configuration --config names.");
-    const jar = await ensureTlaTools(signal);
+    const { jar, env } = await ensureTlaTools(signal);
     const path = resolve(spec);
     const configPath = resolve(config.given ? config.value : configFileOf(path));
     const configText = await readFile(configPath, "utf8").catch(() => undefined);
-    const run = await runTlc(path, { cwd: dirname(path), signal, jar, ...config.given ? { config: configPath } : {}, args: options });
+    const run = await runTlc(path, { cwd: dirname(path), signal, jar, env, ...config.given ? { config: configPath } : {}, args: options });
     const outcome = parseTlcOutput(run.output, { exitCode: run.exitCode, timedOut: run.timedOut, options, ...configText === undefined ? {} : { config: configText } });
     const text = [describeTlcOutcome(outcome), "", `$ ${run.command}`, `exit ${run.exitCode ?? "by signal"}`, printedTail(tail(run.output, 20_000))].join("\n");
     // Its verdict, as the backend's check and prove commands take TLC's: only a pass is 0, and a spec or configuration
@@ -143,14 +143,14 @@ const apalache: BackendTool = {
   forwardsOptions: true,
   async run(args, signal) {
     if (!args.length) throw new UsageError("Give apalache-mc its arguments: pdd-kit tool tla apalache check --inv=<Invariant> --length=<n> <Spec.tla>");
-    const binary = await ensureApalache(signal);
+    const { binary, env } = await ensureApalache(signal);
     // On Windows apalache-mc.bat runs through cmd.exe, which refuses a word it could read as more than one.
     try {
       invocation(programAt(binary), args);
     } catch (error) {
       throw new UsageError(error instanceof Error ? error.message : String(error));
     }
-    const run = await runProcess([binary, ...args], { cwd: process.cwd(), signal });
+    const run = await runProcess([binary, ...args], { cwd: process.cwd(), signal, env });
     if (run.error) throw new Error(`apalache-mc could not start: ${run.error}`);
     const failure = processFailure(run);
     return [`$ ${[join(dirname(binary), "apalache-mc"), ...args].map(shellQuote).join(" ")}`, failure === undefined ? "exit 0" : failure, printedTail(tail(`${run.stdout}\n${run.stderr}`, 20_000))].join("\n");

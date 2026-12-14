@@ -1,8 +1,10 @@
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 import { sh } from "../../shell-lines.ts";
 import { absolutePathLines } from "../path-program.ts";
 import { posixSh } from "../sh.ts";
+import { toolsHome } from "../tools-home.ts";
 import { buildGuardLine, platformsText, systemLine, systemProgramLine } from "../system.ts";
 import type { Command, ToolPin } from "../types.ts";
 
@@ -197,7 +199,8 @@ const pinnedDotnetLines = [
 export const palcsLines = [
     ...pinnedSdkLines,
     'if pinned_sdk; then palcs_dotnet="$sdk/dotnet"; else palcs_dotnet=""; fi',
-    sh`palcs() { if [ -n "$palcs_dotnet" ]; then ${sh.raw(pinnedEnv)} "$palcs_dotnet" "$d/src/Pal.Tool/bin/Debug/net10.0/palcs.dll" "$@"; else printf '%s %s%s\\n' ${`palcs runs only on .NET SDK ${palcsSdkPin.version} in`} "$sdk" ${", and that folder doesn't have it: run pdd-setup, which installs it there"} >&2; return 127; fi; }`.text,
+    'dll="$d/src/Pal.Tool/bin/Debug/net10.0/palcs.dll"',
+    sh`palcs() { if [ -n "$palcs_dotnet" ]; then ${sh.raw(pinnedEnv)} "$palcs_dotnet" "$dll" "$@"; else printf '%s %s%s\\n' ${`palcs runs only on .NET SDK ${palcsSdkPin.version} in`} "$sdk" ${", and that folder doesn't have it: run pdd-setup, which installs it there"} >&2; return 127; fi; }`.text,
 ];
 
 /**
@@ -272,23 +275,47 @@ const macosBuildToolsLine = [
 export const opamSwitch = "pal-csharp";
 const opamPackages = ["ocamlfind", "batteries", "pprint", "ppx_deriving", "ppx_deriving_yojson", "stdint", "yojson", "zarith"];
 
-/** The pieces of a pal-csharp checkout the commands use: the built `palcs`, the annotations assembly, the Pulse library with its checked files, the F* `make tools` installs and the Z3 in that install. */
-export const palcsPaths = (home: string) => ({
-    palcs: join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0", "palcs"),
-    palcsDll: join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0", "palcs.dll"),
-    annotations: join(home, "src", "Pal.Annotations", "bin", "Debug", "net10.0", "Pal.Annotations.dll"),
-    library: join(home, "pulse"),
-    libraryCache: join(home, "pulse", "_cache"),
-    fstar: join(home, "tools", "fstar", "bin", "fstar.exe"),
-    fstarVersion: join(home, "tools", "fstar", "version.txt"),
-    z3: join(home, "tools", "fstar", "lib", "fstar", `z3-${palcsFStar.z3}`, "bin", "z3"),
-});
+export const palcsRunLines = [
+    'd="${PDD_KIT_PALCS_HOME:-}"',
+    sh`[ -n "$d" ] || d=${palcsCheckout}`.text,
+    ...palcsLines,
+    sh`cache="$tools/"${palcsPin.tool}/${palcsPin.version}`.text,
+    sh`built() { [ ! -e "$1/pdd-kit-build.json" ] && [ -f "$1/src/Pal.Tool/bin/Debug/net10.0/palcs.dll" ] && [ -f "$1/.git/HEAD" ] && [ "$(cat "$1/.git/HEAD")" = ${palcsPin.version} ]; }`.text,
+    'configured_archive() { [ -n "${PDD_KIT_PALCS_HOME:-}" ] && [ -f "$d/pdd-kit-build.json" ]; }',
+    'if ! configured_archive && ! built "$d"; then',
+    sh`    if built "$cache/"${palcsCheckout}; then d="$cache/"${palcsCheckout}; else d="$cache"; fi`.text,
+    'fi',
+    'if [ -f "$d/pdd-kit-build.json" ]; then',
+    '    dll="$d/palcs/palcs.dll"',
+    sh`    fs="$tools/fstar/"${palcsFStar.commit}`.text,
+    'else',
+    '    built "$d" || { echo "The pinned pal-csharp is not installed. Run pdd-setup." >&2; exit 1; }',
+    '    dll="$d/src/Pal.Tool/bin/Debug/net10.0/palcs.dll"',
+    '    fs="$d/tools/fstar"',
+    'fi',
+    'fstar="$fs/bin/fstar.exe"',
+    sh`z3="$fs/lib/fstar/z3-"${palcsFStar.z3}/bin/z3`.text,
+];
+
+export const palcsPaths = (home: string, archive = existsSync(join(home, "pdd-kit-build.json"))) => {
+    const bin = archive ? join(home, "palcs") : join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0");
+    const fs = archive ? resolve(toolsHome(), "fstar", palcsFStar.commit) : join(home, "tools", "fstar");
+    return {
+        palcs: join(bin, "palcs"),
+        palcsDll: join(bin, "palcs.dll"),
+        annotations: join(archive ? bin : join(home, "src", "Pal.Annotations", "bin", "Debug", "net10.0"), "Pal.Annotations.dll"),
+        library: join(home, "pulse"),
+        libraryCache: join(home, "pulse", "_cache"),
+        fstar: join(fs, "bin", "fstar.exe"),
+        fstarVersion: join(fs, "version.txt"),
+        z3: join(fs, "lib", "fstar", `z3-${palcsFStar.z3}`, "bin", "z3"),
+    };
+};
 
 export const pins: readonly ToolPin[] = [
     palcsPin,
     palcsSdkPin,
-    { tool: "ocaml", version: "5.3.0, with opam's ocamlfind batteries pprint ppx_deriving ppx_deriving_yojson stdint yojson zarith", source: "https://opam.ocaml.org" },
-    { tool: "fstar", version: palcsFStar.commit, source: "pal-csharp's tools/fstar-source.txt: FStarLang/FStar PR #4798 merged with master, built by make tools with its own libraries' proofs admitted (ADMIT=1), as F*'s release builds are" },
+    { tool: "fstar", version: palcsFStar.commit, source: "pal-csharp's tools/fstar-source.txt: F* PR #4798 merged with master, with its own libraries' proofs admitted as in F* releases" },
     { tool: "z3", version: palcsFStar.z3, source: "pal-csharp's tools/fstar-source.txt" },
 ];
 
@@ -552,12 +579,13 @@ export const palcsInstall: Command = {
 export const palcsSmoke: Command = {
     argv: [posixSh, "-c", [
         "set -eu",
-        `d=${palcsCheckout}`,
-        ...palcsLines,
+        ...palcsRunLines,
         'w="$(mktemp -d)"',
         "trap 'rm -rf \"$w\"' EXIT",
         "printf '%s\\n' 'using PalLang;' 'public static class Smoke {' '  [Requires(\"x < 100\")]' '  [Ensures(\"Result == x + 1\")]' '  public static int Inc(int x) => x + 1;' '}' > \"$w/Smoke.cs\"",
         'palcs -o "$w/out" "$w/Smoke.cs"',
-        `for f in "$w"/out/*.fsti "$w"/out/*.fst; do [ -e "$f" ] || continue; "$d/tools/fstar/bin/fstar.exe" --cache_checked_modules --cache_dir "$w/cache" --already_cached Prims,FStar,Pulse,Pulse.Main,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/out" "$f"; done`,
+        'checked=0',
+        `for f in "$w"/out/*.fsti "$w"/out/*.fst; do [ -e "$f" ] || continue; checked=1; "$fstar" --smt "$z3" --cache_checked_modules --cache_dir "$w/cache" --already_cached Prims,FStar,Pulse,Pulse.Main,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/out" "$f"; done`,
+        '[ "$checked" = 1 ] || { echo "palcs generated no module for the smoke test." >&2; exit 1; }',
     ].join("\n")],
 };

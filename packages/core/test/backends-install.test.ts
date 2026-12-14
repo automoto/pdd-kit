@@ -2,7 +2,8 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFile, spawn, spawnSync } from "node:child_process";
-import { closeSync, openSync } from "node:fs";
+import { closeSync, openSync, promises } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { access, chmod, copyFile, lstat, mkdir, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -46,6 +47,34 @@ const tool = (counter: string, options: { relocatable?: boolean; fail?: boolean 
     install: () => [{ argv: ["sh", "-c", options.fail ? `echo x >> "$1"; echo 'no route to host' >&2; exit 3` : 'echo x >> "$1"; echo 1.2.3 > tool', "sh", counter] }],
     hosts: ["widgets.example.org"],
     relocatable: options.relocatable ?? true,
+});
+
+test("a Windows sharing delay during publication retries the rename without reinstalling", async t => {
+    const tools = await online(t);
+    const counter = join(tools, "installs");
+    const pin = tool(counter);
+    const destination = join(toolsHome(), pin.tool, pin.version);
+    const rename = promises.rename;
+    let attempts = 0;
+    promises.rename = async (from, to) => {
+        if (to === destination && String(from).startsWith(destination + ".installing-")) {
+            if (++attempts === 1) t.mock.property(process, "platform", "win32");
+            if (attempts <= 2) throw Object.assign(new Error("sharing delay"), { code: "EPERM" });
+            t.mock.restoreAll();
+        }
+        return rename(from, to);
+    };
+    syncBuiltinESMExports();
+    try {
+        assert.equal(await pinnedToolHome(pin, signal()), destination);
+        assert.equal(attempts, 3);
+        assert.equal((await readFile(counter, "utf8")).trim(), "x");
+        assert.ok(await pin.installed(destination, signal()));
+    } finally {
+        t.mock.restoreAll();
+        promises.rename = rename;
+        syncBuiltinESMExports();
+    }
 });
 
 test("a tool that isn't in pdd-kit's tools folder is installed into <tools>/<tool>/<version> with a mark naming it, and a later run reuses that copy without installing again", async t => {
@@ -258,7 +287,7 @@ test("a tool whose archives a GitHub release holds for the signed-in person is d
         "#!/bin/sh",
         `echo "$*" >> ${JSON.stringify(join(root, "gh.log"))}`,
         'if [ "$*" = "auth status --hostname github.com --active" ]; then [ -n "${SIGNED_IN:-}" ]; exit $?; fi',
-        'if [ "$1 $2" = "release download" ]; then shift 2; while [ $# -gt 0 ]; do case "$1" in -R) [ "$2" = github.com/owner/tools ] || exit 1; shift 2 ;; -p) p="$2"; shift 2 ;; -O) o="$2"; shift 2 ;; --) [ "$2" = tools-1 ] || exit 1; shift 2 ;; *) exit 2 ;; esac; done; cp "$ASSETS/$p" "$o"; exit $?; fi',
+        'if [ "$1 $2" = "release download" ]; then shift 2; while [ $# -gt 0 ]; do case "$1" in -R) [ "$2" = github.com/githubnext/pdd-kit ] || exit 1; shift 2 ;; -p) p="$2"; shift 2 ;; -O) o="$2"; shift 2 ;; --) [ "$2" = tools-2000.01.01 ] || exit 1; shift 2 ;; *) exit 2 ;; esac; done; cp "$ASSETS/$p" "$o"; exit $?; fi',
         "exit 1",
     ].join("\n"), { mode: 0o755 });
     const saved = { PATH: process.env.PATH, ASSETS: process.env.ASSETS, SIGNED_IN: process.env.SIGNED_IN };
@@ -274,25 +303,32 @@ test("a tool whose archives a GitHub release holds for the signed-in person is d
         relocatable: true,
         installed: async dir => (await readFile(join(dir, "VERSION"), "utf8").catch(() => "")).trim() === "1.2.3",
         install: () => [],
-        artifacts: () => ({ base: "https://github.com/owner/tools/releases/download/tools-1/", signIn: "github", files: { [platformOf()]: { file: "widget-1.2.3-here.zip", sha256: createHash("sha256").update(archive).digest("hex"), into: "." } } }),
+        artifacts: () => ({ base: "https://github.com/githubnext/pdd-kit/releases/download/tools-2000.01.01/", signIn: "github", files: { [platformOf()]: { file: "widget-1.2.3-here.zip", sha256: createHash("sha256").update(archive).digest("hex"), into: "." } } }),
     };
     delete process.env.SIGNED_IN;
     await assert.rejects(pinnedToolHome(released, signal()), (error: unknown) => {
         assert.ok(error instanceof ToolInstallStop);
-        assert.match(error.message, /exited 1: widget-1\.2\.3-here\.zip is in release tools-1 of owner\/tools, which needs your GitHub sign-in, and gh isn't signed in to github\.com here: sign in with gh auth login, then run this again\. /);
+        assert.match(error.message, /exited 1: widget-1\.2\.3-here\.zip is in release tools-2000\.01\.01 of githubnext\/pdd-kit, which needs your GitHub sign-in, and gh isn't signed in to github\.com here: sign in with gh auth login, then run this again\. /);
         return true;
     });
     process.env.SIGNED_IN = "1";
     assert.equal(await readFile(join(await pinnedToolHome(released, signal()), "VERSION"), "utf8"), "1.2.3\n");
-    assert.match(await readFile(join(root, "gh.log"), "utf8"), /^auth status --hostname github\.com --active\nauth status --hostname github\.com --active\nrelease download -R github\.com\/owner\/tools -p widget-1\.2\.3-here\.zip -O \S+ -- tools-1\n$/);
+    assert.match(await readFile(join(root, "gh.log"), "utf8"), /^auth status --hostname github\.com --active\nauth status --hostname github\.com --active\nrelease download -R github\.com\/githubnext\/pdd-kit -p widget-1\.2\.3-here\.zip -O \S+ -- tools-2000\.01\.01\n$/);
 
     // A URL whose parts could read as an option, a pattern, a path or another host is refused before gh runs.
     const installer = fileURLToPath(new URL("../scripts/artifact-install.mjs", import.meta.url));
     const sum = createHash("sha256").update(archive).digest("hex");
-    for (const bad of ["owner/tools/releases/download/-R/widget.zip", "owner/tools/releases/download/tools-1/*.zip", "owner/tools/releases/download/tools-1/..", "../x/releases/download/tools-1/widget.zip", "owner/tools/releases/download/tools-1/w%2F.zip", "owner/tools/releases/download/tools-1/w?x.zip"]) {
+    for (const bad of ["owner/tools/releases/download/tools-2000.01.01/widget.zip", "githubnext/pdd-kit/releases/download/other/widget.zip", "githubnext/pdd-kit/releases/download/-R/widget.zip", "githubnext/pdd-kit/releases/download/tools-2000.01.01/*.zip", "githubnext/pdd-kit/releases/download/tools-2000.01.01/..", "../x/releases/download/tools-2000.01.01/widget.zip", "githubnext/pdd-kit/releases/download/tools-2000.01.01/w%2F.zip", "githubnext/pdd-kit/releases/download/tools-2000.01.01/w?x.zip"]) {
         await assert.rejects(promisify(execFile)("node", [installer, `https://github.com/${bad}`, sum, ".", join(root, "out"), "github"]), (error: { code?: number }) => error.code === 2, bad);
     }
-    assert.doesNotMatch(await readFile(join(root, "gh.log"), "utf8"), /-R\n|\*|\.\.|%|\?/, "gh never ran for them");
+    const file = "https://github.com/githubnext/pdd-kit/releases/download/tools-2000.01.01/widget.zip";
+    const variants = [file.replace("github.com", "GITHUB.COM"), file.replace("github.com", "github.com:443"), file.replace("github.com", "github.com."), file.replace("/download/", "/download//")];
+    for (const candidate of [file, ...variants]) for (const selector of [[], ["other"], ...candidate === file ? [] : [["github"]]]) {
+        await assert.rejects(promisify(execFile)(process.execPath, [installer, candidate, sum, ".", join(root, "out"), ...selector], {
+            env: { ...process.env, HTTPS_PROXY: "http://127.0.0.1:9", NO_PROXY: "" },
+        }), (error: { code?: number }) => error.code === 2);
+    }
+    assert.equal((await readFile(join(root, "gh.log"), "utf8")).trim().split("\n").length, 3, "gh never ran for an invalid source or selector");
 });
 
 // A Linux build of a tool needs at least the glibc its binaries were linked against: on an older Linux it would fail to

@@ -140,16 +140,17 @@ jobs:
           npm ci
           npm run build --workspace @githubnext/pdd-kit-natives
 
-      # The same install steps `pdd-kit tool <backend> knowledge` prints for a project's CI, and the proof jobs run.
+      # Bootstrap from source pins, as the checkout's proof jobs do before a tool set is published.
       - name: Install the backend's pinned tools
         if: steps.kind.outputs.run == 'true'
         run: node .github/scripts/run-ci-steps.ts "$BACKEND"
 
-      # A speed-up, not a check: Mathlib's own prebuilt files for the pinned commit, as the LemmaScript proof job fetches them.
-      - name: Fetch Mathlib's prebuilt files
+      - name: Build the pinned LemmaScript library before mutation checks
         if: steps.kind.outputs.run == 'true' && env.BACKEND == 'lemmascript'
         working-directory: .pdd-kit/vendor/LemmaScript
-        run: lake exe cache get
+        run: |
+          lake exe cache get
+          lake build LemmaScript
 
       - name: Run mutation testing
         if: steps.kind.outputs.run == 'true'

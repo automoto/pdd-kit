@@ -80,12 +80,13 @@ export function removeRunFolder(run) {
   rmSync(run.folder, { recursive: true });
 }
 
-/** The share of runMcpServer's lines that ran, by the innermost V8 range at each line's first character, in any run. */
-export function lineCoverage(reports, file) {
+/** The share of a function's lines that ran, by the innermost V8 range at each line's first character, in any run. */
+export function lineCoverage(reports, file, first = "export async function runMcpServer(") {
   const url = pathToFileURL(file).href;
   const lines = readFileSync(file, "utf8").split("\n");
-  const start = lines.findIndex(line => line.startsWith("export async function runMcpServer("));
+  const start = lines.findIndex(line => line.startsWith(first));
   const end = lines.findIndex((line, index) => index > start && line === "}");
+  if (start < 0 || end < 0) throw new Error(`${file} has no complete range starting with ${first}`);
   const offsets = [];
   for (let index = 0, at = 0; index < lines.length; at += lines[index].length + 1, index++) offsets.push(at);
   const runs = reports.flatMap(report => report.result.filter(script => script.url === url).map(script => script.functions.flatMap(fn => fn.ranges)));

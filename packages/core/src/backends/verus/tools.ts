@@ -6,8 +6,8 @@ import { requireFolder, requireProgram } from "../programs.ts";
 import { UsageError, type ToolHelp } from "../tool-help.ts";
 import type { BackendGate, BackendTool } from "../types.ts";
 import { verusRelease, verusSource } from "./release.ts";
-import { bundledVerus, installedPinnedVerus, isPinnedVerusSync, useVerus, verusProgram, verusTool } from "./bundle.ts";
-import { pinnedToolHome, toolsHome } from "../install.ts";
+import { bundledVerus, installedPinnedVerus, installVerus, isPinnedVerusSync, resolveVerus, verusProgram, verusTool } from "./bundle.ts";
+import { onPath, toolsHome } from "../install.ts";
 import { scaffoldCrate } from "./scaffold.ts";
 import { buildEnvironment, cargoPackages, configEntries, filesWithExpect, missingVerus, noFiles, trustAccount, type RunCommand } from "./account.ts";
 import { trustGateAdvice, trustGateFolderOf, trustGateState } from "../trust-kit/file.ts";
@@ -27,9 +27,9 @@ const runIn = (signal: AbortSignal): RunCommand => async (argv, options) => {
 };
 
 /** Puts the pinned Verus first on this process's PATH when one is installed where `installedPinnedVerus` looks, so `cargo verus` finds it (see useVerus). */
-const useInstalledVerus = (crate: string) => {
+const useInstalledVerus = async (crate: string, signal: AbortSignal) => {
   const folder = installedPinnedVerus(crate);
-  if (folder !== undefined) useVerus(folder);
+  if (folder !== undefined) await installVerus(signal, folder);
 };
 
 /**
@@ -40,10 +40,10 @@ const useInstalledVerus = (crate: string) => {
  */
 async function useTrustedVerus(crate: string, signal: AbortSignal): Promise<string | undefined> {
   const installed = dirname(bundledVerus(join(toolsHome(), verusTool.tool, verusTool.version)));
-  if (isPinnedVerusSync(verusProgram(installed))) useVerus(installed);
+  if (isPinnedVerusSync(verusProgram(installed))) onPath(await resolveVerus(signal, installed));
   if (missingVerus(buildEnvironment(crate, verusRelease.version), verusRelease) === undefined) return undefined;
-  const folder = dirname(bundledVerus(await pinnedToolHome(verusTool, signal)));
-  useVerus(folder);
+  const folder = await resolveVerus(signal);
+  onPath(folder);
   return `note: installed Verus ${verusRelease.version}, the release pdd-kit pins, in ${folder}, its SHA-256 checked first`;
 }
 
@@ -125,7 +125,7 @@ const report: BackendTool = {
   help: reportHelp,
   async run(args, signal) {
     const crate = crateOf(args);
-    useInstalledVerus(crate);
+    await useInstalledVerus(crate, signal);
     await requireProgram(["cargo", "--version"], { path: crate, option: "--crate" }, signal, "Install Rust with rustup; pdd-setup installs the toolchain Verus pins.");
     const out: string[] = [];
     const found = await readPackages(crate, signal, false);
@@ -217,7 +217,7 @@ const build: BackendTool = {
   help: buildHelp,
   async run(args, signal) {
     const crate = crateOf(args);
-    useInstalledVerus(crate);
+    await useInstalledVerus(crate, signal);
     await requireProgram(["cargo", "--version"], { path: crate, option: "--crate" }, signal, "Install Rust with rustup; pdd-setup installs the toolchain Verus pins.");
     const out = ["--- environment"];
     for (const name of variables) if (process.env[name] !== undefined) out.push(`${name}=${process.env[name]}`);

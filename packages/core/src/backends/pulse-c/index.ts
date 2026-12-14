@@ -1,17 +1,18 @@
 import { join } from "node:path";
 
-import { shellQuote } from "../../workflows/lib/processes.ts";
+import { sh, shellQuote, type ShellText } from "../../shell-lines.ts";
 import { fstarSkills, pulseLibraries } from "../fstar-kit/index.ts";
 import { unitSource } from "../layout.ts";
-import { isBuiltCheckout, pinnedCheckout, requireBuild, type PinnedTool } from "../install.ts";
+import { verifierHost, verifierInstall, verifierInstallCommand } from "../verifier-archives.ts";
+import { ensurePulseC, palTool, releaseShell } from "./archives.ts";
 import { filesOnDisk } from "../planned.ts";
-import { requirePinnedRustup, rustupInstall } from "../rustup.ts";
+import { rustupInstall } from "../rustup.ts";
 import type { Command, ProjectLayout, ProofBackend, Support, ToolPin, Unit } from "../types.ts";
 import { extractionFolder, extractionModule, extractorCommand, referenceCommand } from "./extraction.ts";
 import { cFiles, palCheckout, palHome, palPaths, palPin, survey } from "./pal.ts";
 import { pulseCTerms } from "./terms.ts";
 import { pulseCTools } from "./tools.ts";
-import { fstarBuilds, fstarInstallCommand, fstarPin, fstarArchive, fstarChecksums, karamelPin } from "./toolchain.ts";
+import { fstarBuilds, fstarInstallCommand, fstarPin, karamelPin } from "./toolchain.ts";
 import { specQualityTools } from "../spec-quality-tools.ts";
 import { buildGuardLine, systemLine, systemProgramLine } from "../system.ts";
 import { sourceTool } from "../source.ts";
@@ -19,7 +20,7 @@ import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
 import { databaseCopyScript, databaseSameScript, databaseScript, palArgvFile } from "./build.ts";
 import { palIrFile } from "./trust.ts";
 import { llvmInstall } from "./llvm-install.ts";
-import { palLlvmAptKey, palLlvmMajor } from "./llvm.ts";
+import { palLlvmMajor } from "./llvm.ts";
 import { pulseCSources } from "./sources.ts";
 import { printedPath } from "../../workflows/lib/printed-path.ts";
 
@@ -165,14 +166,9 @@ const palNames = [
     "done",
 ];
 
-/**
- * Shell lines that fail when a library's copy of pal.h, which its plain build includes, isn't the pinned PAL's own
- * `test/pal.h` (in `$d`): a copy that defines an annotation another way would let the build and the proof read the code
- * differently.
- */
 const palHeaderCopies = [
     `grep -e '^pal\\.h$' -e '/pal\\.h$' "$lists/tracked" > "$lists/pal-copies" || [ $? -eq 1 ] || fail "grep can't read the list of tracked files"`,
-    `while IFS= read -r h; do cmp -s "$h" "$d/test/pal.h" || fail "$h is not the pinned PAL's own test/pal.h: copy it again from $d/test/pal.h"; done < "$lists/pal-copies"`,
+    `while IFS= read -r h; do cmp -s "$h" "$pal_headers/pal.h" || fail "$h is not the pinned PAL's own $pal_header_dir/pal.h: copy it again from $pal_headers/pal.h"; done < "$lists/pal-copies"`,
 ];
 
 /** A name as a list holds it: one that starts with `-` as `./-…`, so no program reads it as an option. */
@@ -215,8 +211,22 @@ const fstarInstall: Command = { ...fstarInstallCommand(pulseCBuilds, [systemProg
 
 const rustup: Command = rustupInstall("cargo", "stable");
 
-/** Where the commands find PAL: PDD_KIT_PAL_HOME when set, else the checkout pdd-setup makes in the project, as `palHome` resolves it. */
 const home = `\${PDD_KIT_PAL_HOME:-${palCheckout}}`;
+const palShell = [
+    `d="${home}"`,
+    sh`managed="\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/pal/"${palPin.version}`.text,
+    'if [ -d "$managed" ] && { [ -z "${PDD_KIT_PAL_HOME:-}" ] || [ ! -f "$d/pdd-kit-build.json" ]; }; then',
+    sh`    if [ ! -x "$d/target/debug/pal" ] || [ "$(cat "$d/.git/HEAD" 2>/dev/null)" != ${palPin.version} ]; then d="$managed"; fi`.text,
+    'fi',
+    'if [ -f "$d/pdd-kit-build.json" ]; then',
+    '    pal="$d/bin/pal"; pal_header_dir=include',
+    '    [ ! -f "$d/bin/pal.exe" ] || pal="$d/bin/pal.exe"',
+    'else',
+    '    pal="$d/target/debug/pal"; pal_header_dir=test',
+    'fi',
+    'pal_headers="$d/$pal_header_dir"',
+    ...releaseShell,
+];
 
 /**
  * Clones PAL at its pinned commit under .pdd-kit/vendor/pal, or into PDD_KIT_PAL_HOME when that is set, and builds `pal` and the Palow library's checked files.
@@ -242,20 +252,20 @@ export const palInstall: Command = {
  * The F* flags that check one generated module the way PAL's own tests do: its libraries from their checked files, PAL's
  * library and the generated modules, in `out` (a shell word), searched.
  */
-const fstarFlagsIn = (out: string) => `--cache_checked_modules --cache_dir "$w/cache" --already_cached ${pulseLibraries.join(",")} --include "$d/pulse" --include "$d/pulse/_cache" --include ${out}`;
-const fstarFlags = fstarFlagsIn('"$w/out"');
+const fstarFlagsIn = (out: ShellText) => sh`--cache_checked_modules --cache_dir "$w/cache" --already_cached ${pulseLibraries.join(",")} --include "$d/pulse" --include "$d/pulse/_cache" --include ${out}`;
+const fstarFlags = fstarFlagsIn(sh.raw('"$w/out"'));
 
 /**
  * F* on every module PAL wrote into `out` (a shell word, `$w/out` unless given), interfaces first, with `flags`: each
  * module's JSON messages are kept in `<module file>.messages`, which the trust gate reads, and printed.
  */
-const fstarEachModule = (flags: string, indent = "", out = '"$w"/out') => [
-    `${indent}for f in ${out}/*.fsti ${out}/*.fst; do`,
-    `${indent}  [ -e "$f" ] || continue`,
-    `${indent}  s=0; fstar.exe ${flags} --report_assumes warn --message_format json "$f" > "$f.messages" 2>&1 || s=$?`,
-    `${indent}  cat "$f.messages"`,
-    `${indent}  [ "$s" -eq 0 ] || exit "$s"`,
-    `${indent}done`,
+const fstarEachModule = (flags: ShellText, out = sh.raw('"$w/out"')) => [
+    sh`for f in ${out}/*.fsti ${out}/*.fst; do`.text,
+    '  [ -e "$f" ] || continue',
+    sh`  s=0; "$fstar" ${flags} --report_assumes warn --message_format json "$f" > "$f.messages" 2>&1 || s=$?`.text,
+    '  cat "$f.messages"',
+    '  [ "$s" -eq 0 ] || exit "$s"',
+    'done',
 ];
 
 /**
@@ -277,9 +287,9 @@ function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Comm
     // A list holds one name a line, so a name with a line break can't be one.
     const broken = [...files, ...headerFiles, ...spots].filter(name => name.includes("\n"));
     if (broken.length) return { argv: ["sh", "-c", `echo ${shellQuote(`${broken.join(", ")}: a name with a line break can't be passed on as one name by pulse-c's check: rename ${broken.length === 1 ? "it" : "them"}.`)} >&2; exit 1`] };
-    const fstarIn = (out: string, indent: string) => strict
-        ? fstarEachModule(fstarFlagsIn(`"${out}"`), indent, `"${out}"`)
-        : [`${indent}for f in "${out}"/*.fsti "${out}"/*.fst; do [ -e "$f" ] || continue; fstar.exe ${fstarFlagsIn(`"${out}"`)} --report_assumes warn "$f"; done`];
+    const fstarIn = (out: ShellText) => strict
+        ? fstarEachModule(fstarFlagsIn(out), out)
+        : [sh`for f in ${out}/*.fsti ${out}/*.fst; do [ -e "$f" ] || continue; "$fstar" ${fstarFlagsIn(out)} --report_assumes warn "$f"; done`.text];
     // A diagnostic is PAL refusing to translate what it was given, so no contract was checked: exit 125, as a check that
     // can't test what it was given does (mutate counts such a mutant unviable, never killed). PAL exits 0 on every
     // refusal it reports, so its own failure (1 to 125, as a panic's 101) is a crash on the files: 125 too (after each
@@ -288,7 +298,7 @@ function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Comm
     return {
         argv: ["sh", "-c", [
             "set -eu",
-            `d="${home}"`,
+            ...palShell,
             'w="$(mktemp -d)"',
             "trap 'rm -rf \"$w\"' EXIT",
             'lists="$w/lists"; mkdir "$lists"',
@@ -323,12 +333,12 @@ function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Comm
             ...palArguments('"$lists/sources"').map(line => `  ${line}`),
             "  s=0",
             '  databases_unchanged "Before PAL translates the sources"',
-            '  run_with "$lists/sources" "$d/target/debug/pal" -I "$d/test" "$@" --outdir "$w/out" || s=$?',
+            '  run_with "$lists/sources" "$pal" -I "$pal_headers" "$@" --outdir "$w/out" || s=$?',
             '  databases_unchanged "While PAL translated the sources"',
             '  if [ "$s" -ne 0 ]; then if [ "$s" -lt 126 ]; then exit 125; fi; exit "$s"; fi',
             diagnostics("$w/out"),
-            ...fstarIn("$w/out", "  "),
-            ...strict ? [...trustGateInputs('"$lists/sources"', "  ", "$w/out", true), `  { printf '%s\\n' --run "$w/out"; cat "$lists/sources" "$lists/spec-gate"; } >> "$lists/trust"`] : [],
+            ...fstarIn(sh.raw('"$w/out"')),
+            ...strict ? [...trustGateInputs(sh.raw('"$lists/sources"'), "  ", sh.raw('"$w/out"'), true), `  { printf '%s\\n' --run "$w/out"; cat "$lists/sources" "$lists/spec-gate"; } >> "$lists/trust"`] : [],
             "fi",
             // Each SPOT alone, as the CI step translates one: with the library's headers, never a preincluded spec header,
             // so its assert stays PAL's. The list is read on its own descriptor, so no program in the loop reads it.
@@ -339,12 +349,12 @@ function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Comm
             ...palArguments('"$lists/spot"', "true").map(line => `  ${line}`),
             "  s=0",
             '  databases_unchanged "Before PAL translates $c"',
-            '  "$d/target/debug/pal" -I "$d/test" "$@" --outdir "$o" "$c" || s=$?',
+            '  "$pal" -I "$pal_headers" "$@" --outdir "$o" "$c" || s=$?',
             '  databases_unchanged "While PAL translated $c"',
             '  if [ "$s" -ne 0 ]; then if [ "$s" -lt 126 ]; then exit 125; fi; exit "$s"; fi',
             diagnostics("$o"),
-            ...fstarIn("$o", "  "),
-            ...strict ? [...trustGateInputs('"$lists/spot"', "  ", "$o", true), `  { printf '%s\\n' --run "$o" "$c"; cat "$lists/spec-gate"; } >> "$lists/trust"`] : [],
+            ...fstarIn(sh.raw('"$o"')),
+            ...strict ? [...trustGateInputs(sh.raw('"$lists/spot"'), "  ", sh.raw('"$o"'), true), `  { printf '%s\\n' --run "$o" "$c"; cat "$lists/spec-gate"; } >> "$lists/trust"`] : [],
             'done 3< "$lists/spots"',
             ...strict ? [
                 'run_with "$lists/trust" pdd-kit tool pulse-c trust',
@@ -383,8 +393,13 @@ const namedAsGiven = [
     'cc=""',
     "pal_clang() {",
     '    [ -z "$cc" ] || return 0',
-    '    cc="$d/target/llvm-23-bin/clang"; [ -x "$cc" ] || cc=clang-23',
-    `    case "$cc" in (/*) ;; (*/*) cc="$(cd -P -- "\${cc%/*}" && pwd -P)/\${cc##*/}";; (*) cc="$(on_path "$cc")" || fail "no folder PATH names by its absolute path holds $cc, the clang PAL is built with, so pulse-c's check can't run PAL's preprocessor or driver";; esac`,
+    '    cc="$d/target/llvm-23-bin/clang"',
+    '    if [ -x "$cc" ]; then',
+    '        case "$cc" in (/*) ;; (*) cc="$(cd -P -- "${cc%/*}" && pwd -P)/${cc##*/}";; esac',
+    '    else',
+    sh`        compiler=${`clang-${palLlvmMajor}`}`.text,
+    `        cc="$(on_path "$compiler")" || fail "no folder PATH names by its absolute path holds $compiler, the clang PAL is built with, so pulse-c's check can't run PAL's preprocessor or driver"`,
+    '    fi',
     "}",
     // Node.js, in $nodejs, from PATH's absolute folders only, never a node a relative PATH entry finds in the project;
     // found once, when the check first reads a database. $1 says why the check needs it.
@@ -480,11 +495,11 @@ const headersRead = (headers: readonly string[]) => [
     // PAL's -I folders come before the database's flags and its spec headers after them, each from the project's folder,
     // as cpp/impl.cpp's parse_file inserts them: a database's own -include then comes first. Every flag goes before a
     // command's --, as clang's argument adjusters insert one, and the file after it.
-    `        { printf '%s\\n' "$cc" $mode; for x in -I "$d/test" "$@"; do if [ "$prev" = -I ]; then abs_x="$(absolute "$x")" || exit 1; printf -- '-I\\n%s\\n' "$abs_x"; fi; prev="$x"; done; printf '%s\\n' -DC2PULSE -fno-builtin -D_FORTIFY_SOURCE=0; sed '1,2d; /^--$/,$d' "$lists/database"; printf '%s\\n' -E -H; prev=""; for x in "$@"; do if [ "$prev" = --include ]; then abs_x="$(absolute "$x")" || exit 1; printf -- '-include\\n%s\\n' "$abs_x"; fi; prev="$x"; done; sed '1,2d' "$lists/database" | sed -n '/^--$/,$p'; printf '%s\\n' "$a"; } > "$lists/probe"`,
+    `        { printf '%s\\n' "$cc" $mode; for x in -I "$pal_headers" "$@"; do if [ "$prev" = -I ]; then abs_x="$(absolute "$x")" || exit 1; printf -- '-I\\n%s\\n' "$abs_x"; fi; prev="$x"; done; printf '%s\\n' -DC2PULSE -fno-builtin -D_FORTIFY_SOURCE=0; sed '1,2d; /^--$/,$d' "$lists/database"; printf '%s\\n' -E -H; prev=""; for x in "$@"; do if [ "$prev" = --include ]; then abs_x="$(absolute "$x")" || exit 1; printf -- '-include\\n%s\\n' "$abs_x"; fi; prev="$x"; done; sed '1,2d' "$lists/database" | sed -n '/^--$/,$p'; printf '%s\\n' "$a"; } > "$lists/probe"`,
     `        (cd "$dir" && run_with "$lists/probe") < /dev/null > /dev/null 2> "$lists/heard" || { cat "$lists/heard" >&2; fail "PAL's preprocessor fails on $f, so pulse-c's check can't tell that PAL reads the unit's headers"; }`,
     `        sed -n 's/^\\.\\{1,\\} //p' "$lists/heard" | while IFS= read -r x; do case "$x" in (/*) printf '%s\\n' "$x";; (*) printf '%s/%s\\n' "$dir" "$x";; esac; done >> "$lists/opened"`,
     "    else",
-    `        "$cc" -DC2PULSE -fno-builtin -D_FORTIFY_SOURCE=0 -I "$d/test" "$@" -E -H "$f" < /dev/null > /dev/null 2> "$lists/heard" || { cat "$lists/heard" >&2; fail "PAL's preprocessor fails on $f, so pulse-c's check can't tell that PAL reads the unit's headers"; }`,
+    `        "$cc" -DC2PULSE -fno-builtin -D_FORTIFY_SOURCE=0 -I "$pal_headers" "$@" -E -H "$f" < /dev/null > /dev/null 2> "$lists/heard" || { cat "$lists/heard" >&2; fail "PAL's preprocessor fails on $f, so pulse-c's check can't tell that PAL reads the unit's headers"; }`,
     `        sed -n 's/^\\.\\{1,\\} //p' "$lists/heard" >> "$lists/opened"`,
     "    fi",
     '    cat "$lists/spec-headers" >> "$lists/opened"',
@@ -516,10 +531,10 @@ const headersRead = (headers: readonly string[]) => [
  * those headers, one a line. "$@" is PAL's arguments, which the spec headers' runs then replace. With `bound`, each PAL
  * run is checked before and after against the compilation databases the check read (`databases_unchanged`).
  */
-const trustGateInputs = (list: string, indent = "", out = "$w/out", bound = false) => [
-    `printf '%s\\n' "$d/target/debug/pal" -I "$d/test" "$@" > "${out}/${palArgvFile}"`,
+const trustGateInputs = (list: ShellText, indent = "", out = sh.raw('"$w/out"'), bound = false) => [
+    sh`printf '%s\\n' "$pal" -I "$pal_headers" "$@" > ${out}/${palArgvFile}`.text,
     ...bound ? ['databases_unchanged "Before PAL prints its IR"'] : [],
-    `run_with ${list} "$d/target/debug/pal" -I "$d/test" "$@" --print-ir > "${out}/${palIrFile}"`,
+    sh`run_with ${list} "$pal" -I "$pal_headers" "$@" --print-ir > ${out}/${palIrFile}`.text,
     ...bound ? ['databases_unchanged "While PAL printed its IR"'] : [],
     ': > "$lists/spec-gate"',
     "s=0",
@@ -528,7 +543,7 @@ const trustGateInputs = (list: string, indent = "", out = "$w/out", bound = fals
     '    set --; while IFS= read -r dir; do set -- "$@" -I "$dir"; done < "$lists/incs"',
     // A spec header PAL translates on its own reads the database above it, which the check notes when it first meets it.
     ...bound ? ['    noted "$h"', '    databases_unchanged "Before PAL translates $h"'] : [],
-    '    "$d/target/debug/pal" -I "$d/test" "$@" --outdir "$w/spec$s" "$h" >/dev/null 2>&1 || true',
+    '    "$pal" -I "$pal_headers" "$@" --outdir "$w/spec$s" "$h" >/dev/null 2>&1 || true',
     ...bound ? ['    databases_unchanged "While PAL translated $h"'] : [],
     `    printf '%s\\n' --spec "$h" --spec-out "$w/spec$s" >> "$lists/spec-gate"`,
     'done 4< "$lists/spec-headers"',
@@ -538,40 +553,34 @@ const trustGateInputs = (list: string, indent = "", out = "$w/out", bound = fals
 export const palSmoke: Command = {
     argv: ["sh", "-c", [
         "set -eu",
-        `d="${home}"`,
+        ...palShell,
         'w="$(mktemp -d)"',
         "trap 'rm -rf \"$w\"' EXIT",
         `printf '%s\\n' '#include "pal.h"' '#include <stdint.h>' 'int32_t inc(int32_t x) _requires(x < 100) _ensures(return == x + 1) { return x + 1; }' > "$w/smoke.c"`,
-        `"$d/target/debug/pal" -I "$d/test" --outdir "$w/out" "$w/smoke.c"`,
+        `"$pal" -I "$pal_headers" --outdir "$w/out" "$w/smoke.c"`,
         `[ "$(cat "$w/out/diagnostics.json")" = "{}" ]`,
-        `for f in "$w"/out/*.fsti "$w"/out/*.fst; do fstar.exe --cache_checked_modules --cache_dir "$w/cache" --already_cached ${pulseLibraries.join(",")} --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/out" "$f"; done`,
+        sh`for f in "$w"/out/*.fsti "$w"/out/*.fst; do "$fstar" --cache_checked_modules --cache_dir "$w/cache" --already_cached ${pulseLibraries.join(",")} --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/out" "$f"; done`.text,
     ].join("\n")],
 };
 
 const pins: readonly ToolPin[] = [
     palPin,
-    { tool: "fstar", version: fstarPin.version, source: `${fstarArchive}, sha256 ${fstarChecksums.archive}` },
-    { tool: "z3", version: fstarPin.z3, source: `bundled with the F* release, the version its --z3version defaults to; sha256 ${fstarChecksums.z3}` },
+    { tool: "fstar", version: fstarPin.version, source: `F* release archive on ${verifierHost}, commit ${fstarPin.commit}` },
+    { tool: "z3", version: fstarPin.z3, source: "bundled with the pinned F* release" },
     karamelPin,
-    { tool: "clang", version: `${palLlvmMajor}.x with libclang-${palLlvmMajor}-dev, libclang-cpp${palLlvmMajor}-dev and llvm-config`, source: `the distribution's own apt packages, else https://apt.llvm.org's archive, signed by the key with sha256 ${palLlvmAptKey.sha256}` },
-    { tool: "rust", version: "stable, crates pinned by PAL's Cargo.lock", source: "https://rustup.rs" },
+    { tool: "clang", version: String(palLlvmMajor), source: `PAL bundles the LLVM libraries and Clang headers. The trust gate also requires clang-${palLlvmMajor} on PATH.` },
 ];
 
-/** The pinned PAL as pdd-kit installs it for itself: its checkout, built by the same setup commands pdd-setup runs, in a folder of its own. */
-export const palTool: PinnedTool = {
-    tool: "pal",
-    version: palPin.version,
-    installed: async dir => isBuiltCheckout(dir, palPin.version, palPaths(dir).pal),
-    install: () => {
-        // PAL is built to run with the pinned F* and links Clang from apt: where pulse-c doesn't install, it stops before it
-        // downloads anything.
-        requireBuild({ tool: "pal", version: palPin.version }, pulseCToolchain, pulseCPlatforms);
-        requirePinnedRustup("pal", palPin.version, "cargo");
-        return [fstarInstall, llvmInstall, rustup, palInstall];
-    },
-    env: dir => ({ PDD_KIT_PAL_HOME: dir }),
-    hosts: ["github.com", "release-assets.githubusercontent.com", "apt.llvm.org", "static.rust-lang.org", "index.crates.io", "static.crates.io"],
-    relocatable: false,
+export { palTool };
+export const pulseCBootstrap = [fstarInstall, llvmInstall, rustup, palInstall];
+const install = verifierInstallCommand("pulse-c");
+const ciClang: Command = {
+    argv: ["sh", "-c", [
+        'case "${CI:-}" in "" | 0 | false) exit 0;; esac',
+        '[ "${RUNNER_OS:-$(uname -s)}" = Linux ] && command -v apt-get >/dev/null || exit 0',
+        sh`command -v ${`clang-${palLlvmMajor}`} >/dev/null && exit 0`.text,
+        llvmInstall.argv[2]!,
+    ].join("\n")],
 };
 
 /**
@@ -588,7 +597,7 @@ async function supports(unit: Unit, signal: AbortSignal, project?: string): Prom
     const cwd = project ?? process.cwd();
     const { existing, planned } = await filesOnDisk(unit.files, cwd);
     const files = cFiles({ files: existing }, cwd);
-    if (files.length) await pinnedCheckout(palHome(cwd), "PDD_KIT_PAL_HOME", palTool, home => palPaths(home).pal, signal);
+    if (files.length) await ensurePulseC(cwd, signal, "survey");
     const result = await survey(files, cwd, signal);
     if (!result.setUp) throw new Error(`pulse-c can't survey ${unit.name}: ${result.problems.join("; ")}`);
     if (result.lines.length) {
@@ -606,8 +615,8 @@ export const pulseC = {
     title: "Pulse through PAL, verifying the C in place, or extracted with KaRaMeL",
     languages: ["c"],
     supports,
-    ensureTool: async (cwd, signal) => { await pinnedCheckout(palHome(cwd), "PDD_KIT_PAL_HOME", palTool, home => palPaths(home).pal, signal); },
-    setup: { pins, layout: pulseCLayout, install: [fstarInstall, llvmInstall, rustup, palInstall], ready: palSmoke },
+    ensureTool: ensurePulseC,
+    setup: { pins, layout: pulseCLayout, install: [install], ready: palSmoke },
     translators: [{
         id: "pal",
         tool: "pal",
@@ -622,14 +631,14 @@ export const pulseC = {
             if (broken.length) return { argv: ["sh", "-c", `echo ${shellQuote(`${broken.join(", ")}: a name with a line break can't be passed on as one name to PAL: rename ${broken.length === 1 ? "it" : "them"}.`)} >&2; exit 1`] };
             return { argv: ["sh", "-c", [
                 "set -eu",
-                `d="${home}"`,
+                ...palShell,
                 'lists="$(mktemp -d)"',
                 "trap 'rm -rf \"$lists\"' EXIT",
                 ...palShellFunctions,
                 ...palTrackedFiles,
                 listOf('"$lists/files"', files),
                 ...palArguments('"$lists/files"'),
-                `run_with "$lists/files" "$d/target/debug/pal" -I "$d/test" "$@" --outdir ${shellQuote(out)}`,
+                sh`run_with "$lists/files" "$pal" -I "$pal_headers" "$@" --outdir ${sh.path(out)}`.text,
             ].join("\n")] };
         },
         notes: "One Pulse module per C declaration. PAL exits 0 even when it reports errors; they are diagnostics.json's error entries, and TranslationErrors.fst then holds `let _ = assert False`, so F* fails too.",
@@ -653,10 +662,8 @@ export const pulseC = {
     },
     ci: {
         install: [
-            { name: "Install the pinned F* from its release archive, checked against pdd-kit's checksum; it bundles Pulse, KaRaMeL and its Z3", run: fstarInstall, cacheKey: [fstarPin.version, fstarChecksums.archive] },
-            { name: `Install Clang ${palLlvmMajor} with libclang's development packages, which PAL links`, run: llvmInstall, cacheKey: [`llvm-${palLlvmMajor}`] },
-            { name: "Install Rust, which builds PAL, where the runner has none, from rustup's pinned rustup-init, checked against pdd-kit's SHA-256", run: rustup },
-            { name: "Check out PAL at its pinned commit and build it and the Palow library", run: palInstall, cacheKey: [fstarPin.version, palPin.version] },
+            { name: "Install the pinned PAL and F* archives with Z3 and KaRaMeL", run: install, cacheKey: [palPin.version, fstarPin.version] },
+            { name: `Install Clang ${palLlvmMajor} for the trust gate if missing on Linux runners with apt`, run: ciClang },
         ],
         files: [{
             path: `${trustGateFolder}/${trustGateFile}`,
@@ -668,7 +675,7 @@ export const pulseC = {
             run: {
                 argv: ["sh", "-c", [
                     "set -eu",
-                    `d="${home}"`,
+                    ...palShell,
                     'top="$(mktemp -d)"',
                     "trap 'rm -rf \"$top\"' EXIT",
                     'lists="$top/lists"; mkdir "$lists"',
@@ -686,10 +693,10 @@ export const pulseC = {
                     // A proof-oriented test (pdd_spot) gets no preincluded spec header: pal.h's checked `assert` would
                     // come first, and the test's own <assert.h> would put the C library's back, which PAL doesn't check.
                     ...palArguments('"$lists/one"', 'holds pdd_spot "$c"').map(line => `  ${line}`),
-                    `  "$d/target/debug/pal" -I "$d/test" "$@" --outdir "$w/out" "$c"`,
+                    `  "$pal" -I "$pal_headers" "$@" --outdir "$w/out" "$c"`,
                     '  [ "$(cat "$w/out/diagnostics.json")" = "{}" ] || { cat "$w/out/diagnostics.json"; exit 1; }',
-                    ...fstarEachModule(fstarFlags, "  "),
-                    ...trustGateInputs('"$lists/one"', "  "),
+                    ...fstarEachModule(fstarFlags),
+                    ...trustGateInputs(sh.raw('"$lists/one"'), "  "),
                     '  rm -rf "$w/cache"',
                     `  { printf '%s\\n' --run "$w/out" "$c"; cat "$lists/spec-gate"; } >> "$lists/trust"`,
                     'done 3< "$lists/pal-files"',
@@ -699,6 +706,6 @@ export const pulseC = {
         }],
     },
     skills: ["pulse-c", "pal-proving", ...fstarSkills],
-    tools: { ...pulseCTools, ...specQualityTools("in-place", pins), source: sourceTool("pulse-c", pulseCSources) },
+    tools: { ...pulseCTools, install: verifierInstall("pulse-c", ensurePulseC), ...specQualityTools("in-place", pins), source: sourceTool("pulse-c", pulseCSources) },
     terms: pulseCTerms,
 } satisfies ProofBackend;

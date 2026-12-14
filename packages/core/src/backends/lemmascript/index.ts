@@ -4,7 +4,8 @@ import { runProcess, shellQuote } from "../../workflows/lib/processes.ts";
 import { pathFrom } from "../../workflows/lib/repository-paths.ts";
 import { printedPath } from "../../workflows/lib/printed-path.ts";
 import { lakeBuildWithoutSorry } from "../lean-kit/build.ts";
-import { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLeanPackageLines } from "../lean-kit/elan.ts";
+import { elanInstallLines, leanToolchainInstallLines, pinnedLeanPackageLines } from "../lean-kit/elan.ts";
+import { pinnedLeanLines } from "../lean-kit/lean-shell.ts";
 import { elanPin, leanToolchainPin } from "../lean-kit/pins.ts";
 import { legacyRoot, unitSource } from "../layout.ts";
 import { absolutePathLines } from "../path-program.ts";
@@ -12,9 +13,11 @@ import { posixSh } from "../sh.ts";
 import { sh } from "../../shell-lines.ts";
 import type { CheckStep, Command, ProjectLayout, ProofBackend, ToolPin, Translator, Unit } from "../types.ts";
 import { lemmascriptCheckoutLines } from "./checkout.ts";
-import { lscInstallLines, lscPin, lscSetupInstallLines, pinnedLsc, pinnedLscLines } from "./lsc.ts";
+import { lscInstallLines, lscPin, pinnedLscLines } from "./lsc.ts";
+import { verifierInstall, verifierInstallCommand } from "../verifier-archives.ts";
+import { installLemmaScript, pinnedLakeOverrides } from "./verifiers.ts";
 import { faithfulClauseProblemsIn } from "./faithful.ts";
-import { lscLockName } from "./lsc-lock.ts";
+import { lscLockCheck, lscLockName } from "./lsc-lock.ts";
 import { lemmascriptSupports } from "./support.ts";
 import { lemmascriptTerms } from "./terms.ts";
 import { lemmascriptTools } from "./tools.ts";
@@ -53,7 +56,7 @@ const legacyPackage = legacyRoot("lemmascript");
 const vendor = ".pdd-kit/vendor";
 
 const lscInstall: Command = { argv: [posixSh, "-c", ["set -eu", ...absolutePathLines, ...lscInstallLines].join("\n")], lock: { tool: "lemmascript", version: lscPin.version } };
-const lscSetupInstall: Command = { argv: [posixSh, "-c", ["set -eu", ...absolutePathLines, ...lscSetupInstallLines].join("\n")], lock: { tool: "lemmascript", version: lscPin.version } };
+const install = verifierInstallCommand("lemmascript");
 const elan: Command = { argv: [posixSh, "-c", elanInstallLines().join("\n")], lock: { tool: "elan", version: elanPin.version } };
 const toolchain: Command = { argv: [posixSh, "-c", leanToolchainInstallLines().join("\n")], lock: { tool: "lean", version: leanToolchainPin.version } };
 const checkouts: Command = {
@@ -64,6 +67,13 @@ const checkouts: Command = {
     ...lemmascriptCheckoutLines(vendor, { repository: lemmascriptToolSource.repository, commit: lscPin.commit }, { repository: velvetSource.repository, branch: "lemma2", commit: lscPin.velvetCommit }),
   ].join("\n")],
 };
+export const lemmascriptBootstrap = [
+  { name: "Install the pinned lemmascript npm package into pdd-kit's tools folder", run: lscInstall, cacheKey: [lscPin.version] },
+  { name: "Install the pinned elan, checking its release archive's SHA-256 before it runs", run: elan, cacheKey: [elanPin.version] },
+  { name: "Install the Lean toolchain the package pins where elan finds it, checking its release archive's SHA-256 before it is unpacked", run: toolchain, cacheKey: [lscPin.lean] },
+  { name: "Check out LemmaScript's tag and Velvet's lemma2 commit under .pdd-kit/vendor", run: checkouts, cacheKey: [lscPin.commit, lscPin.velvetCommit] },
+];
+
 /** A function lsc translates, which the ready check writes when the project has no smoke file. */
 const smoke = "//@ ensures \\result === x + 1\nexport function smoke(x: number): number {\n  return x + 1;\n}\n";
 
@@ -209,12 +219,22 @@ function generateAndBuild(unit: Pick<Unit, "source" | "files">, strict: boolean)
     argv: [posixSh, "-c", [
       "set -eu",
       ...absolutePathLines,
-      ...pinnedLscLines,
-      ...pinnedLeanLines(),
       'here="$(pwd)"',
       ...lakePackageFunction,
       ...leanBaseFunctions,
       `pkg="$(lake_package ${shellQuote(files[0] ?? ".")})"`,
+      'load_verifiers() {',
+      ...pinnedLscLines,
+      ...pinnedLeanLines(),
+      '}',
+      'if ! (load_verifiers) >/dev/null 2>&1 || {',
+      '  grep -Fq .pdd-kit/vendor/LemmaScript "$pkg/lakefile.lean" "$pkg/lakefile.toml" 2>/dev/null &&',
+      '  [ ! -f "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/.pdd-kit/vendor/LemmaScript/.lake/build/lib/lean/LemmaScript.olean" ] &&',
+      sh`  ! node -e ${pinnedLakeOverrides} -- "$pkg" ${lscPin.commit} 2>/dev/null`.text,
+      '}; then',
+      '  pdd-kit tool lemmascript install >/dev/null',
+      'fi',
+      'load_verifiers',
       'mods=""',
       "set --",
       'lean_cr="$(printf \'\\r\')"',
@@ -429,16 +449,14 @@ export const lemmascript = {
   title: "LemmaScript on Lean, verifying the TypeScript in place",
   languages: ["javascript"],
   supports: (unit, signal, cwd?: string) => lemmascriptSupports(unit, cwd ?? process.cwd(), signal),
-  ensureTool: (_cwd, signal) => pinnedLsc(signal),
-  setup: { pins, layout: lemmascriptLayout, install: [lscSetupInstall, elan, toolchain, checkouts], ready },
+  ensureTool: (cwd, signal) => installLemmaScript(cwd, signal, false),
+  setup: { pins, layout: lemmascriptLayout, install: [install], ready },
   translators: [lsc],
   commands: { check: unit => generateAndBuild(unit, false), checkStep: unit => checkStep(unit), prove: unit => generateAndBuild(unit, true) },
   ci: {
     install: [
-      { name: "Install the pinned lemmascript npm package into pdd-kit's tools folder", run: lscInstall, cacheKey: [lscPin.version] },
-      { name: "Install the pinned elan, checking its release archive's SHA-256 before it runs", run: elan, cacheKey: [elanPin.version] },
-      { name: "Install the Lean toolchain the package pins where elan finds it, checking its release archive's SHA-256 before it is unpacked", run: toolchain, cacheKey: [lscPin.lean] },
-      { name: "Check out LemmaScript's tag and Velvet's lemma2 commit under .pdd-kit/vendor", run: checkouts, cacheKey: [lscPin.commit, lscPin.velvetCommit] },
+      { name: "Check the committed LemmaScript lockfile against the pin", run: { argv: ["node", "-e", lscLockCheck, "--", `${trustGateFolder}/${lscLockName}`] } },
+      { name: "Install the pinned LemmaScript, Lean and prebuilt Lake packages", run: install, cacheKey: [lscPin.version, leanToolchainPin.version, lscPin.commit] },
     ],
     files: [
       {
@@ -454,7 +472,7 @@ export const lemmascript = {
       {
         path: `${trustGateFolder}/${lscLockName}`,
         write: { argv: ["pdd-kit", "tool", "lemmascript", "trust-gate"] },
-        describe: "npm's lockfile for the pinned lemmascript package and every package it pulls in, each with its integrity hash, which CI's install checks against the pin and installs lsc from with `npm ci`; the same command writes it beside the trust gate",
+        describe: "npm's lockfile for the pinned lemmascript package and every package it pulls in, each with its integrity hash. The trust gate checks the installed lockfile against the pin. The same command writes a copy beside the trust gate",
       },
     ],
     steps: [
@@ -464,6 +482,6 @@ export const lemmascript = {
     ],
   },
   skills: ["lemmascript-typescript", "lean4"],
-  tools: { ...lemmascriptTools, ...specQualityTools("in-place", pins), source: sourceTool("lemmascript", lemmascriptSources) },
+  tools: { ...lemmascriptTools, ...specQualityTools("in-place", pins), install: verifierInstall("lemmascript", installLemmaScript), source: sourceTool("lemmascript", lemmascriptSources) },
   terms: lemmascriptTerms,
 } satisfies ProofBackend;

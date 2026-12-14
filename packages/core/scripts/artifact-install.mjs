@@ -16,10 +16,12 @@ process.emitWarning = (warning, ...rest) => {
 	if (text.includes("stripTypeScriptTypes")) return;
 	return emitWarning.call(process, warning, ...rest);
 };
-let rules;
+let rules, access, sources;
 try {
 	await import("../register-typescript.mjs");
 	rules = await import("../src/backends/artifact-rules.ts");
+	access = await import("../src/backends/verifier-access-rules.ts");
+	sources = await import("../src/backends/artifact-source.ts");
 } finally {
 	process.emitWarning = emitWarning;
 }
@@ -35,7 +37,7 @@ const { moveStep, takesArguments, unpacks, wayStep } = rules;
  * lands where a link leads, so give `<folder>` with its links resolved: on macOS, /var and /tmp are links into
  * /private. `<folder>` is there already, or its parent is, which makes it. The curl it runs is the system's own
  * (/usr/bin, /bin, or Windows' System32), never one PATH names.
- * With `github`, the URL is a file of a release on github.com that only the person's sign-in can read: it is downloaded
+ * With `github`, the URL is a file of a githubnext/pdd-kit tools release that only the person's sign-in can read: it is downloaded
  * with gh's active account on github.com, `gh release download`, as pdd-kit's installer downloads pdd-kit itself. The gh
  * is the first runnable one a qualified folder on PATH holds, never one a relative, drive-less or empty entry names, and
  * every part of the URL is one a GitHub name or a tool set's file name can be.
@@ -43,17 +45,13 @@ const { moveStep, takesArguments, unpacks, wayStep } = rules;
  *   node artifact-install.mjs <url> <sha256> <into> <folder> [github]
  */
 const [url, sha256, into, folder, signIn] = process.argv.slice(2);
-/**
- * The release of a github.com release file's URL: its owner, repository, tag and file, each spelled only as a GitHub
- * name, a tag and a tool set's file name can be, so none reads as an option, a pattern, a path or another host.
- */
-const release = /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_][A-Za-z0-9._-]{0,99})\/releases\/download\/([A-Za-z0-9][A-Za-z0-9._+-]{0,199})\/([A-Za-z0-9][A-Za-z0-9._+-]{0,199})$/.exec(url ?? "");
-// `into` is a folder inside `<folder>`: relative, with no `..` part (src/backends/artifact-rules.ts decides).
-if (!takesArguments(url ?? "", sha256 ?? "", into ?? "", folder ?? "") || (signIn !== undefined && (signIn !== "github" || release === null))) {
-	process.stderr.write("usage: node artifact-install.mjs <https: or file: url> <sha256> <into, a folder inside folder> <folder> [github, for a GitHub release's file]\n");
+const source = sources.artifactSource(url ?? "", signIn);
+if (!source || !takesArguments(url ?? "", sha256 ?? "", into ?? "", folder ?? "")) {
+	process.stderr.write("usage: node artifact-install.mjs <https: or file: url> <sha256> <into, a folder inside folder> <folder> [github, for a githubnext/pdd-kit tools release]\n");
 	process.exit(2);
 }
-const name = basename(new URL(url).pathname);
+const { route, pathname, release } = source;
+const name = basename(pathname);
 
 /**
  * `<into>` of `<folder>`, each folder on the way made where it is missing when `make` is set; or, when one of them is a
@@ -125,12 +123,13 @@ function downloadSignedIn(zip) {
 	const [, owner, repository, tag, file] = release;
 	const gh = ghProgram();
 	const signedIn = gh === undefined ? undefined : spawnSync(gh, ["auth", "status", "--hostname", "github.com", "--active"], { stdio: "ignore" });
-	if (signedIn === undefined || signedIn.error !== undefined || signedIn.status !== 0) {
+	const requested = access.verifierRequest(route, signedIn?.error === undefined && signedIn?.status === 0);
+	if (!requested) {
 		process.stderr.write(`${file} is in release ${tag} of ${owner}/${repository}, which needs your GitHub sign-in, and ${gh === undefined ? "there is no gh on PATH" : "gh isn't signed in to github.com here"}: sign in with gh auth login, then run this again\n`);
 		return false;
 	}
 	const download = spawnSync(gh, ["release", "download", "-R", `github.com/${owner}/${repository}`, "-p", file, "-O", zip, "--", tag], { stdio: ["ignore", "inherit", "inherit"] });
-	if (download.error === undefined && download.status === 0 && existsSync(zip)) return true;
+	if (access.verifierTransfer(requested, download.error === undefined && existsSync(zip), download.status === 0)) return true;
 	process.stderr.write(`gh couldn't download ${file} from release ${tag} of ${owner}/${repository}${download.error === undefined ? ` (exit ${download.status})` : `: ${download.error.message}`}, so nothing was installed: check that your GitHub account can read ${owner}/${repository}\n`);
 	return false;
 }
@@ -163,15 +162,19 @@ function moveInto(from, to) {
 const work = mkdtempSync(join(tmpdir(), "pdd-kit-artifact-"));
 try {
 	const zip = join(work, "artifact.zip");
-	const downloaded = signIn === "github" ? downloadSignedIn(zip) : downloadWithCurl(zip);
-	if (!downloaded) {
-		process.exitCode = 1;
-	} else {
+	const downloaded = route === "authenticated" ? downloadSignedIn(zip) : downloadWithCurl(zip);
+	let found = "";
+	if (downloaded) {
 		// Read as a stream: an archive can be gigabytes.
 		const hash = createHash("sha256");
 		await pipeline(createReadStream(zip), hash);
-		const found = hash.digest("hex");
-		if (!unpacks(found, sha256)) {
+		found = hash.digest("hex");
+	}
+	const action = access.archiveAction(downloaded, unpacks(found, sha256));
+	if (action === "stop") {
+		process.exitCode = 1;
+	} else {
+		if (action === "mismatch") {
 			process.stderr.write(`${name} has SHA-256 ${found}, not the ${sha256} pdd-kit pins, so nothing was installed\n`);
 			process.exitCode = 1;
 		} else {

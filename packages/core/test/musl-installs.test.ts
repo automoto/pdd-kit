@@ -5,21 +5,20 @@ import { existsSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { pinnedToolHome, platformOf, requireBuild, ToolInstallStop, type PinnedTool } from "../src/backends/install.ts";
+import { pinnedToolHome, platformOf, requireBuild, ToolInstallStop } from "../src/backends/install.ts";
 import { lscTool } from "../src/backends/lemmascript/lsc.ts";
-import { lemmascript } from "../src/backends/lemmascript/index.ts";
-import { palTool, pulseC } from "../src/backends/pulse-c/index.ts";
+import { lemmascriptBootstrap } from "../src/backends/lemmascript/index.ts";
+import { pulseCBootstrap } from "../src/backends/pulse-c/index.ts";
 import { fstarArchive, fstarBuilds, fstarChecksums, fstarInstallCommand } from "../src/backends/pulse-c/toolchain.ts";
-import { palcsTool, pulseCsharp } from "../src/backends/pulse-csharp/index.ts";
-import { palcsFStar } from "../src/backends/pulse-csharp/setup.ts";
+import { dotnetInstall, palcsFStar } from "../src/backends/pulse-csharp/setup.ts";
+import { registry } from "../src/backends/registry.ts";
 import { rustupInstallLines } from "../src/backends/rustup.ts";
+import { runTool } from "../src/backends/tool-cli.ts";
 import { buildGuardLine, buildHere, patternsOf, systemLine, systemLineOf, systemProgramLine } from "../src/backends/system.ts";
-import { apalacheTool, tlaToolsTool } from "../src/backends/tla/pins.ts";
-import { verusTool } from "../src/backends/verus/bundle.ts";
 import { verusInstallLines, missingVerus } from "../src/backends/verus/account.ts";
-import { verus } from "../src/backends/verus/index.ts";
+import { verusBootstrap } from "../src/backends/verus/index.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
-import { temporary } from "./support/hermetic.ts";
+import { setVariables, temporary } from "./support/hermetic.ts";
 import { removeTestFolder } from "./support/test-folders.ts";
 import type { Command } from "../src/backends/types.ts";
 
@@ -28,31 +27,26 @@ const onMusl = platformOf().endsWith("-musl");
 const posix = process.platform !== "win32";
 const skipOffMusl = onMusl ? false : "runs on a Linux whose C library is musl, as CI's Alpine job runs it";
 
-/** The first install step of each family pdd-kit installs with sh, as CI and setup run it, with what it stops with on a musl Linux. */
-const families: { family: string; ci: Command; setup: Command; stop: string }[] = [
+const families: { family: string; bootstrap: Command; stop: string }[] = [
   {
     family: "verus",
-    ci: verus.ci.install[0]!.run,
-    setup: verus.setup.install[0]!,
+    bootstrap: verusBootstrap[0]!.run,
     stop: `Verus ${verusRelease.version} has no build for this machine (MUSL), so nothing was installed: pdd-kit installs it on linux-x64 with glibc, linux-arm64 with glibc, darwin-arm64, darwin-x64, win32-x64, win32-arm64`,
   },
   {
     // lsc, the first step, is an npm package that runs wherever Node does: the family stops at elan, which is for Lean alone.
     family: "lemmascript",
-    ci: lemmascript.ci.install[1]!.run,
-    setup: lemmascript.setup.install[1]!,
+    bootstrap: lemmascriptBootstrap[1]!.run,
     stop: "Lean 4.34.0 has no build for this machine (MUSL), so nothing was installed: pdd-kit installs it on x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-apple-darwin, aarch64-apple-darwin, x86_64-pc-windows-msvc",
   },
   {
     family: "pulse-c",
-    ci: pulseC.ci.install[0]!.run,
-    setup: pulseC.setup.install[0]!,
+    bootstrap: pulseCBootstrap[0]!,
     stop: "pulse-c's toolchain (F* 2026.10.25, and Clang 23 from apt) has no build for this machine (MUSL), so nothing was installed: pdd-kit installs it on linux-x64 with glibc",
   },
   {
     family: "pulse-csharp",
-    ci: pulseCsharp.ci.install[0]!.run,
-    setup: pulseCsharp.setup.install[0]!,
+    bootstrap: dotnetInstall,
     stop: "pal-csharp's Z3 5.3.0 has no build for this machine (MUSL), so nothing was installed: pdd-kit installs it on linux-x64 with glibc, linux-arm64 with glibc, darwin-x64, darwin-arm64",
   },
 ];
@@ -113,55 +107,49 @@ test("the Verus trust gate's copy of system.ts is the shared module as it is, be
   assert.equal(body("verus/system.ts"), body("system.ts").replace('from "./verus/platform-rules.ts";', 'from "./platform-rules.ts";'));
 });
 
-for (const { family, ci, setup, stop } of families) {
-  test(`on a musl Linux, ${family}'s first install step stops before it downloads anything, naming the builds its pin has; on glibc it goes on to download`, { skip: posix ? false : "an sh test" }, () => {
-    assert.deepEqual(setup, ci, "setup and CI run the same first step");
+for (const { family, bootstrap, stop } of families) {
+  test(`on a musl Linux, ${family}'s bootstrap stops before it downloads anything, naming the builds its pin has; on glibc it goes on to download`, { skip: posix ? false : "an sh test" }, () => {
     for (const system of ["Linux-x86_64-musl", "Linux-aarch64-musl"]) {
-      const musl = runAs(ci, system);
+      const musl = runAs(bootstrap, system);
       assert.equal(musl.status, 1, musl.stderr);
       assert.equal(musl.stderr.trim(), stop.replace("MUSL", system));
       assert.equal(musl.fetched, "", "nothing was fetched");
     }
     // On glibc it goes on: it fetches what it installs, unless this machine has it already.
-    const glibc = runAs(ci, "Linux-x86_64");
+    const glibc = runAs(bootstrap, "Linux-x86_64");
     assert.doesNotMatch(glibc.stderr, /has no build for this machine/);
     assert.ok(glibc.fetched !== "" || glibc.status === 0, glibc.stderr);
   });
 }
 
-test("pulse-c's first install step stops on Windows, where PAL's Clang 23 has no apt to come from, before it downloads anything, naming the machines pulse-c installs on", { skip: posix ? false : "an sh test" }, () => {
-  for (const command of [pulseC.ci.install[0]!.run, pulseC.setup.install[0]!]) {
-    for (const system of ["MINGW64_NT-10.0-26100-x86_64", "MINGW64_NT-10.0-26100-ARM64-x86_64"]) {
-      const ran = runAs(command, system);
-      assert.equal(ran.status, 1, ran.stderr);
-      assert.equal(ran.stderr.trim(), `pulse-c's toolchain (F* 2026.10.25, and Clang 23 from apt) has no build for this machine (${system}), so nothing was installed: pdd-kit installs it on linux-x64 with glibc`);
-      assert.equal(ran.fetched, "", `${system}: nothing was fetched`);
-    }
+test("the independent pulse-c bootstrap stops before any download on Windows, where it cannot install Clang from apt", { skip: posix ? false : "an sh test" }, () => {
+  for (const system of ["MINGW64_NT-10.0-26100-x86_64", "MINGW64_NT-10.0-26100-ARM64-x86_64"]) {
+    const ran = runAs(pulseCBootstrap[0]!, system);
+    assert.equal(ran.status, 1, ran.stderr);
+    assert.equal(ran.stderr.trim(), `pulse-c's toolchain (F* 2026.10.25, and Clang 23 from apt) has no build for this machine (${system}), so nothing was installed: pdd-kit installs it on linux-x64 with glibc`);
+    assert.equal(ran.fetched, "", `${system}: nothing was fetched`);
   }
 });
 
-test("pulse-c's first install step decides on one platform: where the guard's lookup says Linux and PATH's uname says Windows, it fetches nothing", { skip: posix ? false : "an sh test" }, () => {
-  for (const command of [pulseC.ci.install[0]!.run, pulseC.setup.install[0]!]) {
-    const root = temporary("pdd-kit-pulse-c-lookups-");
-    try {
-      const bin = join(root, "bin");
-      const log = join(root, "fetched");
-      spawnSync("mkdir", [bin]);
-      for (const program of ["curl", "wget"]) {
-        writeFileSync(join(bin, program), `#!/bin/sh\necho "${program} $*" >> "${log}"\nexit 7\n`);
-        chmodSync(join(bin, program), 0o755);
-      }
-      writeFileSync(join(bin, "uname"), "#!/bin/sh\ncase \"$1\" in -s) echo MINGW64_NT-10.0-26100 ;; -m) echo x86_64 ;; esac\n");
-      chmodSync(join(bin, "uname"), 0o755);
-      // The guard's own lookup, the system's uname and ldd, says Linux with glibc; the uname PATH names says Windows.
-      const script = command.argv.at(-1)!.replaceAll("system_program curl", "command -v curl").replaceAll(systemLine, "system='Linux-x86_64'");
-      const ran = spawnSync("sh", ["-c", script], { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, HOME: join(root, "home"), PDD_KIT_TOOLS_HOME: join(root, "tools") } });
-      assert.equal(ran.status, 1, ran.stderr);
-      assert.match(ran.stderr, /has no build for this machine \(MINGW64_NT-10\.0-26100-x86_64\), so nothing was installed: pdd-kit installs it on linux-x64 with glibc$/m);
-      assert.equal(existsSync(log) ? readFileSync(log, "utf8") : "", "", "nothing was fetched");
-    } finally {
-      removeTestFolder(root);
+test("pulse-c's bootstrap decides on one platform: where the guard's lookup says Linux and PATH's uname says Windows, it fetches nothing", { skip: posix ? false : "an sh test" }, () => {
+  const root = temporary("pdd-kit-pulse-c-lookups-");
+  try {
+    const bin = join(root, "bin");
+    const log = join(root, "fetched");
+    spawnSync("mkdir", [bin]);
+    for (const program of ["curl", "wget"]) {
+      writeFileSync(join(bin, program), `#!/bin/sh\necho "${program} $*" >> "${log}"\nexit 7\n`);
+      chmodSync(join(bin, program), 0o755);
     }
+    writeFileSync(join(bin, "uname"), "#!/bin/sh\ncase \"$1\" in -s) echo MINGW64_NT-10.0-26100 ;; -m) echo x86_64 ;; esac\n");
+    chmodSync(join(bin, "uname"), 0o755);
+    const script = pulseCBootstrap[0]!.argv.at(-1)!.replaceAll("system_program curl", "command -v curl").replaceAll(systemLine, "system='Linux-x86_64'");
+    const ran = spawnSync("sh", ["-c", script], { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, HOME: join(root, "home"), PDD_KIT_TOOLS_HOME: join(root, "tools") } });
+    assert.equal(ran.status, 1, ran.stderr);
+    assert.match(ran.stderr, /has no build for this machine \(MINGW64_NT-10\.0-26100-x86_64\), so nothing was installed: pdd-kit installs it on linux-x64 with glibc$/m);
+    assert.equal(existsSync(log) ? readFileSync(log, "utf8") : "", "", "nothing was fetched");
+  } finally {
+    removeTestFolder(root);
   }
 });
 
@@ -210,36 +198,44 @@ test("pdd-kit's own install of a tool that needs another stops before anything r
     && error.message === `widget 1.0 isn't installed: it needs F* 1, which has no build for this platform, ${platformOf()}, so nothing was installed. pdd-kit installs F* 1 on plan9-mips: check this unit on one of those platforms.`);
 });
 
-test("on a musl Linux, pdd-kit's own installs of Verus, PAL and pal-csharp stop before anything is downloaded, naming the platforms they have", { skip: skipOffMusl }, async () => {
+test("each verifier install command refuses musl or an unsupported architecture before sign-in or download", { skip: posix ? false : "uses sh stand-ins" }, async t => {
+  const project = temporary("pdd-kit-unsupported-");
+  const cwd = process.cwd();
+  t.after(() => process.chdir(cwd));
+  process.chdir(project);
+  if (!onMusl) t.mock.property(process, "arch", "mips");
   const here = platformOf();
-  const home = temporary("pdd-kit-musl-tools-");
-  const saved = process.env.PDD_KIT_TOOLS_HOME;
-  process.env.PDD_KIT_TOOLS_HOME = home;
-  try {
-    await assert.rejects(pinnedToolHome(verusTool, AbortSignal.timeout(60_000)), (error: unknown) => error instanceof ToolInstallStop
-      && error.message === `verus ${verusRelease.version} isn't installed, and pdd-kit has no build of it for this platform, ${here}: it installs it on linux-x64 with glibc, linux-arm64 with glibc, darwin-arm64, darwin-x64, win32-x64, win32-arm64. Check this unit on one of those platforms.`);
-    const stops: [PinnedTool, string][] = [
-      [palTool, `pal ${palTool.version} isn't installed: it needs pulse-c's toolchain (F* 2026.10.25, and Clang 23 from apt), which has no build for this platform, ${here}, so nothing was installed. pdd-kit installs pulse-c's toolchain (F* 2026.10.25, and Clang 23 from apt) on linux-x64 with glibc: check this unit on one of those platforms.`],
-      [palcsTool, `pal-csharp ${palcsTool.version} isn't installed: it needs pal-csharp's Z3 5.3.0, which has no build for this platform, ${here}, so nothing was installed. pdd-kit installs pal-csharp's Z3 5.3.0 on linux-x64 with glibc, linux-arm64 with glibc, darwin-x64, darwin-arm64: check this unit on one of those platforms.`],
-    ];
-    for (const [tool, message] of stops) assert.throws(() => tool.install(home), (error: unknown) => error instanceof ToolInstallStop && error.message === message);
-    const fix = missingVerus({ env: { PATH: "" }, refused: [] }, verusRelease)!.fix;
-    assert.equal(fix, `Verus ${verusRelease.version} has no build for this platform, ${here}, so pdd-kit can't install it here: pdd-kit installs it on linux-x64 with glibc, linux-arm64 with glibc, darwin-arm64, darwin-x64, win32-x64, win32-arm64. Check this crate on one of those platforms.`);
-    // And each family's first step, as it is, with nothing in it standing in for the machine.
-    for (const { ci, stop } of families) {
-      const ran = runAs(ci, undefined);
-      assert.equal(ran.status, 1, ran.stderr);
-      assert.match(ran.stderr.trim(), new RegExp(`^${stop.split("MUSL")[0]!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}Linux-`));
-      assert.equal(ran.fetched, "");
-    }
-  } finally {
-    if (saved === undefined) delete process.env.PDD_KIT_TOOLS_HOME;
-    else process.env.PDD_KIT_TOOLS_HOME = saved;
-    removeTestFolder(home);
+  const tools = join(project, "tools");
+  const log = join(project, "started");
+  for (const program of ["gh", "curl", "wget", "npm"]) {
+    writeFileSync(join(project, program), `#!/bin/sh\necho ${program} >> "${log}"\nexit 1\n`, { mode: 0o755 });
+  }
+  setVariables(t, { HOME: project, PATH: project, PDD_KIT_TOOLS_HOME: tools, GITHUB_TOKEN: undefined, ATOMIC_OFFLINE: undefined, PDD_KIT_PAL_HOME: undefined, PDD_KIT_PALCS_HOME: undefined });
+  for (const { id } of registry) {
+    let output = "";
+    const write = (text: string) => { output += text; };
+    const code = await runTool(id, "install", [], { out: write, err: write }, t.signal);
+    assert.equal(code, 1, `${id}: ${output}`);
+    assert.ok(output.includes(`has no build of it for this platform, ${here}`), `${id}: ${output}`);
+    assert.match(output, /it installs it on .*linux-x64 with glibc/, id);
+    assert.equal(existsSync(log) ? readFileSync(log, "utf8") : "", "", id);
+    assert.equal(existsSync(tools), false, id);
   }
 });
 
-test("on a musl Linux with the network, lsc and the TLA+ tools install with pdd-kit's own installs as anywhere", { skip: onMusl && process.env.PDD_KIT_MUSL_NETWORK === "1" ? false : "runs on a musl Linux with the network, PDD_KIT_MUSL_NETWORK=1, as CI's Alpine job runs it" }, async () => {
+test("on musl the Verus account and the independent bootstrap commands report the unsupported platform", { skip: skipOffMusl }, () => {
+  const here = platformOf();
+  const fix = missingVerus({ env: { PATH: "" }, refused: [] }, verusRelease)!.fix;
+  assert.equal(fix, `Verus ${verusRelease.version} has no build for this platform, ${here}, so pdd-kit can't install it here: pdd-kit installs it on linux-x64 with glibc, linux-arm64 with glibc, darwin-arm64, darwin-x64, win32-x64, win32-arm64. Check this crate on one of those platforms.`);
+  for (const { bootstrap, stop } of families) {
+    const ran = runAs(bootstrap, undefined);
+    assert.equal(ran.status, 1, ran.stderr);
+    assert.match(ran.stderr.trim(), new RegExp(`^${stop.split("MUSL")[0]!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}Linux-`));
+    assert.equal(ran.fetched, "");
+  }
+});
+
+test("on a musl Linux with the network, the independent lsc bootstrap installs the pinned package", { skip: onMusl && process.env.PDD_KIT_MUSL_NETWORK === "1" ? false : "runs on a musl Linux with the network, PDD_KIT_MUSL_NETWORK=1, as CI's Alpine job runs it" }, async () => {
   const home = temporary("pdd-kit-musl-tools-");
   const saved = { PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME, ATOMIC_OFFLINE: process.env.ATOMIC_OFFLINE, PI_OFFLINE: process.env.PI_OFFLINE };
   process.env.PDD_KIT_TOOLS_HOME = home;
@@ -247,11 +243,9 @@ test("on a musl Linux with the network, lsc and the TLA+ tools install with pdd-
   delete process.env.ATOMIC_OFFLINE;
   delete process.env.PI_OFFLINE;
   try {
-    for (const tool of [lscTool, tlaToolsTool(), apalacheTool()]) {
-      const dir = await pinnedToolHome(tool, AbortSignal.timeout(10 * 60_000));
-      assert.ok(await tool.installed(dir, AbortSignal.timeout(60_000)), `${tool.tool} ${tool.version} is installed in ${dir}`);
-    }
-    const lsc = spawnSync(join(home, lscTool.tool, lscTool.version, "node_modules", ".bin", "lsc"), ["version"], { encoding: "utf8" });
+    const dir = await pinnedToolHome(lscTool, AbortSignal.timeout(10 * 60_000));
+    assert.ok(await lscTool.installed(dir, AbortSignal.timeout(60_000)));
+    const lsc = spawnSync(join(dir, "node_modules", ".bin", "lsc"), ["version"], { encoding: "utf8" });
     assert.equal(lsc.stdout.trim(), lscTool.version, lsc.stderr);
   } finally {
     for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
@@ -266,7 +260,7 @@ test("on a musl Linux without PDD Kit's native module, an install stops before i
   // Online, so the stop is the native module's and not the offline session's; CI gives the container no network.
   delete process.env.ATOMIC_OFFLINE;
   delete process.env.PI_OFFLINE;
-  const tool = tlaToolsTool();
+  const tool = lscTool;
   try {
     await assert.rejects(pinnedToolHome(tool, AbortSignal.timeout(60_000)), (error: unknown) => {
       assert.ok(error instanceof ToolInstallStop);

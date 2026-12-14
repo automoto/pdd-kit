@@ -4,6 +4,7 @@ import type { TestContext } from "node:test";
 
 import { pinnedToolHome, ToolInstallStop } from "../../src/backends/install.ts";
 import { tlaToolsTool } from "../../src/backends/tla/pins.ts";
+import { verifierRelease } from "../../src/backends/verifier-pins.ts";
 import { temporary } from "./hermetic.ts";
 
 /**
@@ -34,6 +35,10 @@ export async function realTlaTools(t: TestContext): Promise<string | undefined> 
   }
   if (javaDirectory() === undefined) {
     t.skip("Java isn't on PATH, so TLC can't run here");
+    return undefined;
+  }
+  if (!verifierRelease.sha256) {
+    t.skip("no verifier release is pinned for a real TLC download");
     return undefined;
   }
   const saved = { PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME, ATOMIC_OFFLINE: process.env.ATOMIC_OFFLINE };

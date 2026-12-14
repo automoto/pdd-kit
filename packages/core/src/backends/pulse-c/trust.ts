@@ -192,8 +192,7 @@ type Link = { name: string; binder: string };
 /** The tokens' files as paths, read from the folder the preprocessor ran in; `<built-in>` and the like stay as they are. */
 const located = (tokens: CToken[], cwd: string) => tokens.map(token => token.file.startsWith("<") ? token : { ...token, file: resolve(cwd, token.file) });
 
-/** The `-I` folders PAL had that the build has too: all but the PAL checkout's own `test`, which holds its pal.h. */
-const buildIncludes = (command: PalCommand) => command.options.flatMap((option, index) => option === "-I" && command.options[index + 1] !== join(command.home, "test") ? [command.options[index + 1]!] : []);
+const buildIncludes = (command: PalCommand) => command.options.flatMap((option, index) => option === "-I" && command.options[index + 1] !== command.headerDir ? [command.options[index + 1]!] : []);
 
 /**
  * Every C file the git PATH's absolute folders name tracks in the repository at `root`; when no git repository holds `root`,
@@ -619,8 +618,8 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
   };
   const palHeaders = new Map<string, Promise<boolean>>();
   /** Whether `file` is a pal.h that is the PAL checkout's own, byte for byte. */
-  const isPalHeader = (file: string, home: string) => {
-    if (!palHeaders.has(file)) palHeaders.set(file, basename(file) !== "pal.h" ? Promise.resolve(false) : Promise.all([readFile(file, "utf8"), readFile(join(home, "test", "pal.h"), "utf8")]).then(([mine, pal]) => mine === pal, () => false));
+  const isPalHeader = (file: string, headerDir: string) => {
+    if (!palHeaders.has(file)) palHeaders.set(file, basename(file) !== "pal.h" ? Promise.resolve(false) : Promise.all([readFile(file, "utf8"), readFile(join(headerDir, "pal.h"), "utf8")]).then(([mine, pal]) => mine === pal, () => false));
     return palHeaders.get(file)!;
   };
   const databases = new Map<string, Promise<DatabaseCommand | undefined | string>>();
@@ -908,7 +907,7 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
       const palNames = declarationNames(reading.read);
       const buildNames = declarationNames(reading.build);
       for (const file of files) {
-        if (await isPalHeader(file, command.home)) continue;
+        if (await isPalHeader(file, command.headerDir)) continue;
         const pal = palFiles.get(file) ?? [];
         const build = buildFiles.get(file) ?? [];
         if (!opened.build.has(file)) {

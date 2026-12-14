@@ -1,8 +1,9 @@
 import type { LanguageKey, ProjectLayout, ProofBackend, ToolPin, Unit } from "../types.ts";
-import { apalachePin, ensureTlaTools, tlaToolsPin } from "./pins.ts";
+import { verifierHost, verifierInstall, verifierInstallCommand } from "../verifier-archives.ts";
+import { apalachePin, ensureTlaTools, javaRuntimePin, tlaToolsPin } from "./pins.ts";
 import { tlaSupports } from "./support.ts";
 import { tlaTerms } from "./terms.ts";
-import { installTlaTools, tlaReady, tlcOverConfigs } from "./tlc.ts";
+import { tlaReady, tlcOverConfigs } from "./tlc.ts";
 import { tlaTools } from "./tools.ts";
 import { tlaLegacyRoot, tlaModuleName, tlaRoot, tlaUnitFolder } from "./unit.ts";
 import { specQualityTools } from "../spec-quality-tools.ts";
@@ -20,10 +21,13 @@ export const tlaLayout = {
   crosscheck: `${tlaRoot}/<Unit>/crosscheck`,
 } as const satisfies ProjectLayout;
 
+const install = verifierInstallCommand("tla");
+const ensureTool = async (_cwd: string, signal: AbortSignal) => { await ensureTlaTools(signal); };
+
 const pins: readonly ToolPin[] = [
-  { tool: "tla2tools.jar", version: tlaToolsPin.version, source: tlaToolsPin.url, sha256: tlaToolsPin.sha256 },
-  { tool: "apalache", version: apalachePin.version, source: `${apalachePin.url}, installed the first time a unit asks for Apalache`, sha256: apalachePin.sha256 },
-  { tool: "java", version: `${tlaToolsPin.javaRelease} or later for TLC, ${apalachePin.javaRelease} or later for Apalache`, source: "the system's Java runtime, which pdd-kit doesn't install" },
+  { tool: "tla2tools.jar", version: tlaToolsPin.version, source: verifierHost, sha256: tlaToolsPin.sha256 },
+  { tool: "apalache", version: apalachePin.version, source: `${verifierHost}, installed on first use`, sha256: apalachePin.sha256 },
+  { tool: javaRuntimePin.tool, version: javaRuntimePin.version, source: verifierHost },
 ];
 
 /** TLA+ is the default for no language: a unit reaches it by its subject, a project setting or the plan's choice. */
@@ -53,15 +57,15 @@ export const tla = {
   title: "TLA+ model checked by TLC, with trace replay against the code",
   languages: defaultForNoLanguage,
   supports: unit => tlaSupports(unit),
-  ensureTool: async (_cwd, signal) => { await ensureTlaTools(signal); },
-  setup: { pins, layout: tlaLayout, install: [installTlaTools], ready: tlaReady },
+  ensureTool,
+  setup: { pins, layout: tlaLayout, install: [install], ready: tlaReady },
   translators: [],
   commands: { check: unit => tlcOverConfigs(unitConfigs(unit), false), prove: unit => tlcOverConfigs(unitConfigs(unit), true) },
   ci: {
-    install: [{ name: `Install tla2tools.jar ${tlaToolsPin.version}, checking its SHA-256`, run: installTlaTools, cacheKey: [tlaToolsPin.version, tlaToolsPin.sha256] }],
+    install: [{ name: `Install tla2tools.jar ${tlaToolsPin.version}, checking its SHA-256`, run: install, cacheKey: [tlaToolsPin.version, tlaToolsPin.sha256, javaRuntimePin.version] }],
     steps: [{ name: `Run TLC on every configuration in ${tlaRoot}, failing on a violation, an error or a result TLC left unchecked`, run: tlcOverConfigs(everyConfig, true) }],
   },
   skills: ["tla"],
-  tools: { ...tlaTools, ...specQualityTools("model", pins), source: sourceTool("tla", tlaSources) },
+  tools: { ...tlaTools, ...specQualityTools("model", pins), install: verifierInstall("tla", ensureTool), source: sourceTool("tla", tlaSources) },
   terms: tlaTerms,
 } satisfies ProofBackend;

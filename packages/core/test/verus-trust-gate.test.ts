@@ -13,18 +13,17 @@ import { emittedVerusGateBody, joinEmitted } from "../scripts/verus-trust-gate.t
 import { verusLog, verusRunOutput } from "./support/verus-run.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { verusProve } from "../src/backends/verus/index.ts";
-import { verusRelease } from "../src/backends/verus/release.ts";
+import { verusRelease, verusRust } from "../src/backends/verus/release.ts";
+import { verusTool, verusToolchain } from "../src/backends/verus/bundle.ts";
 import { trustGateFile, trustGateScript, verusGateBody } from "../src/backends/trust-kit/file.ts";
-import { spawnCommand, trustAccount, verusBundleName, verusInstallLines, type CommandResult } from "../src/backends/verus/account.ts";
+import { spawnCommand, trustAccount, verusBundleName, type CommandResult } from "../src/backends/verus/account.ts";
 import { platformOf } from "../src/backends/install.ts";
 import { programFile, systemFolders, writeStandIn } from "./support/stand-in.ts";
 import { zip } from "./support/zip.ts";
 import { ownTargetDir } from "./support/cargo-target.ts";
 
 const execFileAsync = promisify(execFile);
-/** The folder this machine's Verus bundle unpacks to, such as `verus-x86-linux`, and the SHA-256 the pin names for its zip. */
 const here = `verus-${verusBundleName()}`;
-const pinnedHere = () => (verusRelease.sha256 as Record<string, string>)[platformOf()]!;
 
 const fixtures = fileURLToPath(new URL("./fixtures/verus-backend/", import.meta.url));
 const repository = fileURLToPath(new URL("..", import.meta.url));
@@ -446,7 +445,7 @@ test("the committed script compares nothing and exits 1, naming the fix, when th
     assert.equal(run.code, 1, `${run.out}${run.err}`);
     assert.match(run.err, new RegExp(`reads the VIR log of Verus ${verusRelease.version.replaceAll(".", "\\.")}, and the Verus on PATH, \\S+[\\\\/]verus(?:\\.exe)?, is 0\\.2099\\.01\\.01\\.0000000, so`));
     assert.match(run.err, /so it compared nothing\. Install Verus \S+ in pdd-kit's tools folder, outside the checkout, with the command below, which checks the release's SHA-256 before it unpacks anything, and take the Verus of another release off PATH: the check finds the tools folder's itself when PATH has no verus\. Or write trust-gate\.mjs again with `pdd-kit tool verus trust-gate`/);
-    assert.ok(run.err.endsWith(`To install:\n  ${verusInstallLines(verusRelease, platformOf()).join("; ")}\n`), run.err);
+    assert.ok(run.err.endsWith("To install:\n  pdd-kit tool verus install\n"), run.err);
     assert.doesNotMatch(run.out, /trust account:/);
     assert.deepEqual((await calls()).filter(call => call.startsWith("cargo")), [], "cargo didn't run");
 });
@@ -454,7 +453,7 @@ test("the committed script compares nothing and exits 1, naming the fix, when th
 /** The command the account names to install Verus in pdd-kit's tools folder, and the folder to put on PATH, as a pattern. */
 const installFix = (text: string) => text.includes([
     `nstall Verus ${verusRelease.version} in pdd-kit's tools folder, outside the checkout, with the command below, which checks the release's SHA-256 before it unpacks anything; the account finds it there itself. Then run this again:\n`,
-    `  ${verusInstallLines(verusRelease, platformOf()).join("; ")}\n`,
+    "  pdd-kit tool verus install\n",
 ].join(""));
 
 /** A Verus release bundle of the pinned commit in `folder`, whose verus logs each call to `calls` and names `version`; the names of its files. */
@@ -485,26 +484,24 @@ test("a verus only in the project, as its .verus holds one, is never run: the co
     assert.deepEqual((await calls()).filter(call => call.startsWith("verus") || call.startsWith("cargo")), [], "neither the project's verus nor cargo ran");
 });
 
-test("with no Verus pdd-kit trusts, pdd-kit tool verus trust installs the pinned release into pdd-kit's tools folder first, checksum first, as scaffold does: never cargo's own hint, and never the project's .verus", async t => {
+test("verus trust requires a GitHub sign-in for a fresh installation, never runs the project's .verus, and reuses an installed release offline", async t => {
     const { crate, env, calls } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }], null);
     // The folder fakeProject made, which removes it after the test: crate is <root>/verified/verus.
     const root = dirname(dirname(crate));
     await writeFile(join(crate, "trusted.txt"), "external_body increment::io::lemmas::read_input\nexternal_body increment::io::read_input\n");
     const project = join(crate, ".verus", here);
     await bundleIn(project, join(root, "project-calls.log"));
-    const inProject = { ...env, ATOMIC_OFFLINE: "0", PATH: `${project}${delimiter}${env.PATH}` };
-    // A mirror whose zip isn't the release pdd-kit pins: the install stops before unpacking it, and nothing is installed.
-    const releases = join(root, "releases");
-    await mkdir(join(releases, "release", verusRelease.version), { recursive: true });
-    await writeFile(join(releases, "release", verusRelease.version, `verus-${verusRelease.version}-${verusBundleName()}.zip`), zip([{ name: `${here}/verus`, content: "#!/bin/sh\n", mode: 0o100755 }]));
-    const refused = await tool({ ...inProject, VERUS_RELEASES_URL: pathToFileURL(releases).href }, "trust", ["--crate", crate, "--expect", join(crate, "trusted.txt")]);
+    const inProject = { ...env, PATH: `${project}${delimiter}${env.PATH}` };
+    const unsigned = { ...env, ATOMIC_OFFLINE: "0", HOME: root, USERPROFILE: root, GITHUB_TOKEN: "", PATH: [project, env.PATH!.split(delimiter)[0]!].join(delimiter) };
+    const refused = await tool(unsigned, "trust", ["--crate", crate, "--expect", join(crate, "trusted.txt")]);
     assert.equal(refused.code, 1, refused.out);
-    assert.match(refused.out, new RegExp(`^verus trust couldn't run: verus ${verusRelease.version.replaceAll(".", "\\.")} isn't installed, and installing it into \\S+ failed: .* exited 1: verus-${verusRelease.version.replaceAll(".", "\\.")}-${verusBundleName()}\\.zip has SHA-256 [0-9a-f]{64}, not the ${pinnedHere()} pdd-kit pins, so nothing was installed`, "s"));
+    assert.match(refused.out, /^verus trust couldn't run: verus .*githubnext\/pdd-kit.*GitHub sign-in.*gh auth login/);
+    assert.deepEqual(await calls(), []);
     assert.doesNotMatch(refused.out, /cargo search|no such command/);
     assert.equal(await readFile(join(env.PDD_KIT_TOOLS_HOME!, "verus", verusRelease.version, ".verus", here, "verus"), "utf8").catch(() => undefined), undefined, "nothing installed");
     // The release installed in the tools folder, as a checked install leaves it: the account runs it, never the project's.
     await bundleIn(join(env.PDD_KIT_TOOLS_HOME!, "verus", verusRelease.version, ".verus", here), join(dirname(crate), "calls.log"));
-    const run = await tool(inProject, "trust", ["--crate", crate, "--expect", join(crate, "trusted.txt")]);
+    const run = await tool({ ...inProject, ATOMIC_OFFLINE: "1" }, "trust", ["--crate", crate, "--expect", join(crate, "trusted.txt")]);
     if (process.platform === "win32") {
         // On Windows cmd, PowerShell, Node and Rust each pick a verus differently, so every one PATH names is held to
         // the trust rule: the project's fails the account for as long as it stays on PATH.
@@ -544,30 +541,52 @@ test("a bundle in the tools folder that isn't the pinned release, its version.js
     assert.equal(await readFile(otherCalls, "utf8").catch(() => ""), "", "and never the bundle of another commit");
 });
 
-test("with no Verus pdd-kit trusts, pdd-kit tool verus trust installs the pinned release from its mirror into the tools folder, says so, and runs it; once it is there, it installs nothing and says nothing of it", async t => {
+test("verus trust checks the archive before installing Verus, reports the first installation and reuses it offline", async t => {
     const { crate, env, calls } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }], null);
     // The folder fakeProject made, which removes it after the test: crate is <root>/verified/verus.
     const root = dirname(dirname(crate));
     await writeFile(join(crate, "trusted.txt"), "external_body increment::io::lemmas::read_input\nexternal_body increment::io::read_input\n");
-    // A bundle of the pinned release on a mirror, and the pin naming its zip's SHA-256 for this test.
+    const platform = platformOf();
+    const rust = join(env.PDD_KIT_TOOLS_HOME!, "rust", verusRust.version);
+    const toolchain = join(rust, "rustup", "toolchains", verusToolchain);
+    const [bin] = env.PATH!.split(delimiter);
+    await cp(bin!, join(rust, "bin"), { recursive: true });
+    writeStandIn(join(rust, "bin", "rustc"), `#!/bin/sh\necho "rustc $*" >> ${JSON.stringify(join(root, "calls.log"))}\nprintf '%s\\n' ${JSON.stringify(toolchain)}\n`);
+    for (const name of ["rustup", "rustdoc"]) writeStandIn(join(rust, "bin", name), "#!/bin/sh\nexit 1\n");
+    await cp(join(env.RUSTUP_HOME!, "toolchains", "fake"), toolchain, { recursive: true });
+    await cp(join(rust, "bin"), join(toolchain, "bin"), { recursive: true });
+    await writeFile(join(rust, "pdd-kit-build.json"), JSON.stringify({ tool: "rust", version: verusRust.version, platform }));
+
     const staged = join(root, "staged", here);
     const files = await bundleIn(staged, join(dirname(crate), "calls.log"));
-    const entries = await Promise.all(files.map(async name => ({ name: `${here}/${name}`, content: await readFile(join(staged, name)), mode: name === "version.json" ? 0o100644 : 0o100755 })));
-    const archive = zip(entries);
-    const releases = join(root, "releases");
-    await mkdir(join(releases, "release", verusRelease.version), { recursive: true });
-    await writeFile(join(releases, "release", verusRelease.version, `verus-${verusRelease.version}-${verusBundleName()}.zip`), archive);
-    const pin = verusRelease.sha256 as Record<string, string>;
-    const pinned = pinnedHere();
-    pin[platformOf()] = createHash("sha256").update(archive).digest("hex");
-    t.after(() => { pin[platformOf()] = pinned; });
-    const online = { ...env, ATOMIC_OFFLINE: "0", VERUS_RELEASES_URL: pathToFileURL(releases).href };
+    await writeFile(join(staged, "version.json"), JSON.stringify({ verus: { version: verusRelease.version, commit: verusRelease.commit, toolchain: verusToolchain } }));
+    for (const name of ["cargo-verus", "rust_verify"]) files.push(...writeStandIn(join(staged, name), "#!/bin/sh\nexit 1\n").map(path => basename(path)));
+    const archive = zip([
+        { name: "pdd-kit-build.json", content: JSON.stringify({ tool: "verus", version: verusRelease.version, platform }) },
+        ...await Promise.all(files.map(async name => ({ name: `.verus/${here}/${name}`, content: await readFile(join(staged, name)), mode: name === "version.json" ? 0o100644 : 0o100755 }))),
+    ]);
+    const file = `verus-${verusRelease.version}-${platform}.zip`;
+    const sha256 = createHash("sha256").update(archive).digest("hex");
+    const pin = verusTool.artifacts;
+    verusTool.artifacts = () => ({ base: pathToFileURL(root).href + "/", files: { [platform]: { file, sha256, into: "." } } });
+    t.after(() => { verusTool.artifacts = pin; });
+    writeStandIn(join(root, "node"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} "$@"\n`);
+    const fromCache = { ...env, PATH: root, RUSTUP_HOME: "", RUSTUP_TOOLCHAIN: "", RUSTUP_AUTO_INSTALL: "" };
+    const run = (offline: "0" | "1") => tool({ ...fromCache, ATOMIC_OFFLINE: offline }, "trust", ["--crate", crate, "--expect", join(crate, "trusted.txt")]);
     const folder = join(env.PDD_KIT_TOOLS_HOME!, "verus", verusRelease.version, ".verus", here);
-    const first = await tool(online, "trust", ["--crate", crate, "--expect", join(crate, "trusted.txt")]);
+    await writeFile(join(root, file), "not the pinned zip");
+    const refused = await run("0");
+    assert.equal(refused.code, 1, refused.out);
+    assert.ok(refused.out.includes(`not the ${sha256} pdd-kit pins, so nothing was installed`), refused.out);
+    await assert.rejects(readdir(folder), { code: "ENOENT" });
+    assert.deepEqual(await calls(), []);
+    await writeFile(join(root, file), archive);
+    const first = await run("0");
     assert.ok(first.out.startsWith(`note: installed Verus ${verusRelease.version}, the release pdd-kit pins, in ${folder}, its SHA-256 checked first\n`), first.out);
     assert.equal(verdict(first.out), `trust account: matches ${join(crate, "trusted.txt")}`, first.out);
     assert.ok((await calls()).some(call => call.startsWith("cargo verus verify")), "the account ran the installed Verus");
-    const again = await tool(online, "trust", ["--crate", crate, "--expect", join(crate, "trusted.txt")]);
+    await rm(join(root, file));
+    const again = await run("1");
     assert.doesNotMatch(again.out, /installed Verus/, "a release already in the tools folder is used as it is");
     assert.equal(verdict(again.out), `trust account: matches ${join(crate, "trusted.txt")}`, again.out);
 });

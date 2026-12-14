@@ -21,7 +21,6 @@
   {"rule": "PL-1", "file": "packages/natives/binding.mjs", "symbol": "probeLoader", "count": 1, "reason": "runs this Node, by its path, to check that the built natives load"},
   {"rule": "PL-1", "file": "packages/natives/index.js", "symbol": "isMuslFromChildProcess", "count": 1, "reason": "napi-rs generates this loader; its musl check runs `ldd --version` through a shell only when Node's own report has no glibc version"},
   {"rule": "PL-1", "file": "packages/setup/src/programs.ts", "symbol": "runProgram", "count": 2, "reason": "setup runs alone, without core: it starts a program from PATH's absolute folders itself, and a .cmd through Windows' own cmd.exe with each argument quoted and escaped"},
-  {"rule": "PL-1", "file": "scripts/install-matrix.ts", "symbol": "sh", "count": 1, "reason": "the nightly install matrix runs each install line with sh on a CI runner; it moves to the door in a later change"},
   {"rule": "PL-1", "file": "scripts/release-smoke.mjs", "symbol": "<module>", "count": 2, "reason": "the release job's smoke test runs this Node, by its path, on the packed pdd-kit"},
   {"rule": "PL-1", "file": "scripts/release-version.mjs", "symbol": "jsonManifests", "count": 1, "reason": "a maintainer's release step runs git in this repository; it moves to the door in a later change"},
   {"rule": "PL-2", "file": "packages/natives/binding.mjs", "symbol": "buildNative", "count": 1, "reason": "builds the natives in this repository with npm, which is a .cmd file on Windows"},

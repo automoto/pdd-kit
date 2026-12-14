@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync } from "node:fs";
-import { access, lstat, mkdir, open as openFile, readFile, rename, rm, rmdir, stat, writeFile, type FileHandle } from "node:fs/promises";
+import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, statSync } from "node:fs";
+import { lstat, mkdir, open as openFile, readFile, rename, rm, rmdir, stat, writeFile, type FileHandle } from "node:fs/promises";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -13,6 +13,8 @@ import { posixSh, shProgram } from "./sh.ts";
 import { buildHere, hostPlatform, platformsText } from "./system.ts";
 import { isMarkFor, isPlainName, markLine } from "./tool-mark.ts";
 import { toolsHome } from "./tools-home.ts";
+import { artifactSource } from "./artifact-source.ts";
+import { installAction, publishInstall } from "./verifier-access-rules.ts";
 import type { Command } from "./types.ts";
 import { jobRecordOf, takeover, type JobRecord } from "./install-lock-rules.ts";
 import { glibcAllows, glibcAtLeast, installRemedy as remedyText, isOneFolder, isPortableName } from "./install-rules.ts";
@@ -91,7 +93,7 @@ export interface Artifact {
 /**
  * Where a tool's archives are downloaded from, `base` (a URL that ends in `/`), and its archive for each platform pdd-kit
  * installs it on. The rows never name the host, so a mirror changes `base` alone. With `signIn: "github"`, `base` is a
- * GitHub release that only the person's GitHub sign-in can read, such as pdd-kit's own: its files are downloaded with
+ * githubnext/pdd-kit tools release: its files are downloaded with
  * the signed-in gh, as pdd-kit's installer downloads pdd-kit, since a private release's download URL answers 404 even
  * to a signed-in request.
  */
@@ -171,14 +173,16 @@ function hostGlibc(): string | undefined {
  */
 function artifactInstall(tool: PinnedTool, table: ArtifactTable): Command[] {
   const here = platformOf();
-  // Windows on ARM64 takes an x64 build where there is no ARM64 one, as the sh lines of an install do.
-  const build = buildHere(Object.keys(table.files), here);
+  const build = table.signIn ? here : buildHere(Object.keys(table.files), here);
   const row = build === undefined ? undefined : table.files[build as Platform];
   if (row === undefined) {
     const there = Object.keys(table.files);
     throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and pdd-kit has no build of it for this platform, ${here}: it installs it on ${platformsText(there)}. Check this unit on ${there.length === 1 ? "that platform" : "one of those platforms"}.`);
   }
   const parts: readonly Artifact[] = Array.isArray(row) ? row : [row as Artifact];
+  if (!parts.length || parts.some(part => !artifactSource(table.base + part.file, table.signIn))) {
+    throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} has no valid archive source for ${here}. Nothing was installed.`);
+  }
   const floors = parts.flatMap(part => part.glibc === undefined ? [] : [part.glibc]);
   if (process.platform === "linux" && floors.length > 0) {
     const host = hostGlibc();
@@ -188,7 +192,7 @@ function artifactInstall(tool: PinnedTool, table: ArtifactTable): Command[] {
       throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and its build for ${here} needs glibc ${floor} or later, and this machine has ${host === undefined ? "no glibc pdd-kit can find" : `glibc ${host}`}: check this unit on a Linux with glibc ${floor} or later.`);
     }
   }
-  return parts.map(part => ({ argv: ["node", artifactInstaller, `${table.base}${part.file}`, part.sha256, part.into, ".", ...table.signIn === undefined ? [] : [table.signIn]] }));
+  return parts.map(part => ({ argv: [process.execPath, artifactInstaller, `${table.base}${part.file}`, part.sha256, part.into, ".", ...table.signIn === undefined ? [] : [table.signIn]] }));
 }
 
 /**
@@ -212,10 +216,11 @@ export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Pro
     throw new ToolInstallStop(tool.tool, tool.version, `${JSON.stringify(tool.tool)} ${JSON.stringify(tool.version)}: PDD Kit installs a tool only under a name and version of lowercase ASCII letters, digits, . _ - and + only, not ending in ., and not a Windows device name such as con or nul, with or without an extension: nothing was installed.`);
   }
   const dir = join(toolsHome(), tool.tool, tool.version);
-  if (await usable(tool, dir, signal)) return dir;
+  const action = installAction(await usable(tool, dir, signal), sessionOffline(process.env));
+  if (action === "reuse") return dir;
   const table = tool.artifacts?.();
   const unpack = table === undefined ? [] : artifactInstall(tool, table);
-  if (sessionOffline(process.env)) {
+  if (action === "offline") {
     throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed in ${printedPath(dir)}, and this session is offline (ATOMIC_OFFLINE or PI_OFFLINE is set), so pdd-kit downloads nothing: ${tool.remedy ? "run this again online" : "install it with pdd-setup, or run online"}.`);
   }
   const made = await missingFolders(dirname(dir));
@@ -264,14 +269,16 @@ export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Pro
     if (!tool.relocatable) await writeInstallRecord(tool, owned, false);
     const timeoutMs = tool.timeoutMs ?? defaultInstallTimeoutMs;
     const how = installRemedy(tool, process.platform);
-    for (const command of [...unpack, ...tool.install(target)]) {
+    let completedParts = 0;
+    for (const [index, command] of [...unpack, ...tool.install(target)].entries()) {
       const { result, ended } = await lock.run(command.argv, { cwd: command.cwd ? resolve(target, command.cwd) : target, timeoutMs, signal, env: { ...process.env, ...tool.env?.(target) } });
       const failure = processFailure(result, timeoutMs) ?? (ended ? undefined : `exited, and a process it started still ran after ${timeoutMs} ms`);
       if (failure !== undefined) {
         throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and installing it into ${printedPath(dir)} failed: \`${command.argv.map(shellQuote).join(" ")}\` ${failure}. ${how}`);
       }
+      if (index < unpack.length) completedParts++;
     }
-    if (!await tool.installed(target, signal)) throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and its install into ${printedPath(dir)} finished without it. ${how}`);
+    if (!publishInstall(table !== undefined, unpack.length, completedParts, await tool.installed(target, signal))) throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and its install into ${printedPath(dir)} finished without it. ${how}`);
     lock.check();
     // `pdd-kit uninstall --purge` removes a tool's folder whole by this mark.
     if (owned) await writeFile(mark, markLine(tool.tool, tool.version, randomUUID()));
@@ -438,13 +445,13 @@ async function writeInstallRecord(tool: PinnedTool, owned: boolean, finished: bo
  * replace a file while another process has it open, as an install waiting for the lock does when it reads a record, so
  * on Windows a refusal is tried again for a while.
  */
-async function replaceFile(from: string, to: string): Promise<void> {
+async function replaceFile(from: string, to: string, signal?: AbortSignal): Promise<void> {
   const again = process.platform === "win32" ? ["EPERM", "EACCES", "EBUSY"] : [];
   for (const wait of [...emptyFolderWaitsMs, undefined]) {
     const error = await rename(from, to).then(() => undefined, (failure: NodeJS.ErrnoException) => failure);
     if (error === undefined) return;
     if (wait === undefined || !again.includes(error.code ?? "")) throw error;
-    await sleep(wait);
+    await sleep(wait, undefined, { signal });
   }
 }
 
@@ -854,9 +861,13 @@ async function moveInto(tool: PinnedTool, target: string, dir: string, signal: A
   const moved = await rename(target, dir).then(() => true, () => false);
   if (moved || await tool.installed(dir, signal)) return;
   const stale = `${dir}.stale-${randomBytes(6).toString("hex")}`;
-  await rename(dir, stale).catch(() => undefined);
+  await replaceFile(dir, stale, signal).catch((error: NodeJS.ErrnoException) => {
+    signal.throwIfAborted();
+    if (error.code !== "ENOENT") throw error;
+  });
   try {
-    await rename(target, dir).catch(async (error: unknown) => {
+    await replaceFile(target, dir, signal).catch(async (error: unknown) => {
+      signal.throwIfAborted();
       if (!await tool.installed(dir, signal)) throw error;
     });
   } finally {
@@ -880,10 +891,26 @@ async function sameFolder(a: string, b: string): Promise<boolean> {
  * Whether `home` is a git checkout of `commit` (its HEAD detached at it, as a setup install leaves it) with `binary` built
  * and executable; or, with `executable` false, built as a file another program runs, such as a .NET assembly dotnet runs.
  */
-export async function isBuiltCheckout(home: string, commit: string, binary: string, executable = true): Promise<boolean> {
-  const head = await readFile(join(home, ".git", "HEAD"), "utf8").then(text => text.trim(), () => undefined);
-  if (head !== commit) return false;
-  return executable ? access(binary, constants.X_OK).then(() => true, () => false) : stat(binary).then(found => found.isFile(), () => false);
+export function isBuiltCheckout(home: string, commit: string, binary: string, executable = true): boolean {
+  try {
+    if (!lstatSync(join(home, ".git")).isDirectory() || !statSync(binary).isFile()) return false;
+    if (executable) accessSync(binary, constants.X_OK);
+    const head = join(home, ".git", "HEAD");
+    const fd = openSync(head, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    try {
+      const opened = fstatSync(fd, { bigint: true });
+      const named = lstatSync(head, { bigint: true });
+      if (!opened.isFile() || !named.isFile() || opened.dev !== named.dev || opened.ino !== named.ino) return false;
+      const bytes = Buffer.alloc(commit.length + 2);
+      if (opened.size > bytes.length) return false;
+      const length = readSync(fd, bytes);
+      return BigInt(length) === opened.size && bytes.toString("utf8", 0, length).trimEnd() === commit;
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -894,7 +921,7 @@ export async function isBuiltCheckout(home: string, commit: string, binary: stri
 export async function pinnedCheckout(home: string, variable: string, tool: PinnedTool, binary: (home: string) => string, signal: AbortSignal, executable = true): Promise<string> {
   // pdd-kit's own copy is taken only through pinnedToolHome, which never takes one whose install isn't finished: also
   // when `home` names it through a link or another spelling of its path.
-  if (!await sameFolder(home, join(toolsHome(), tool.tool, tool.version)) && await isBuiltCheckout(home, tool.version, binary(home), executable)) return home;
+  if (!await sameFolder(home, join(toolsHome(), tool.tool, tool.version)) && isBuiltCheckout(home, tool.version, binary(home), executable)) return home;
   const installed = await pinnedToolHome(tool, signal);
   process.env[variable] = installed;
   return installed;

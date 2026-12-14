@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 // Named imports, so a name the core no longer exports stops this script before it runs, and the test that runs it with
 // no arguments fails: tests/tools-tla-smoke.test.ts.
 import { programAt, spawnProgramSync } from "../../../packages/core/src/program-launch.ts";
-import { apalacheBinary, apalachePin, apalacheTool, javaRuntimePin, tlaToolsPin, tlaToolsTool } from "../../../packages/core/src/backends/tla/pins.ts";
+import { apalacheBinary, apalacheInstalled, apalachePin, javaRuntimePin, tlaJarInstalled, tlaToolsPin } from "../../../packages/core/src/backends/tla/pins.ts";
 import { tlaReady } from "../../../packages/core/src/backends/tla/tlc.ts";
 
 // See smoke.sh. Usage: node smoke.mjs <folder holding the zips> <the archives' platform key> <this runner's platform key>
@@ -67,9 +67,8 @@ const jrePin = javaRuntimePin;
 const tla = install(`tla2tools-${tlaToolsPin.version}.zip`, tlaToolsPin.tool, tlaToolsPin.version);
 const apalache = install(`apalache-${apalachePin.version}.zip`, apalachePin.tool, apalachePin.version);
 const jre = install(`temurin-jre-${jrePin.version}-${platform}.zip`, jrePin.tool, jrePin.version);
-const signal = AbortSignal.timeout(timeout);
-check("tla2tools installed(dir)", await tlaToolsTool().installed(tla, signal));
-check("apalache installed(dir)", await apalacheTool().installed(apalache, signal));
+check("tla2tools installed(dir)", await tlaJarInstalled(tla));
+check("apalache installed(dir)", await apalacheInstalled(apalache));
 const release = existsSync(join(jre, "release")) ? readFileSync(join(jre, "release"), "utf8") : "";
 check("temurin-jre release file", release.includes(`JAVA_RUNTIME_VERSION="${jrePin.version}`) && release.includes('IMAGE_TYPE="JRE"'), /JAVA_RUNTIME_VERSION=.*/.exec(release)?.[0]);
 

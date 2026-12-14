@@ -41,7 +41,7 @@ Everything lives in the user's library, with no folder of its own.
   file. The check passes `pal_specs.h` to PAL with `--include`, so only verification reads it. An outside function PAL has
   no body for is an external declaration whose contract PAL assumes: a trusted piece.
 - **`pal.h`**: a header with annotated prototypes includes `pal.h`, so the library commits a copy of the installed PAL's
-  own `pal.h` (from the PAL checkout's `test/pal.h`) beside the header that includes it, normally its public header
+  own `pal.h` (the archive's `include/pal.h`, or a checkout's `test/pal.h`) beside the header that includes it, normally its public header
   folder, and every stock build that includes the header finds it. Without `C2PULSE` every annotation is nothing; the
   check fails when a committed copy isn't PAL's own, and PAL and F* runs put the checkout's copy first. So a C file
   gets `pal.h` only through that header: one in another folder that also includes `pal.h` itself gets the checkout's
@@ -73,20 +73,15 @@ int frame_len(const uint8_t *buf, size_t n)
 uint16_t bsp_load_be16(const uint8_t *p) _requires(/* … */) _ensures(/* … */);
 ```
 
-PAL is built under `.pdd-kit/vendor/pal` (or where `PDD_KIT_PAL_HOME` points); F* comes with its bundled Z3 and KaRaMeL, and
-`pdd-kit tool pulse-c toolchain` says which are installed. Check these facts against the installed PAL and F*.
+Run `pdd-kit tool pulse-c install` for PAL and F* with Z3 and KaRaMeL. It reuses a checkout built at the pin
+or installs the prebuilt archives in the tools folder. `pdd-kit tool pulse-c toolchain` checks the F* installation.
 
 ## Commands
 
-Check a unit by translating its C and then checking each module F* gets, interfaces first, the way PAL's own test makefile
-does (printed by `pdd-kit tool pulse-c knowledge`):
-
-```sh
-pal -I "$PAL/test" -I <dir of the C> -I <dir of its headers> --include <the library's pal_specs.h> --outdir out file.c   # never --palow-permissive or --only-function
-cat out/diagnostics.json                                       # `{}` is clean; read it whatever PAL exits with
-fstar.exe --cache_checked_modules --cache_dir cache --already_cached Prims,FStar,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore \
-  --include "$PAL/pulse" --include "$PAL/pulse/_cache" --include out --report_assumes warn out/<Module>.fsti    # then out/<Module>.fst
-```
+Run the check that `pdd-kit tool pulse-c knowledge <file.c>` prints. It selects the installed PAL and its headers,
+then checks each module F* gets, interfaces first. Never use `--palow-permissive` or `--only-function`.
+Inspect `diagnostics.json` even when PAL exits successfully: only `{}` is clean. Use `pdd-kit tool pulse-c report`
+to see the commands and diagnostics for the files you name.
 
 The check finds the header folders itself: `-I` for each C file's folder and for the folder each quoted `#include` is
 found in, followed through the headers, with any `pal_specs.h` there preincluded. Write project headers with quotes
@@ -203,7 +198,7 @@ at the F* file and carry the fix back into the `_ghost_stmt`.
 **Attack**, as a verifier or an adversary:
 1. Run `check` yourself and read `diagnostics.json` and F*'s lines. A `Verified module` line for every module PAL wrote, `TranslationErrors` included, is the evidence only with a `Func_` module for each function the C defines: the check passes when PAL keeps nothing of the C. The verdict is prove's trust account, never the check alone.
 2. Run `pdd-kit tool pulse-c report` on the unit. Read every `ASSUMPTION` beyond PAL's target facts and global addresses, and every `generated … admit`, `assume_` or `assume val` line: F* reports none of those.
-3. Run `pdd-kit tool pulse-c toolchain` and read each MATCH or DIFFERENT, and `diff` each committed `pal.h` with the PAL checkout's `test/pal.h`.
+3. Run `pdd-kit tool pulse-c toolchain` and read each MATCH or DIFFERENT, and `diff` each committed `pal.h` with the installed PAL's own header.
 4. Build the C twice, `gcc -E file.c > gcc.i` and `clang -E file.c > clang.i`, and diff them: PAL parses with clang, and what ships may not.
 5. Compare each stub's and SPOT's text with the plan's accepted commit (`git show <commit>:<the user's file>`), never with the worktree's copy.
 6. Write your own SPOTs, each with the exact answer. Negate the goal, install a violating input as a `_requires`, and try to prove it: a proof is the counterexample.
@@ -218,7 +213,7 @@ or a list. A probe is the smallest C file with the construct, through `pal` with
 `diagnostics.json` names each construct its front end refuses and each body, contract or declaration Palow can't translate
 (`--palow-permissive` leaves those as comments in the generated F* instead, so a survey never passes it). Its source is
 `cpp/impl.cpp` and `src/clang.rs` for the front end, `src/pass/emit_palow.rs` for Palow, and `src/main.rs` for how a gap
-becomes an error, in the PAL checkout the commands use; `test/` holds C it annotates and verifies and C it refuses.
+becomes an error, in the checkout that `pdd-kit tool pulse-c source pal` fetches; `test/` holds C it annotates and verifies and C it refuses.
 `pdd-kit tool pulse-c source` checks PAL out at the commit pdd-kit builds and prints where they are, and
 `pdd-kit tool pulse-c source fstar` does the same for F* and Pulse. When PAL isn't built, say what you read in its source
 and that nothing ran.

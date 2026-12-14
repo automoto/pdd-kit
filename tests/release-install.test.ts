@@ -24,7 +24,7 @@ const windows = process.platform === "win32";
  * released. Where these tests run, gh failing or answering with anything else is a failure, never a skip.
  */
 function newest(): string | undefined {
-  const listed = spawnSync("gh", ["release", "list", "-R", "githubnext/pdd-kit", "--exclude-drafts", "--limit", "1", "--json", "tagName", "--jq", ".[0].tagName"], { encoding: "utf8" });
+  const listed = spawnSync("gh", ["release", "list", "-R", "githubnext/pdd-kit", "--exclude-drafts", "--limit", "100", "--json", "tagName", "--jq", '[.[].tagName | select(startswith("tools-") | not)][0] // empty'], { encoding: "utf8" });
   const found = (listed.stdout ?? "").replace(/\r?\n$/, "");
   if (listed.status === 0 && found === "") return undefined;
   if (listed.status !== 0 || !isReleaseTag(found.replace(/^v/, ""))) {

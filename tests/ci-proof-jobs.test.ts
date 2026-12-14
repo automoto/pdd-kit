@@ -6,6 +6,8 @@ import { test } from "node:test";
 
 import { load } from "js-yaml";
 
+import { proofBootstrap } from "../.github/scripts/run-ci-steps.ts";
+
 import { shellLine } from "../packages/core/src/backends/knowledge.ts";
 import { registry } from "../packages/core/src/backends/registry.ts";
 
@@ -16,7 +18,7 @@ type Run = { run: string; cwd?: string };
 type Change = { why: string } & ({ before: string; add: Run } | { replace: string; with: Run[] });
 
 /**
- * The proof jobs in .github/workflows/test.yml run PDD Kit's proofs of itself with the CI steps that
+ * The proof jobs in .github/workflows/test.yml run the checkout's own bootstrap followed by the proof steps that
  * `pdd-kit tool <backend> knowledge` prints for a project, copied as they are and in their order. A change to those
  * steps changes the jobs in the same pull request. Each job may differ from its backend's steps only by the steps every
  * job runs first (`ciOnly`) and the changes listed here, each at its place, with its reason; any other difference fails,
@@ -70,9 +72,9 @@ const jobs: Record<string, { backend: string; changes: Change[] }> = {
   "proofs-tla": {
     backend: "tla",
     changes: [{
-      before: "Install tla2tools.jar 1.7.4, checking its SHA-256",
+      before: "Install the pinned TLA+ tools",
       add: { run: 'echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"' },
-      why: "the runner's Java 21 for TLC, which the backend's steps don't install",
+      why: "the checkout's bootstrap uses the runner's Java 21 for TLC",
     }],
   },
 };
@@ -103,7 +105,8 @@ function expected(steps: readonly { name: string; run: Run["run"] }[], changes: 
   return out;
 }
 
-test("each proof job in test.yml runs its backend's own CI steps, as knowledge prints them and in their order, apart from the changes listed with their reasons", async () => {
+test("each proof job in test.yml runs the checkout's bootstrap then the backend's CI proof steps in order, apart from the listed changes", async () => {
+  assert.deepEqual(Object.keys(proofBootstrap).sort(), registry.map(backend => backend.id).sort());
   const workflow = load(await readFile(join(import.meta.dirname, "..", ".github", "workflows", "test.yml"), "utf8")) as Workflow;
   for (const [name, job] of Object.entries(jobs)) {
     const backend = registry.find(entry => entry.id === job.backend);
@@ -121,11 +124,11 @@ test("each proof job in test.yml runs its backend's own CI steps, as knowledge p
       run: step.run!.replace(/\n$/, ""),
       ...step["working-directory"] === undefined ? {} : { cwd: step["working-directory"] },
     }));
-    const own = [...backend.ci.install, ...backend.ci.steps].map(step => ({ name: step.name, run: shellLine(step.run) }));
+    const own = [...proofBootstrap[backend.id]!, ...backend.ci.steps].map(step => ({ name: step.name, run: shellLine(step.run) }));
     assert.deepEqual(
       runs,
       expected(own, job.changes, name),
-      `${name} in .github/workflows/test.yml differs from the CI steps \`node bin/pdd-kit.mjs tool ${job.backend} knowledge\` prints, with this test's changes: copy each changed step's command into its step's run, in the same order`,
+      `${name} in .github/workflows/test.yml differs from the checkout's bootstrap or ${job.backend}'s proof steps: copy each changed command into its step's run, in the same order`,
     );
   }
 });

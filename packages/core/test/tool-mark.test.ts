@@ -9,17 +9,13 @@ import { join } from "node:path";
 
 import { pinnedToolHome, ToolInstallStop, type PinnedTool } from "../src/backends/install.ts";
 
-import { lscTool } from "../src/backends/lemmascript/lsc.ts";
 import { lemmascriptSources } from "../src/backends/lemmascript/sources.ts";
-import { palTool } from "../src/backends/pulse-c/index.ts";
 import { pulseCSources } from "../src/backends/pulse-c/sources.ts";
-import { palcsTool } from "../src/backends/pulse-csharp/index.ts";
 import { pulseCsharpSources } from "../src/backends/pulse-csharp/sources.ts";
 import { sourceCheckout } from "../src/backends/source.ts";
-import { apalacheTool, tlaToolsTool } from "../src/backends/tla/pins.ts";
 import { tlaSources } from "../src/backends/tla/sources.ts";
 import { isIdChar, isMarkFor, isMarkId, isNameChar, isPlainName, markLine } from "../src/backends/tool-mark.ts";
-import { verusTool } from "../src/backends/verus/bundle.ts";
+import { verifierPins } from "../src/backends/verifier-pins.ts";
 import { isOneFolder, isPortableName } from "../src/backends/install-rules.ts";
 import { verusToolSource } from "../src/backends/verus/sources.ts";
 
@@ -32,7 +28,7 @@ async function markedTools(): Promise<{ tool: string; version: string }[]> {
     ...await tlaSources(),
     verusToolSource,
   ];
-  return [lscTool, palTool, palcsTool, tlaToolsTool(), apalacheTool(), verusTool, ...sources.map(sourceCheckout)];
+  return [...verifierPins, ...sources.map(sourceCheckout)];
 }
 
 test("every tool pdd-kit marks has a name and version of printable ASCII without a quote or backslash", async () => {

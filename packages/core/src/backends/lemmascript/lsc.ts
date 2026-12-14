@@ -14,6 +14,7 @@ import { Check, Errors } from "typebox/value";
 import { processFailure, runProcess, shellQuote } from "../../workflows/lib/processes.ts";
 import { installRemedy, pinnedToolHome, ToolInstallStop, type PinnedTool } from "../install.ts";
 import { absolutePathFolders } from "../path-program.ts";
+import { verifierTool } from "../verifier-archives.ts";
 import { systemProgramLine } from "../system.ts";
 import { trustGateFolder } from "../trust-kit/folder.ts";
 import { driftedNames } from "./drift-rules.ts";
@@ -238,7 +239,7 @@ export const pinnedLscLines: readonly string[] = [
  * An `lsc` on PATH, whatever its version, is never used. An install that fails throws ToolInstallStop.
  */
 export async function pinnedLsc(signal: AbortSignal): Promise<void> {
-  await pinnedToolHome(lscTool, signal);
+  await pinnedToolHome(verifierTool(lscTool.tool, lscPin.version, lscTool.installed, lscTool.installed), signal);
 }
 
 const clauses = Type.Array(Type.String());

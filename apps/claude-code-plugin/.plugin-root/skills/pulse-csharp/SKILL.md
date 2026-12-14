@@ -62,10 +62,10 @@ Everything lives in the user's projects, with no folder of its own.
   compilation (an alias, a `global using`, a partial class or a Unicode escape is the attribute it names, and a string
   never is), and each `Pal.InlinePulse` palcs's IR shows, a contract's string included.
 - **SPOTs and client proofs** are the project's own tests, beside its test project, as **Specify** shows.
-- **The verifier**: pal-csharp is built under `.pdd-kit/vendor/pal-csharp`
-  (or where `PDD_KIT_PALCS_HOME` points): `palcs` at `src/Pal.Tool/bin/Debug/net10.0/palcs`, its F* at `tools/fstar/bin/fstar.exe`
-  (built from source by pal-csharp's `make tools`, recorded in `tools/fstar/version.txt`) and the checked Pulse library
-  under `pulse/_cache`. F\*'s own libraries (ulib and Pulse's) are built with their proofs admitted (`ADMIT=1`), as the
+- **The verifier:** `pdd-kit tool pulse-csharp install` installs pal-csharp, its checked Pulse library and its F* in the tools folder.
+  It can also reuse a matching checkout. For direct references, the archive installer puts the annotations assembly at
+  `.pdd-kit/vendor/pal-csharp/src/Pal.Annotations/bin/Debug/net10.0/Pal.Annotations.dll` with its license beside it.
+  F\*'s own libraries (ulib and Pulse's) are built with their proofs admitted (`ADMIT=1`), as the
   F\* team builds its releases, so they are trusted as F\* ships them. pal-csharp's Pulse library and every module of
   the unit are checked. Check these facts against the installed pal-csharp.
 
@@ -88,31 +88,11 @@ required licenses for bundled dependencies.
 
 ## Commands
 
-Check a unit by translating its C# and then checking each module F* gets, interfaces first (printed by
-`pdd-kit tool pulse-csharp knowledge`). Both tools are pal-csharp's own builds in its checkout. An `fstar.exe` on
-`PATH` is another build (pdd-kit's PAL setup installs F\*'s release there), not the one pal-csharp checked its Pulse
-library with, so a run with it isn't pal-csharp's check.
-
-To check a unit by hand, run:
-
-```sh
-PALCS="${PDD_KIT_PALCS_HOME:-.pdd-kit/vendor/pal-csharp}"
-# One palcs run for the code and its spots; its exit code isn't the verdict.
-"$PALCS/src/Pal.Tool/bin/Debug/net10.0/palcs" -o out Unit.cs UnitSpots.cs
-# Read every PALCS code in it.
-cat out/diagnostics.json
-# Check every module palcs wrote, interfaces first, with pal-csharp's own F*.
-FSTAR="$PALCS/tools/fstar/bin/fstar.exe"
-CACHED=Prims,FStar,Pulse,Pulse.Main,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore
-for f in out/*.fsti out/*.fst; do
-  "$FSTAR" --cache_checked_modules --cache_dir cache \
-    --already_cached "$CACHED" \
-    --include "$PALCS/pulse" --include "$PALCS/pulse/_cache" --include out \
-    --report_assumes warn "$f"
-done
-```
-
-Replace `Unit.cs` and `UnitSpots.cs` with the unit's files and its spots file.
+Run the check that `pdd-kit tool pulse-csharp knowledge <file.cs>` prints. It runs palcs once on the unit's files
+and its SPOTs with the pinned .NET SDK, then checks every generated module with pal-csharp's own F*, interfaces
+first. Never substitute another F* on `PATH`: it isn't the build that checked the Pulse library. Read each PALCS
+code in `diagnostics.json`; palcs's exit code alone isn't the verdict. `pdd-kit tool pulse-csharp report` shows the
+commands, diagnostics and assumptions for the files you name.
 
 The prove command from `pdd-kit tool pulse-csharp knowledge` is the same run with F*'s messages as JSON, then the trust
 gate: `pdd-kit tool pulse-csharp trust` in prove, and in CI the committed `.github/pdd-kit/trust-gate.mjs`, which

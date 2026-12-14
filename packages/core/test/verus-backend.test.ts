@@ -7,7 +7,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { chmod, cp, link, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import { registry } from "../src/backends/registry.ts";
@@ -15,13 +15,16 @@ import { missingSkills, registryProblems } from "../src/backends/registry-rules.
 import { resolveBackend } from "../src/backends/resolve.ts";
 import { runTool, toolUsage } from "../src/backends/tool-cli.ts";
 import type { ProofBackend, Unit } from "../src/backends/types.ts";
-import { verus as verusBackend, verusBundle, verusCheck, verusCiProve, verusProve, verusRelease } from "../src/backends/verus/index.ts";
-import { useVerus } from "../src/backends/verus/bundle.ts";
+import { verus as verusBackend, verusCheck, verusCiProve, verusProve, verusRelease } from "../src/backends/verus/index.ts";
+import { useVerus, verusTool, rustTool } from "../src/backends/verus/bundle.ts";
+import { verusRust } from "../src/backends/verus/release.ts";
+import { tripleOf } from "../src/backends/verus/toolset-rules.ts";
+import { zip, type ZipEntry } from "./support/zip.ts";
 import { unitSource } from "../src/backends/layout.ts";
 import { platformOf, ToolInstallStop } from "../src/backends/install.ts";
 import { verusSupports } from "../src/backends/verus/support.ts";
 import { fakeVerus } from "./support/fake-verus.ts";
-import { shArgv } from "./support/stand-in.ts";
+import { programFile, shArgv } from "./support/stand-in.ts";
 import { describeResults, jsonObjects } from "../src/backends/verus/tools.ts";
 import { accountTarget, accountTargetProblem, boundedRun, buildConfigProblems, buildEnvironment, configEntries, cutShort, forgetBinary, judgeRefute, logDrift, missingVerus, refuteRuns, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
 import { readPrinterStops, readVerusDocuments, readVerusRun } from "../src/readers/verus-run.ts";
@@ -559,42 +562,117 @@ test("a Verus that is missing or another build than the pin is installed at the 
     const refusal = { ok: false, reasons: ['serve.rs:1: Verus says "Verus does not currently support coroutine types"'] };
     const installed = (tools: string) => join(tools, "verus", verusRelease.version, ".verus", here, "verus");
 
-    await t.test("missing: installed, then asked, and a second run reuses the copy", async t => {
-        const { tools, releases, log } = await fakeVerus(t, { onPath: false, serveRelease: true, online: true });
-        assert.deepEqual(await ask(), refusal, "the installed Verus was asked, and it refused");
-        assert.ok(await readFile(installed(tools)), "the pinned bundle is in the tools folder");
-        assert.equal(process.env.PATH!.split(delimiter)[0], dirname(installed(tools)), "and first on PATH, for the stages that run cargo verus later");
-        await rm(releases, { recursive: true });
-        assert.deepEqual(await ask(), refusal, "with nothing left to download, the second run still asks the copy the first installed");
-        assert.equal((await readFile(log, "utf8")).trim().split("\n").length, 2);
-    });
-    await t.test("another build on PATH: the pinned one is installed and used instead", async t => {
-        const { tools } = await fakeVerus(t, { onPath: { commit: "0123456789abcdef0123456789abcdef01234567" }, serveRelease: true, online: true });
+    await t.test("the two archives install without unzip or rustup and a new process reuses both offline", async t => {
+        const { tools, releases, log } = await fakeVerus(t, { online: true, unzip: false });
+        const [fake, ...path] = process.env.PATH!.split(delimiter);
+        const toolchain = `${verusRust.version}-${tripleOf(platformOf())}`;
+        const root = `rustup/toolchains/${toolchain}`;
+        const executable = (name: string): ZipEntry => ({ name: programFile(name), content: "#!/bin/sh\nexit 1\n", mode: 0o100755 });
+        const archives = async (tool: typeof verusTool, entries: ZipEntry[]) => {
+            const { version } = tool;
+            const platform = platformOf();
+            const file = `${tool.tool}-${version}-${platform}.zip`;
+            const table = tool.artifacts!();
+            assert.equal(table.signIn, "github");
+            assert.equal(new URL(table.base).hostname, "github.com");
+            assert.equal((table.files[platform as keyof typeof table.files] as { file: string }).file, file);
+            const bytes = zip([{ name: "pdd-kit-build.json", content: JSON.stringify({ tool: tool.tool, version, platform }) }, ...entries]);
+            await mkdir(releases, { recursive: true });
+            await writeFile(join(releases, file), bytes);
+            const pin = tool.artifacts;
+            tool.artifacts = () => ({ base: pathToFileURL(releases).href + "/", files: { [platform]: { file, sha256: createHash("sha256").update(bytes).digest("hex"), into: "." } } });
+            t.after(() => { tool.artifacts = pin; });
+        };
+        await archives(verusTool, [
+            ...await Promise.all((await readdir(fake!)).filter(name => name !== "version.json").map(async name => ({ name: `.verus/${here}/${name}`, content: await readFile(join(fake!, name)), mode: 0o100755 }))),
+            { name: `.verus/${here}/version.json`, content: JSON.stringify({ verus: { version: verusRelease.version, commit: verusRelease.commit, toolchain } }) },
+            ...["z3", "cargo-verus", "rust_verify"].map(name => executable(`.verus/${here}/${name}`)),
+        ]);
+        await archives(rustTool, [
+            ...["rustup", "cargo", "rustc", "rustdoc"].map(name => executable(`bin/${name}`)),
+            ...["cargo", "rustc", "rustdoc"].map(name => executable(`${root}/bin/${name}`)),
+            ...["core", "std"].map(name => ({ name: `${root}/lib/rustlib/src/rust/library/${name}/src/lib.rs`, content: "" })),
+        ]);
+        setVariables(t, { PATH: path.join(delimiter), RUSTUP_HOME: undefined, RUSTUP_TOOLCHAIN: undefined, RUSTUP_AUTO_INSTALL: undefined, VERUS_Z3_PATH: undefined });
+        const original = { PATH: path.join(delimiter), PDD_KIT_TOOLS_HOME: tools, ATOMIC_OFFLINE: "1", TMPDIR: join(dir, "tmp"), TEMP: join(dir, "tmp") };
+        const env = { ...process.env, ...original };
         assert.deepEqual(await ask(), refusal);
-        assert.equal(process.env.PATH!.split(delimiter)[0], dirname(installed(tools)));
+        const bundle = dirname(installed(tools));
+        const rust = join(tools, "rust", verusRust.version);
+        assert.deepEqual(process.env.PATH!.split(delimiter).slice(0, 2), [bundle, join(rust, "bin")]);
+        assert.equal(process.env.RUSTUP_HOME, join(rust, "rustup"));
+        assert.equal(process.env.RUSTUP_TOOLCHAIN, toolchain);
+        assert.equal(process.env.RUSTUP_AUTO_INSTALL, "0");
+        assert.equal(process.env.VERUS_Z3_PATH, join(bundle, programFile("z3")));
+        await rm(releases, { recursive: true });
+        const run = spawnSync(process.execPath, [join(repository, "bin", "pdd-kit.mjs"), "tool", "verus", "install"], { cwd: dir, env, encoding: "utf8" });
+        assert.equal(run.status, 0, run.stderr);
+        const account = buildEnvironment(dir, verusRelease.version, original);
+        assert.deepEqual(account.problems, []);
+        assert.equal(account.env.RUSTUP_HOME, realpathSync(join(rust, "rustup")));
+        assert.equal(account.env.RUSTUP_TOOLCHAIN, toolchain);
+        assert.equal(account.env.RUSTUP_AUTO_INSTALL, "0");
+        assert.deepEqual(account.env.PATH!.split(delimiter).slice(0, 2), [realpathSync(bundle), realpathSync(join(rust, "bin"))]);
+        assert.equal(account.env.VERUS_Z3_PATH, realpathSync(join(bundle, programFile("z3"))));
+        await t.test("the trust account keeps the host's Rust programs and toolchain selection when the archive is installed", async () => {
+            const cargoHome = join(tools, "host-cargo");
+            const host = join(cargoHome, "bin");
+            await mkdir(host, { recursive: true });
+            for (const name of ["cargo", "rustc", "rustup"]) {
+                const program = join(host, programFile(name));
+                await writeFile(program, "", { mode: 0o755 });
+                const selected = buildEnvironment(dir, verusRelease.version, { ...original, CARGO_HOME: cargoHome, PATH: host });
+                assert.deepEqual(selected.problems, []);
+                assert.deepEqual(selected.env.PATH!.split(delimiter), [realpathSync(bundle), realpathSync(host)], name);
+                assert.equal(selected.env.RUSTUP_HOME, undefined);
+                assert.equal(selected.env.RUSTUP_TOOLCHAIN, undefined);
+                await rm(program);
+            }
+            const home = join(tools, "host-rustup");
+            for (const choice of [{ RUSTUP_HOME: home }, { RUSTUP_TOOLCHAIN: "stable" }, { PATH: join(rust, "bin"), RUSTUP_HOME: home, RUSTUP_TOOLCHAIN: "stable" }]) {
+                const selected = buildEnvironment(dir, verusRelease.version, { ...original, ...choice });
+                assert.deepEqual(selected.problems, []);
+                assert.equal(selected.env.RUSTUP_HOME, choice.RUSTUP_HOME);
+                assert.equal(selected.env.RUSTUP_TOOLCHAIN, choice.RUSTUP_TOOLCHAIN);
+                assert.equal(selected.env.PATH!.split(delimiter).includes(realpathSync(join(rust, "bin"))), !!choice.PATH);
+            }
+        });
+        assert.deepEqual(await ask(), refusal);
+        assert.equal((await readFile(log, "utf8")).trim().split("\n").length, 2);
+        setVariables(t, { ATOMIC_OFFLINE: "1" });
+        await rm(join(bundle, programFile("z3")));
+        await assert.rejects(ask(), /verus .* isn't installed.*offline/);
     });
-    // On a machine without unzip, an install of Verus downloaded the bundle and then stopped with
-    // "sh: 1: unzip: not found", and its plan ended blocked.
-    await t.test("a machine with no unzip unpacks the bundle with pdd-kit's own", async t => {
-        const { tools } = await fakeVerus(t, { onPath: false, serveRelease: true, online: true, unzip: false });
-        assert.deepEqual(await ask(), refusal, "the installed Verus was asked, and it refused");
-        assert.ok(await readFile(installed(tools)), "the pinned bundle is in the tools folder");
-    });
-    // A failed install left an empty verus folder in the tools folder, which then hid the Verus a later install put
-    // there.
-    await t.test("an install that fails stops resolution, naming the tool, the version, the failed step and the hosts to allow, and leaves the tools folder as it was", async t => {
-        const { tools } = await fakeVerus(t, { onPath: false, online: true });
-        await mkdir(tools, { recursive: true });
+    await t.test("a fresh install needs GitHub sign-in even when an upstream release is available", async t => {
+        const { tools } = await fakeVerus(t, { onPath: { commit: "0123456789abcdef0123456789abcdef01234567" }, serveRelease: true, online: true, unzip: false });
+        setVariables(t, { GITHUB_TOKEN: undefined, PATH: process.env.PATH!.split(delimiter)[0], USERPROFILE: join(tools, "not-home") });
         await assert.rejects(ask(), (error: unknown) => {
             assert.ok(error instanceof ToolInstallStop, String(error));
-            assert.ok(error.message.startsWith(`verus ${verusRelease.version} isn't installed, and installing it into `), error.message);
-            assert.ok(error.message.includes(`${join("verus", verusRelease.version)} failed: `), error.message);
-            // The script's path is quoted for the shell where it holds a backslash, on Windows.
-            assert.match(error.message, / failed: `node \S+artifact-install\.mjs'? \S+\/verus-\S+\.zip [0-9a-f]{64} \.verus \.` exited 1: curl: \(\d+\) [^\n]*\ncurl couldn't download \S+ \(exit \d+\), so nothing was installed/);
-            assert.match(error.message, /Its install downloads from github\.com, release-assets\.githubusercontent\.com, .*: when a network or sandbox blocks them, allow them/);
+            assert.equal(error.tool, "verus");
+            assert.equal(error.version, verusRelease.version);
+            assert.match(error.message, /githubnext\/pdd-kit.*GitHub sign-in/);
             return true;
         });
-        assert.deepEqual((await readdir(tools)).filter(name => name !== ".pdd-kit"), [], "no empty verus folder is left behind: only PDD Kit's own records, its install lock among them, stay");
+        assert.ok(!existsSync(installed(tools)));
+    });
+    await t.test("the tools folder's archived Verus needs its pinned Rust before the first probe", async t => {
+        const { tools, log } = await fakeVerus(t);
+        const folder = dirname(installed(tools));
+        const bin = process.env.PATH!.split(delimiter)[0]!;
+        await cp(bin, folder, { recursive: true });
+        for (const name of ["z3", "rust_verify", "cargo-verus"]) await cp(join(folder, programFile("verus")), join(folder, programFile(name)));
+        await writeFile(join(folder, "version.json"), JSON.stringify({ verus: { ...verusRelease, toolchain: `${verusRust.version}-${tripleOf(platformOf())}` } }));
+        await writeFile(join(tools, "verus", verusRelease.version, "pdd-kit-build.json"), JSON.stringify({ tool: "verus", version: verusRelease.version, platform: platformOf() }));
+        setVariables(t, { RUSTUP_HOME: join(dir, "no-rust"), ATOMIC_OFFLINE: "1" });
+        await assert.rejects(ask(), /rust 1\.100\.0 isn't installed.*offline/);
+        assert.ok(!existsSync(log));
+        execFileSync("git", ["init", "-q", dir]);
+        await writeFile(join(dir, "Cargo.toml"), "[package.metadata.verus]\nverify = true\n");
+        execFileSync("git", ["add", "Cargo.toml"], { cwd: dir });
+        const [sh, ...args] = shArgv(verus.setup.ready.argv, dir);
+        const ready = spawnSync(sh!, args, { cwd: dir, encoding: "utf8" });
+        assert.equal(ready.status, 1, ready.stderr);
+        assert.match(ready.stderr, /pdd-kit tool verus install/);
     });
     await t.test("an offline session downloads nothing and says so", async t => {
         await fakeVerus(t, { onPath: false, serveRelease: true });
@@ -652,14 +730,8 @@ test("real Verus: a file that opens with inner doc comments or inner attributes 
 
 test("setup installs the pinned Verus and the Rust channel it names, which nothing in the crate pins, and is ready when every crate set up for Verus verifies", () => {
     assert.deepEqual(verus.setup.pins.map(pin => [pin.tool, pin.version]), [["verus", "0.2026.11.29.f823b28"], ["vstd", "f823b28ad5034dfc7cd88674241558cf543682e0"], ["rust", "1.100.0"]]);
-    assert.deepEqual(verus.setup.install.map(command => command.argv[0]), ["sh", "sh", "sh"]);
-    assert.match(verus.setup.install[1]!.argv[2]!, /^r="\$\(command -v rustup \|\| echo "\$\{CARGO_HOME:-\$HOME\/\.cargo\}\/bin\/rustup"\)" && "\$r" toolchain install 1\.100\.0 && "\$r" component add rust-src --toolchain 1\.100\.0 && \{ "\$r" default >\/dev\/null 2>&1 \|\| "\$r" default 1\.100\.0; \} \|\| exit 1$/m, "installed with its rust-src, by the rustup on PATH or the one setup's bootstrap just installed, and made the default only where there is none, so the crate's own build keeps its toolchain");
-    assert.equal(verus.setup.install[1]!.cwd, undefined, "and no rust-toolchain.toml is written anywhere");
-    assert.match(verus.setup.install[2]!.argv[2]!, new RegExp(`^case "\\$system" in \\*\\) bundle=${verusBundleName()} pinned=${(verusRelease.sha256 as Record<string, string>)[platformOf()]} ;;`, "m"), "setup installs the bundle of Node's own platform, the one the ready check looks for, where CI's step reads uname");
-    assert.match(verusBundle.argv[2]!, /"\$\{VERUS_RELEASES_URL:-https:\/\/github\.com\/verus-lang\/verus\/releases\/download\}\/release\/\$version\/verus-\$version-\$bundle\.zip"/, "the bundle of the machine it runs on");
-    assert.match(verusBundle.argv[2]!, /^version=0\.2026\.11\.29\.f823b28$/m, "the pinned release");
-    assert.match(verusBundle.argv[2]!, /^\[ "\$\{sum%% \*\}" = "\$pinned" \] \|\|/m, "checked against the SHA-256 the pin names for that bundle before it is unpacked");
-    assert.match(verusBundle.argv[2]!, new RegExp(`^case "\\$system" in .*Linux-x86_64\\) bundle=x86-linux pinned=${verusRelease.sha256["linux-x64"]} ;;`, "m"));
+    assert.deepEqual(verus.setup.install.map(command => command.argv), [["pdd-kit", "tool", "verus", "install"]]);
+    assert.deepEqual(verus.ci.install.map(step => step.run), verus.setup.install);
     const ready = verus.setup.ready;
     assert.equal(ready.cwd, undefined, "from the project root, wherever its crates are");
     assert.match(ready.argv[2]!, /for manifest in \$\("\$git" ls-files 'Cargo\.toml' '\*\/Cargo\.toml' 2>\/dev\/null\); do\n {2}system_run grep -q '\^\\\[package\\\.metadata\\\.verus\\\]' "\$manifest" \|\| continue\n {2}found=1\ndone/, "every crate set up for Verus counts, and none runs");
@@ -767,7 +839,6 @@ test("the runner commands run in the unit's own crate: check allows a plan's stu
     assert.match(prove[2]!, /pdd-kit tool verus trust-gate --check --dir "\$top\/\.github\/pdd-kit"/, "under CI, the committed gate must be current and serve Verus");
     assert.doesNotMatch(prove[2]!, /--no-cheating/, "the account runs every time: no fallback skips it");
     assert.equal(verus.commands.extract, undefined, "Verus ships the source it verifies, so it extracts nothing");
-    assert.deepEqual(verus.ci.install.map(step => step.run.argv[0]), ["sh", "sh", "sh"], "rustup's checked bootstrap, the Rust channel and the Verus bundle");
 });
 
 test("CI runs the same check for every crate with [package.metadata.verus], from the project root, with Verus and the committed .github/pdd-kit/trust-gate.mjs verus, never a file in a crate", () => {
@@ -911,7 +982,8 @@ test("the CI step fails closed: Verus code no crate with [package.metadata.verus
 test("every backend's CI installs its own pinned tools and runs them and the checks the project commits, so it runs in any repository", () => {
     for (const backend of registry as readonly ProofBackend[]) {
         for (const step of [...backend.ci.install, ...backend.ci.steps]) {
-            assert.doesNotMatch(step.run.argv.join(" "), /\bpdd-kit tool\b|(^|[;&|(`]|\$\()\s*pdd-kit(?![\w-])|@githubnext\/pdd-kit/m, `${backend.id}: ${step.name}`);
+            if (backend.ci.install.includes(step) && step.run.argv[0] === "pdd-kit") assert.deepEqual(step.run.argv, ["pdd-kit", "tool", backend.id, "install"]);
+            else assert.doesNotMatch(step.run.argv.join(" "), /\bpdd-kit tool\b|(^|[;&|(`]|\$\()\s*pdd-kit(?![\w-])|@githubnext\/pdd-kit/m, `${backend.id}: ${step.name}`);
         }
         // Each file the project commits for CI is one a step reads: the trust gate a check runs, or a lockfile an install reads.
         for (const file of backend.ci.files ?? []) assert.ok([...backend.ci.install, ...backend.ci.steps].some(step => step.run.argv.join(" ").includes(file.path)), `${backend.id}: a step reads ${file.path}`);

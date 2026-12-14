@@ -7,10 +7,9 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { ToolInstallStop } from "../src/backends/install.ts";
-import { pulseC } from "../src/backends/pulse-c/index.ts";
 import { pinnedRustupInit, requirePinnedRustup, rustupInstall, rustupInstallLines, type RustupInitPin } from "../src/backends/rustup.ts";
 import { verusTool } from "../src/backends/verus/bundle.ts";
-import { verus } from "../src/backends/verus/index.ts";
+import { verus, verusBootstrap } from "../src/backends/verus/index.ts";
 import { rustupPin, verusRelease } from "../src/backends/verus/release.ts";
 import { shProgram } from "../src/backends/sh.ts";
 import { programAt, spawnProgramSync } from "../src/program-launch.ts";
@@ -208,13 +207,12 @@ test("a mirror address with a quote or a backslash reaches curl quoted as its co
   }
 });
 
-test("Verus's CI installs rustup with the same checked bootstrap as setup, then the channel with the rustup it installed, even where PATH has none", { skip: skipInstall }, () => {
-  const bootstrap = verus.ci.install.find(step => step.run.argv.join(" ").includes("rustup-init"));
+test("Verus's internal CI bootstrap installs the pinned rustup, then the channel with the rustup it installed, even where PATH has none", { skip: skipInstall }, () => {
+  const bootstrap = verusBootstrap.find(step => step.run.argv.join(" ").includes("rustup-init"));
   // First the Verus release's guard, so a machine it has no bundle for stops before rustup or Rust is downloaded.
   const guarded = rustupInstall("rustup", "none", [systemProgramLine, systemLine, buildGuardLine(`Verus ${verusRelease.version}`, Object.keys(verusRelease.sha256))]);
   assert.deepEqual(bootstrap?.run, guarded, "the CI step is byte for byte the shared helper's output");
-  assert.deepEqual(verus.setup.install[0], guarded, "setup runs the same command");
-  const channel = verus.ci.install[verus.ci.install.indexOf(bootstrap!) + 1]!;
+  const channel = verusBootstrap[verusBootstrap.indexOf(bootstrap!) + 1]!;
   assert.match(channel.name, /Rust channel/);
   const root = temporary("pdd-kit-rustup-ci-");
   try {
@@ -247,7 +245,7 @@ test("Verus's channel step puts the cargo beside a rustup on PATH without it, su
     mkdirSync(linked);
     symlinkSync(join("..", "Cellar", "rustup", "1.28.2", "bin", "rustup"), join(linked, "rustup"));
     const githubPath = join(root, "github-path");
-    const channel = verus.setup.install[1]!;
+    const channel = verusBootstrap[1]!.run;
     const run = (onPath = linked) => {
       writeFileSync(githubPath, "");
       return spawnSync("/bin/sh", channel.argv.slice(1), { encoding: "utf8", env: { PATH: onPath, HOME: root, GITHUB_PATH: githubPath } });
@@ -290,7 +288,7 @@ test("Verus's channel step puts a cargo's folder on a CI job's PATH only as one 
       symlinkSync(join(keg, "rustup"), join(linked, "rustup"));
       const githubPath = join(root, "github-path");
       writeFileSync(githubPath, "");
-      const ran = spawnSync("/bin/sh", verus.setup.install[1]!.argv.slice(1), { encoding: "utf8", env: { PATH: linked, HOME: root, GITHUB_PATH: githubPath } });
+      const ran = spawnSync("/bin/sh", verusBootstrap[1]!.run.argv.slice(1), { encoding: "utf8", env: { PATH: linked, HOME: root, GITHUB_PATH: githubPath } });
       assert.equal(ran.status, 1, `${JSON.stringify(name)}: ${ran.stderr}`);
       assert.match(ran.stderr, /can't be one PATH entry: it isn't absolute, or its name holds a control character or a colon/, JSON.stringify(name));
       assert.equal(readFileSync(githubPath, "utf8"), "", `${JSON.stringify(name)}: nothing goes on the job's PATH`);
@@ -315,7 +313,7 @@ test("under Git for Windows, Verus's channel step puts the folder of the rustup'
     // A PATH with no rustup and no cargo of the runner's own, so the step takes the one in CARGO_HOME. Windows reads PATH
     // in any case, and Node hands a child the spelling first in sort order, PATH.
     const path = (process.env.PATH ?? "").split(";").filter(folder => !["rustup.exe", "cargo.exe", "rustup", "cargo"].some(program => existsSync(join(folder, program)))).join(";");
-    const channel = verus.setup.install[1]!;
+    const channel = verusBootstrap[1]!.run;
     // Started through the door pdd-kit starts every program by, which hands Git for Windows' sh its script in the
     // environment (launchArgs): handed as an argument, msys2 would make each `\\` of the script one backslash before sh
     // read it, and the step's check of a Windows folder would read another pattern.
@@ -329,12 +327,8 @@ test("under Git for Windows, Verus's channel step puts the folder of the rustup'
   }
 });
 
-test("every rustup install pdd-kit runs, prints or writes into CI is the pinned, checked rustup-init, never rustup's install script from sh.rustup.rs", () => {
-  const commands = [...verus.setup.install, ...pulseC.setup.install, ...verus.ci.install.map(step => step.run), ...pulseC.ci.install.map(step => step.run), ...verusTool.install("")];
-  const text = JSON.stringify(commands);
-  assert.doesNotMatch(text, /sh\.rustup\.rs/);
-  assert.doesNotMatch(JSON.stringify([verusTool.hosts, pulseC]), /sh\.rustup\.rs/);
-  const rustups = commands.map(command => command.argv.join(" ")).filter(command => command.includes("rustup-init"));
-  assert.equal(rustups.length, 5, "verus's and pulse-c's setup, both CI steps and verus's own install");
-  for (const command of rustups) assert.match(command, /\[ "\$\{sum%% \*\}" = "\$pinned" \] \|\| \{ echo "rustup-init \$version for \$triple has SHA-256/);
+test("Verus setup, CI and automatic installs never run a rustup download", () => {
+  const commands = [...verus.setup.install, ...verus.ci.install.map(step => step.run), ...verusTool.install("")];
+  assert.doesNotMatch(JSON.stringify(commands), /rustup|static\.rust-lang\.org|github\.com/);
+  assert.deepEqual(verusTool.hosts, ["github.com", "api.github.com", "release-assets.githubusercontent.com"]);
 });

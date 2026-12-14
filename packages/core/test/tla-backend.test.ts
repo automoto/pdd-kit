@@ -1,11 +1,11 @@
-import { temporary } from "./support/hermetic.ts";
+import { setVariables, temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { pinnedToolHome, ToolInstallStop } from "../src/backends/install.ts";
@@ -14,12 +14,14 @@ import { registry } from "../src/backends/registry.ts";
 import { readTlcConfig, tlcConfig, tlcConfigGaps, tlcConfigGapsAwk, tlcModelProblems, type TlcModel } from "../src/backends/tla/config.ts";
 import { tla, tlaLayout } from "../src/backends/tla/index.ts";
 import { describeTlcOutcome, parseTlcOutput, type TlcOutcome } from "../src/backends/tla/output.ts";
-import { apalacheBinary, apalachePin, apalacheTool, javaRelease, tlaJar, tlaToolsPin, tlaToolsTool } from "../src/backends/tla/pins.ts";
+import { apalacheBinary, apalachePin, apalacheTool, javaRelease, javaRuntimePin, tlaJar, tlaToolsPin, tlaToolsTool } from "../src/backends/tla/pins.ts";
 import { invocation, programAt } from "../src/program-launch.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { runTlc } from "../src/backends/tla/tlc.ts";
 import { tlaTools } from "../src/backends/tla/tools.ts";
 import type { ProofBackend, Unit } from "../src/backends/types.ts";
+import { verifierRelease } from "../src/backends/verifier-pins.ts";
+import { runProcess } from "../src/workflows/lib/processes.ts";
 import { realTlaTools } from "./support/tla-tools.ts";
 import { skillsRoot } from "./support/repo.ts";
 
@@ -228,47 +230,90 @@ test("the check and prove commands run TLC from the pinned jar on every configur
     assert.ok(tla.ci.steps[0]!.run.argv.join(" ").includes("UNCHECKED"), "CI fails on an unchecked result too");
 });
 
-test("the jar and Apalache are pinned to released versions with their SHA-256, and each install checks it before keeping the download", () => {
+test("TLA+ setup and CI use the same install command and pinned releases", () => {
     assert.match(tlaToolsPin.url, new RegExp(`/releases/download/v${tlaToolsPin.version.replaceAll(".", "\\.")}/tla2tools\\.jar$`));
     assert.match(tlaToolsPin.sha256, /^[0-9a-f]{64}$/);
     assert.match(apalachePin.url, new RegExp(`/releases/download/v${apalachePin.version.replaceAll(".", "\\.")}/apalache-${apalachePin.version.replaceAll(".", "\\.")}\\.tgz$`));
     assert.match(apalachePin.sha256, /^[0-9a-f]{64}$/);
-    assert.deepEqual(tla.setup.pins.map(pin => [pin.tool, pin.version, pin.sha256]), [["tla2tools.jar", tlaToolsPin.version, tlaToolsPin.sha256], ["apalache", apalachePin.version, apalachePin.sha256], ["java", "8 or later for TLC, 21 or later for Apalache", undefined]]);
-    for (const install of [tlaToolsTool().install("x")[0]!, apalacheTool().install("x")[0]!, tla.setup.install[0]!, tla.ci.install[0]!.run]) {
-        const script = install.argv.join(" ");
-        assert.ok(script.includes(tlaToolsPin.sha256) || script.includes(apalachePin.sha256), "checks the pinned hash");
-        assert.ok(script.includes("not the pinned"), "and says so when the download isn't the release");
-    }
+    assert.deepEqual(tla.setup.pins.map(pin => [pin.tool, pin.version, pin.sha256]), [["tla2tools.jar", tlaToolsPin.version, tlaToolsPin.sha256], ["apalache", apalachePin.version, apalachePin.sha256], ["temurin-jre", javaRuntimePin.version, undefined]]);
+    const install = { argv: ["pdd-kit", "tool", "tla", "install"] };
+    assert.deepEqual(tla.setup.install, [install]);
+    assert.deepEqual(tla.ci.install.map(step => step.run), [install]);
     assert.equal(tlaJar("/tools"), join("/tools", "tla2tools", tlaToolsPin.version, "tla2tools.jar"));
 });
 
-/** An online session with a fresh tools folder, both restored after the test. */
-async function online(t: TestContext): Promise<string> {
-    const tools = temporary("pdd-kit-tla-install-");
-    const saved = { PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME, ATOMIC_OFFLINE: process.env.ATOMIC_OFFLINE };
-    process.env.PDD_KIT_TOOLS_HOME = tools;
-    delete process.env.ATOMIC_OFFLINE;
-    t.after(async () => {
-        for (const [name, value] of Object.entries(saved)) {
-            if (value === undefined) delete process.env[name];
-            else process.env[name] = value;
-        }
-        await rm(tools, { recursive: true, force: true });
-    });
-    return tools;
-}
+test("TLC and Apalache install only authenticated verifier archives, never upstream downloads", () => {
+    for (const tool of [tlaToolsTool(), apalacheTool()]) {
+        const archive = tool.artifacts?.();
+        assert.ok(archive);
+        assert.equal(archive.signIn, "github");
+        assert.equal(archive.base, `https://github.com/githubnext/pdd-kit/releases/download/${verifierRelease.tag}/`);
+        const linux = archive.files["linux-x64"];
+        assert.ok(linux && "file" in linux);
+        assert.equal(linux.file, `${tool.tool}-${tool.version}.zip`);
+        assert.deepEqual(tool.install("x"), []);
+    }
+});
 
-test("a download whose SHA-256 isn't the pinned one is never installed: the install stops naming both hashes", { skip: process.platform === "win32" ? "the install is a POSIX shell script" : false }, async t => {
-    const tools = await online(t);
-    const impostor = join(tools, "impostor.jar");
-    await writeFile(impostor, "not the TLA+ tools\n");
-    await assert.rejects(pinnedToolHome(tlaToolsTool(`file://${impostor}`), signal()), (error: unknown) => {
+test("an existing jar whose SHA-256 is not the pin cannot satisfy an offline install", async t => {
+    const tools = temporary("pdd-kit-tla-install-");
+    setVariables(t, { PDD_KIT_TOOLS_HOME: tools, ATOMIC_OFFLINE: "1" });
+    await mkdir(join(tools, tlaToolsPin.tool, tlaToolsPin.version), { recursive: true });
+    await writeFile(tlaJar(tools), "not the TLA+ tools\n");
+    await assert.rejects(pinnedToolHome(tlaToolsTool(), signal()), (error: unknown) => {
         assert.ok(error instanceof ToolInstallStop);
         assert.deepEqual([error.tool, error.version], ["tla2tools", tlaToolsPin.version]);
-        assert.match(error.message, new RegExp(`has sha256 [0-9a-f]{64}, not the pinned ${tlaToolsPin.sha256}`));
         return true;
     });
-    await assert.rejects(readFile(join(tools, "tla2tools", tlaToolsPin.version, "tla2tools.jar")), { code: "ENOENT" });
+});
+
+test("a fresh TLA+ install needs pinned Temurin even if Java is on PATH", { skip: process.platform === "win32" }, async t => {
+    const tools = temporary("pdd-kit-tla-fresh-");
+    await writeFile(join(tools, "java"), `#!/bin/sh\necho 'openjdk version "21"' >&2\n`, { mode: 0o755 });
+    setVariables(t, { PDD_KIT_TOOLS_HOME: tools, ATOMIC_OFFLINE: "1", PATH: tools });
+    const missing = { name: "ToolInstallStop", tool: javaRuntimePin.tool, version: javaRuntimePin.version };
+    await assert.rejects(tla.ensureTool(tools, signal()), missing);
+    await assert.rejects(tla.tools.install.run([], signal()), missing);
+    await assert.rejects(tlaTools.apalache.run(["version"], signal()), missing);
+});
+
+test("a cached Apalache still runs offline with compatible Java and no TLC, but not with Java 17", { skip: process.platform === "win32" }, async t => {
+    const tools = temporary("pdd-kit-apalache-");
+    const dir = join(tools, apalachePin.tool, apalachePin.version);
+    const folder = join(dir, `apalache-${apalachePin.version}`);
+    await mkdir(join(folder, "bin"), { recursive: true });
+    await mkdir(join(folder, "lib"));
+    await writeFile(join(folder, "lib", "apalache.jar"), "jar");
+    await writeFile(apalacheBinary(dir), "#!/bin/sh\njava -version\n", { mode: 0o755 });
+    const java = join(tools, "java");
+    await writeFile(java, `#!/bin/sh\necho 'openjdk version "21"' >&2\n`, { mode: 0o755 });
+    setVariables(t, { PDD_KIT_TOOLS_HOME: tools, ATOMIC_OFFLINE: "1", PATH: tools });
+    assert.match(await tlaTools.apalache.run(["version"], signal()), /exit 0\s+openjdk version "21"/);
+    await writeFile(java, `#!/bin/sh\necho 'openjdk version "17"' >&2\n`);
+    await assert.rejects(tlaTools.apalache.run(["version"], signal()), { name: "ToolInstallStop", tool: javaRuntimePin.tool });
+    await symlink("missing", join(dir, "pdd-kit-build.json"));
+    await assert.rejects(pinnedToolHome(apalacheTool(), signal()), ToolInstallStop, "broken archive metadata is not a legacy install");
+});
+
+test("TLA+ readiness and proofs find the installed Temurin in a new shell ahead of PATH", { skip: process.platform === "win32" }, async () => {
+    const root = temporary("pdd-kit-tla-commands-");
+    const tools = join(root, "tools folder");
+    const runtime = join(tools, javaRuntimePin.tool, javaRuntimePin.version);
+    const folder = join(root, "models", "tla", "CredentialHandshake");
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, "Smoke.tla"), "");
+    await writeFile(join(folder, "Smoke.cfg"), "INIT Init NEXT Next\n");
+    await mkdir(join(tools, tlaToolsPin.tool, tlaToolsPin.version), { recursive: true });
+    await writeFile(tlaJar(tools), "");
+    await mkdir(join(runtime, "bin"), { recursive: true });
+    await writeFile(join(runtime, "bin", "java"), `#!/bin/sh\ncat <<'TLC'\n${await output("pass")}\nTLC\n`, { mode: 0o755 });
+    await writeFile(join(root, "java"), "#!/bin/sh\nexit 42\n", { mode: 0o755 });
+    const env = { ...process.env, PDD_KIT_TOOLS_HOME: tools, PATH: `${root}${delimiter}${process.env.PATH}` };
+    for (const { argv } of [tla.setup.ready, tla.commands.check(unit()), tla.commands.prove(unit()), tla.ci.steps[0]!.run]) {
+        const ran = await runProcess(argv, { cwd: root, env, signal: signal() });
+        assert.equal(ran.exit_code, 0, ran.stdout + ran.stderr);
+        assert.match(ran.stdout, /Model checking completed/);
+    }
 });
 
 test("Java's version is read from what java -version prints, old and new numbering alike", () => {

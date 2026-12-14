@@ -7,8 +7,10 @@ import { unitSource } from "../layout.ts";
 import { rustupInstall } from "../rustup.ts";
 import { buildGuardLine, systemLine, systemProgramLine } from "../system.ts";
 import type { CheckStep, Command, ProjectLayout, ProofBackend, ToolPin, Unit } from "../types.ts";
-import { verusBundle, verusBundleHere } from "./bundle.ts";
-import { verusPlatforms, verusToolsBundle } from "./account.ts";
+import { sh } from "../../shell-lines.ts";
+import { installVerus, verusBundle, verusToolchain } from "./bundle.ts";
+import { verifierInstall, verifierInstallCommand } from "../verifier-archives.ts";
+import { verusBundleName, verusPlatforms, verusToolsBundle } from "./account.ts";
 import { verusRelease, verusRustPin } from "./release.ts";
 import { commandCrate, inProject, pinnedVerus, verusSupports } from "./support.ts";
 import { verusTerms } from "./terms.ts";
@@ -56,6 +58,17 @@ const inCrate = (command: Command, unit: Pick<Unit, "files">, project?: string):
  */
 export const verusCheck: Command = {
   argv: ["sh", "-c", [
+    systemProgramLine,
+    'tools="${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}"',
+    'case "$(system_run uname -s)" in MINGW* | MSYS* | CYGWIN*) tools="$(system_run cygpath -u -- "$tools")" || exit 125; exe=.exe ;; *) exe= ;; esac',
+    sh`v="$tools/verus/"${verusRelease.version}/.verus/verus-${verusBundleName()}`.text,
+    'if [ -f "$v/../../pdd-kit-build.json" ]; then',
+    sh`  r="$tools/rust/"${verusChannel}`.text,
+    '  [ -f "$r/pdd-kit-build.json" ] && [ -x "$r/bin/cargo$exe" ] && [ -x "$v/cargo-verus$exe" ] || { echo "The Verus or Rust archive is incomplete. Run pdd-kit tool verus install." >&2; exit 125; }',
+    sh`  export RUSTUP_HOME="$r/rustup" RUSTUP_TOOLCHAIN=${verusToolchain} RUSTUP_AUTO_INSTALL=0`.text,
+    '  export PATH="$v:$r/bin:$PATH" VERUS_Z3_PATH="$v/z3$exe"',
+    '  cargo() { "$v/cargo-verus$exe" "$@"; }',
+    'fi',
     'o="$(mktemp)"',
     "trap 'rm -f \"$o\"' EXIT",
     's=0; cargo verus verify --fwd-verus-args-to roots --tests > "$o" 2>&1 || s=$?',
@@ -306,6 +319,12 @@ const verusReady: Command = { argv: ["sh", "-c", [
   `v="${verusToolsBundle(verusRelease.version)}"`,
   `{ [ -f "$v/verus" ] && [ -x "$v/verus" ]; } || { echo "Verus ${verusRelease.version} isn't in pdd-kit's tools folder ($v): install it with the Verus install step that pdd-kit tool verus knowledge prints" >&2; exit 1; }`,
   `system_run grep -q '"commit": *"${verusRelease.commit}"' "$v/version.json" || { echo "$v isn't the Verus ${verusRelease.version} pdd-kit pins (its version.json names another commit than ${verusRelease.commit}): install it again with the Verus install step" >&2; exit 1; }`,
+  'if [ -f "$v/../../pdd-kit-build.json" ]; then',
+  sh`  r="\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/rust/"${verusChannel}`.text,
+  sh`  t="$r/rustup/toolchains/"${verusToolchain}`.text,
+  '  case "$(system_run uname -s)" in MINGW* | MSYS* | CYGWIN*) exe=.exe ;; *) exe= ;; esac',
+  '  [ -x "$v/z3$exe" ] && [ -f "$r/pdd-kit-build.json" ] && [ -x "$r/bin/rustup$exe" ] && [ -x "$t/bin/rustc$exe" ] && [ -f "$t/lib/rustlib/src/rust/library/core/src/lib.rs" ] || { echo "The Verus or Rust archive is incomplete. Run pdd-kit tool verus install." >&2; exit 1; }',
+  'fi',
   // Git for Windows' default PATH, which system_program searches, holds no git: its own git is in the folder of the system it
   // runs as (UCRT64 on x64, CLANGARM64 on ARM64, MINGW64 or MINGW32 before), and its launcher in its cmd folder.
   'case "$(system_run uname -s)" in MINGW* | MSYS*) git=; for program in /ucrt64/bin/git /clangarm64/bin/git /mingw64/bin/git /mingw32/bin/git /cmd/git; do if [ -x "$program" ]; then git="$program"; break; fi; done ;; *) git="$(system_program git)" || git= ;; esac',
@@ -376,6 +395,14 @@ const unitFiles = (unit: Pick<Unit, "files">, project = process.cwd()) => {
   }))];
 };
 
+export const verusBootstrap = [
+  { name: "Install rustup, where the runner has none, from its pinned rustup-init, checked against pdd-kit's SHA-256", run: rustup },
+  { name: "Install the Rust channel the Verus release names, with rustup", run: rustChannel, cacheKey: [verusChannel] },
+  { name: "Install the pinned Verus release bundle, its SHA-256 checked first, into pdd-kit's tools folder, ${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/verus/<version>, outside the checkout, where the trust gate finds and trusts it", run: verusBundle, cacheKey: [verusRelease.version] },
+];
+
+const install = verifierInstallCommand("verus");
+
 /** Verus: the real Rust, verified in place in the user's own crate. It has no model, so it has no translator. */
 export const verus = {
   id: "verus",
@@ -383,15 +410,11 @@ export const verus = {
   languages: ["rust"],
   supports: (unit, signal, cwd?: string) => verusSupports(unit, cwd ?? process.cwd(), signal),
   ensureTool: async (cwd, signal) => { await pinnedVerus(cwd, signal); },
-  setup: { pins, layout: verusLayout, install: [rustup, rustChannel, verusBundleHere], ready: verusReady },
+  setup: { pins, layout: verusLayout, install: [install], ready: verusReady },
   translators: [],
   commands: { check: (unit, project?) => inCrate(verusCheck, unit, project), checkStep: (unit, project?) => verusCheckStep(unit, project), prove: (unit, project?) => inCrate(verusProveFor(unitFiles(unit, project)), unit, project) },
   ci: {
-    install: [
-      { name: "Install rustup, where the runner has none, from its pinned rustup-init, checked against pdd-kit's SHA-256", run: rustup },
-      { name: "Install the Rust channel the Verus release names, with rustup", run: rustChannel, cacheKey: [verusChannel] },
-      { name: "Install the pinned Verus release bundle, its SHA-256 checked first, into pdd-kit's tools folder, ${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/verus/<version>, outside the checkout, where the trust gate finds and trusts it", run: verusBundle, cacheKey: [verusRelease.version] },
-    ],
+    install: [{ name: "Install the pinned Verus and Rust archives", run: install, cacheKey: [verusRelease.version, verusChannel] }],
     files: [{
       path: `${trustGateFolder}/${trustGateFile}`,
       write: { argv: ["pdd-kit", "tool", "verus", "trust-gate"] },
@@ -400,6 +423,6 @@ export const verus = {
     steps: [{ name: `For every crate with [package.metadata.verus], verify it and run the committed ${trustGateFolder}/${trustGateFile} verus with Node.js, which passes only when the crate's whole trust account holds`, run: verusCiProve }],
   },
   skills: ["verus"],
-  tools: { ...verusTools, ...specQualityTools("in-place", pins), source: sourceTool("verus", verusSources) },
+  tools: { ...verusTools, install: verifierInstall("verus", async (_, signal) => { await installVerus(signal); }), ...specQualityTools("in-place", pins), source: sourceTool("verus", verusSources) },
   terms: verusTerms,
 } satisfies ProofBackend;

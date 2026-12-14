@@ -105,7 +105,7 @@ const planFiles = new Set([".github/scripts/tools-plan.ts", ".github/scripts/tes
  * only the checksums job runs, which runs only when every family builds, and the CI plans, which run only in the plan
  * jobs (test-plan.ts's own plans import much of the core, none of which a family build runs).
  */
-const sharedNotFollowed = new Set(["scripts/tools/inventory.mjs", "scripts/tools/manifest.mjs", ".github/scripts/tools-plan.ts", ".github/scripts/test-plan.ts"]);
+const sharedNotFollowed = new Set(["scripts/tools/inventory.mjs", "scripts/tools/manifest.mjs", "scripts/tools/pin-archives.mjs", ".github/scripts/tools-plan.ts", ".github/scripts/test-plan.ts"]);
 
 const code = /\.(?:ts|mts|cts|js|mjs|cjs)$/;
 const scriptName = /\.(?:sh|ts|mts|cts|js|mjs|cjs|json)$/;

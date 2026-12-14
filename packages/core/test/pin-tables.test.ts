@@ -39,7 +39,6 @@ const pinnedByCommit = new Map<string, string>([[verusRelease.verusSource, verus
  * version. Like the unpinned list, it only shrinks: an entry no tool's source names fails the test.
  */
 const versionSources = new Map<string, string>([
-  ["https://opam.ocaml.org", "opam's package repository: OCaml by its exact version, from the opam-repository commit palcsFStarBuild pins"],
   ["https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json", ".NET's release index: the SDK and runtime by exact version, their archives by SHA-256"],
   ["https://github.com/ocaml/opam/releases/tag/2.3.0", "opam's release page for its exact version, whose binaries opamPin pins by SHA-256; never downloaded itself"],
 ]);

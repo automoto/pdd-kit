@@ -2,20 +2,24 @@ import { personalHomes } from "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, cp, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import fs, { chmod, cp, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { basename, dirname, join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { palDefinedIn } from "../src/backends/pulse-csharp/il.ts";
+import { installPalcs } from "../src/backends/pulse-csharp/install.ts";
 import { csharpMarkers, lemmaConditionalAwk } from "../src/backends/pulse-csharp/markers.ts";
 import { palcsFStar, palcsTool, pulseCsharp } from "../src/backends/pulse-csharp/index.ts";
-import { ToolInstallStop, toolsHome } from "../src/backends/install.ts";
+import { platformOf, ToolInstallStop, toolsHome } from "../src/backends/install.ts";
 import { runPalcs } from "../src/backends/pulse-csharp/palcs.ts";
-import { dotnetInstall, ocamlInstall, palcsInstall, palcsPin, palcsSdkPin, palcsSmoke, sdkGlobalJson, sdkInstalledMark } from "../src/backends/pulse-csharp/setup.ts";
+import { dotnetInstall, dotnetRuntimePin, palcsCheckout, palcsInstall, palcsPaths, palcsPin, palcsSdkPin, palcsSmoke, sdkGlobalJson, sdkInstalledMark } from "../src/backends/pulse-csharp/setup.ts";
 import { dotnetEnv, dotnetSdk, dotnetSdkHome } from "../src/backends/pulse-csharp/dotnet.ts";
 import { readSourceRanges } from "../src/readers/palcs-ranges.ts";
+import { sourceCheckout } from "../src/backends/source.ts";
+import { palcsSource } from "../src/backends/pulse-csharp/sources.ts";
 import { boundMarkers, palcsBin, releaseBuild } from "../src/backends/pulse-csharp/trust.ts";
 import { missingSkills, registryProblems } from "../src/backends/registry-rules.ts";
 import { registry } from "../src/backends/registry.ts";
@@ -130,23 +134,68 @@ test("a palcs that isn't built at the pinned commit is installed with pdd-setup'
     await assert.rejects(pulseCsharp.supports(unit("Inc", clean), signal()), notInstalled);
     await rm(join(home, "src"), { recursive: true });
     await assert.rejects(pulseCsharp.supports(unit("Inc", clean), signal()), notInstalled);
-    assert.deepEqual(palcsTool.install("x").map(command => command.argv.join(" ")), [...pulseCsharp.setup.install].map(command => command.argv.join(" ")), "the install is pdd-setup's");
-    // The install runs in its own folder; the tools folder it puts the pinned SDK in is the one pdd-kit reads, absolute.
-    assert.deepEqual(palcsTool.env?.("/tools/palcs"), { PDD_KIT_PALCS_HOME: "/tools/palcs", PDD_KIT_TOOLS_HOME: resolve(toolsHome()) });
-    const saved = process.env.PDD_KIT_TOOLS_HOME;
-    process.env.PDD_KIT_TOOLS_HOME = " tools ";
-    try {
-      assert.equal(palcsTool.env?.("/tools/palcs").PDD_KIT_TOOLS_HOME, join(process.cwd(), "tools"), "a relative PDD_KIT_TOOLS_HOME is made absolute from where pdd-kit runs, not from the install's folder");
-    } finally {
-      if (saved === undefined) delete process.env.PDD_KIT_TOOLS_HOME; else process.env.PDD_KIT_TOOLS_HOME = saved;
-    }
+    await assert.rejects(pulseCsharp.ensureTool(project, signal()), notInstalled);
+    assert.equal(palcsTool.artifacts?.().signIn, "github");
+    assert.deepEqual(palcsTool.install("x"), []);
 });
 
-test("setup pins pal-csharp and its F*, builds both from the pinned commit, and is ready when palcs translates a smoke file and F* verifies it", () => {
-    assert.deepEqual(csharp.setup.pins.map(pin => pin.tool), ["pal-csharp", "dotnet-sdk", "ocaml", "fstar", "z3"]);
+test("an archived palcs requires its own checked library and F* merge with the pinned solver", { skip: skipOnWindows }, async t => {
+    const tools = await offlineWithNoTools(t);
+    const { project, home: stale } = await fakes(t);
+    await writeFile(join(stale, ".git", "HEAD"), "another commit\n");
+    const home = join(tools, "pal-csharp", palcsPin.version);
+    const fstar = join(tools, "fstar", palcsFStar.commit);
+    const put = async (dir: string, name: string, text = "") => {
+        const file = join(dir, name);
+        await mkdir(dirname(file), { recursive: true });
+        await writeFile(file, text, { mode: 0o755 });
+    };
+    const build = { tool: "pal-csharp", version: palcsPin.version, platform: platformOf(), builtWith: { "dotnet-sdk": palcsSdkPin.version } };
+    await put(home, "pdd-kit-build.json", JSON.stringify({ ...build, uses: [{ tool: "fstar", version: palcsFStar.commit }] }));
+    await put(home, "palcs/palcs.dll", await readFile(palcsPaths(stale).palcsDll, "utf8"));
+    for (const name of ["Pal.Annotations.dll", "Pal.Compiler.dll", "Microsoft.CodeAnalysis.dll", "Microsoft.CodeAnalysis.CSharp.dll", "palcs.runtimeconfig.json", "palcs.deps.json"]) await put(home, `palcs/${name}`);
+    await put(home, "pulse/Pulse.Lib.CSharp.Arith.fst");
+    assert.equal(await palcsTool.installed(home, signal()), false);
+    await put(home, "pulse/_cache/Pulse.Lib.CSharp.Arith.fst.checked");
+    assert.equal(await palcsTool.installed(home, signal()), false, "the archive must identify the runtime supplied by the SDK");
+    await put(home, "pdd-kit-build.json", JSON.stringify({ ...build, uses: [{ tool: "fstar", version: palcsFStar.commit }, { tool: dotnetRuntimePin.tool, version: dotnetRuntimePin.version }] }));
+    assert.equal(await palcsTool.installed(home, signal()), true);
+    assert.equal(palcsBin(home), join(home, "palcs"));
+    const source = await csFile(project, "src/Inc.cs", incCs, { modules: [module("Counter_Inc")] });
+    assert.ok((await pulseCsharp.supports(unit("Inc", source), signal())).ok, "translation needs no F* installation");
+    await put(fstar, "pdd-kit-build.json", JSON.stringify({ tool: "fstar", version: palcsFStar.commit, platform: platformOf() }));
+    await put(fstar, "version.txt", `${palcsFStar.commit}\n`);
+    await put(fstar, "bin/fstar.exe", `#!/bin/sh\necho commit=${palcsFStar.commit}\n`);
+    await put(fstar, `lib/fstar/z3-${palcsFStar.z3}/bin/z3`, "#!/bin/sh\necho wrong solver\n");
+    await assert.rejects(pulseCsharp.ensureTool(project, signal()), { name: "ToolInstallStop", tool: "fstar", version: palcsFStar.commit });
+
+    const external = join(project, "unpacked palcs");
+    await cp(home, external, { recursive: true });
+    await put(home, "palcs/palcs.dll", "exit 99\n");
+    process.env.PDD_KIT_PALCS_HOME = external;
+    const inc = unit("Inc", source);
+    assert.ok((await pulseCsharp.supports(inc, signal())).ok, "translation uses the explicit archive, not the cached one");
+    assert.equal(pulseCsharp.translators[0]!.run(inc, "out").argv[1], join(external, "palcs", "palcs.dll"));
+    const check = csharp.commands.check(inc);
+    await execFileAsync(check.argv[0]!, check.argv.slice(1), { cwd: project });
+    await rm(join(external, "pulse", "_cache", "Pulse.Lib.CSharp.Arith.fst.checked"));
+    await assert.rejects(pulseCsharp.ensureTool(project, signal()), { name: "ToolInstallStop", tool: "pal-csharp", version: palcsPin.version });
+
+    process.env.PDD_KIT_PALCS_HOME = stale;
+    await put(home, "pdd-kit-build.json", JSON.stringify({ ...build, uses: [{ tool: "fstar", version: "another build" }] }));
+    await assert.rejects(pulseCsharp.ensureTool(project, signal()), { name: "ToolInstallStop", tool: "pal-csharp", version: palcsPin.version });
+});
+
+test("setup and CI install the verifier archives and the pinned SDK through the same command", () => {
+    assert.deepEqual(csharp.setup.pins.map(pin => pin.tool), ["pal-csharp", "dotnet-sdk", "fstar", "z3"]);
     assert.equal(palcsPin.version, "b569258c78f65366a5591f75f82b558d6f3f52db");
     assert.equal(palcsFStar.commit, "b6b10e72d9cd42a56e5b09c25208de61119bf484");
-    assert.deepEqual(csharp.setup.install, [dotnetInstall, ocamlInstall, palcsInstall]);
+    assert.deepEqual(csharp.setup.install.map(step => step.argv), [["pdd-kit", "tool", "pulse-csharp", "install"]]);
+    assert.deepEqual(csharp.ci.install.map(step => step.run), csharp.setup.install);
+    assert.equal(csharp.setup.ready, palcsSmoke);
+});
+
+test("the source bootstrap builds pal-csharp and its F* from the pinned commits", () => {
     const script = palcsInstall.argv[2]!;
     assert.ok(script.includes(`git -C "$d" checkout --quiet --detach ${palcsPin.version}`), "pal-csharp at its pinned commit");
     assert.match(script, /make -C "\$d" -W tools\/install-fstar\.sh tools/);
@@ -156,9 +205,6 @@ test("setup pins pal-csharp and its F*, builds both from the pinned commit, and 
     assert.ok(dotnetInstall.argv[2]!.includes('index($0, "10.0.405 ") == 1') && dotnetInstall.argv[2]!.includes('system_run tar -xzf "$archive" -C "$staging"'), "setup and CI install exactly the pinned SDK, never the newest of a channel");
     assert.match(script, /^make -C "\$d" lib$/m, "pal-csharp's Pulse library is checked, with no proof admitted");
     assert.match(script, /GIT_CONFIG_GLOBAL=\/dev\/null GIT_CONFIG_NOSYSTEM=1/, "F*'s merge commit is made without the user's git configuration, so it has the pinned hash");
-    assert.equal(csharp.setup.ready, palcsSmoke);
-    assert.match(palcsSmoke.argv[2]!, /fstar\.exe" --cache_checked_modules/);
-    assert.ok(!JSON.stringify(csharp.setup.install).includes("sha256sum \"$p\""), "setup records nothing for a gate to read");
 });
 
 test("the runner commands translate with palcs and check every module with F*, printing diagnostics whatever palcs exits with", { skip: skipOnWindows }, async t => {
@@ -373,7 +419,6 @@ test("the [Lemma] check credits only Conditional itself or System.Diagnostics.Co
 });
 
 test("CI installs pal-csharp and, for each project that references Pal.Annotations, checks every [Lemma] is erased from a normal build and verifies the files MSBuild compiles for it, failing on a C# file naming PalLang that no such project compiles", () => {
-    assert.deepEqual(csharp.ci.install.map(step => step.name.split(" ")[0]), ["Install", "Install", "Check"]);
     const script = csharp.ci.steps[0]!.run.argv[2]!;
     assert.match(script, /for p in \$\(git ls-files '\*\.csproj'\); do\n {2}files="\$\(node \.github\/pdd-kit\/trust-gate\.mjs pulse-csharp-files "\$p"\)"/, "a project's files are what MSBuild compiles for it, not what a grep finds");
     assert.match(script, /LC_ALL=C awk '[^']*Conditional[^']*' \$files <\/dev\/null/);
@@ -453,7 +498,7 @@ test("pdd-kit tool pulse-csharp report prints palcs's diagnostics, F*'s messages
     assert.match(out.join(""), /Name the C# files to build/);
 });
 
-const realPalcs = process.env.PDD_KIT_REAL_PALCS === "1" ? false : `set PDD_KIT_REAL_PALCS=1, with PDD_KIT_PALCS_HOME naming a pal-csharp checkout built at the pinned commit (make tools, dotnet build Pal.slnx, make lib) and .NET SDK ${palcsSdkPin.version} where pdd-setup installs it, in ~/.pdd-kit/tools/${palcsSdkPin.tool}/${palcsSdkPin.version} or under PDD_KIT_TOOLS_HOME, which palcs runs on (the tests' own tools folder is a fresh one), to run tests against real palcs and F*`;
+const realPalcs = process.env.PDD_KIT_REAL_PALCS === "1" ? false : `set PDD_KIT_REAL_PALCS=1, with PDD_KIT_PALCS_HOME naming the pinned pal-csharp installation, its F*, and .NET SDK ${palcsSdkPin.version} in the tools folder. The corpus test also needs pdd-kit tool pulse-csharp source pal-csharp for an archive installation.`;
 
 /**
  * A real-tool test runs palcs and .NET as setup installed them, from the person's tools folder (personalHomes), where
@@ -468,6 +513,30 @@ function useInstalledTools(t: TestContext) {
     });
 }
 
+test("real palcs: install preserves a project assembly created while it reads the license", { skip: realPalcs }, async t => {
+    useInstalledTools(t);
+    const project = temporary("pdd-kit-real-palcs-race-");
+    const home = process.env.PDD_KIT_PALCS_HOME!;
+    const licenseFolder = existsSync(join(home, "pdd-kit-build.json")) ? join(home, "licenses", "pal-csharp") : home;
+    const target = palcsPaths(join(project, palcsCheckout), false).annotations;
+    const competing = join(project, "project.dll");
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(competing, "project assembly");
+    const lstat = fs.lstat;
+    t.mock.method(fs, "lstat", async (...args: Parameters<typeof lstat>) => {
+        if (args[0] === licenseFolder && !existsSync(target)) await fs.link(competing, target);
+        return lstat(...args);
+    });
+    syncBuiltinESMExports();
+    t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+    await assert.rejects(installPalcs(project, signal()), /Cannot replace/);
+    assert.equal(await readFile(target, "utf8"), "project assembly");
+    await rm(target);
+    await cp(palcsPaths(home).annotations, competing);
+    await installPalcs(project, signal());
+    assert.equal((await fs.stat(target)).ino, (await fs.stat(competing)).ino, "a matching assembly keeps its identity");
+});
+
 test("real palcs and F*: setup's readiness check passes, the check command verifies C# and fails a wrong contract, palcs refuses LINQ it has no image for, and the tools print what a cheat leaves", { skip: realPalcs, timeout: 1_800_000 }, async t => {
     useInstalledTools(t);
     const project = temporary("pdd-kit-real-palcs-");
@@ -478,10 +547,26 @@ test("real palcs and F*: setup's readiness check passes, the check command verif
     const wrong = await write("src/Wrong.cs", incCs.replace("Result == x + 1", "Result == x + 2"));
     const assumed = await write("src/Assumed.cs", "using PalLang;\n\npublic static class Counter\n{\n    [Requires(\"x < 100\")]\n    [Ensures(\"Result == x + 7\")]\n    public static int Inc(int x)\n    {\n        Pal.Assume(false);\n        return x + 1;\n    }\n}\n");
     const linq = await write("src/Linq.cs", "using System.Linq;\n\npublic static class T\n{\n    public static int F(int[] xs) => xs.Where(x => x > 0).Count();\n}\n");
-    // setup's readiness script finds pal-csharp at the project's own .pdd-kit/vendor/pal-csharp, so the project links the checkout PDD_KIT_PALCS_HOME names there.
-    await mkdir(join(project, ".pdd-kit", "vendor"), { recursive: true });
-    await symlink(home, join(project, ".pdd-kit", "vendor", "pal-csharp"));
-    const ready = await execFileAsync(csharp.setup.ready.argv[0]!, csharp.setup.ready.argv.slice(1), { cwd: project });
+    const env: NodeJS.ProcessEnv = { ...process.env, ATOMIC_OFFLINE: "1", PATH: `${pddKitShim()}:${process.env.PATH}` };
+    if (existsSync(join(home, "pdd-kit-build.json"))) {
+        delete env.PDD_KIT_PALCS_HOME;
+        env.PDD_KIT_TOOLS_HOME = ` ${relative(await realpath(project), personalHomes.tools)} `;
+    }
+    const install = () => execFileAsync("pdd-kit", ["tool", "pulse-csharp", "install"], { cwd: project, env });
+    await install();
+    await install();
+    const annotations = join(project, palcsCheckout, "src", "Pal.Annotations", "bin", "Debug", "net10.0", "Pal.Annotations.dll");
+    assert.deepEqual(await readFile(annotations), await readFile(palcsPaths(home).annotations));
+    await writeFile(annotations, "project file");
+    await assert.rejects(install(), /Cannot replace/);
+    assert.equal(await readFile(annotations, "utf8"), "project file");
+    await rm(annotations);
+    await symlink(join(project, good), annotations);
+    await assert.rejects(install(), /link/i);
+    assert.equal(await readFile(join(project, good), "utf8"), incCs);
+    await rm(annotations);
+    await install();
+    const ready = await execFileAsync(csharp.setup.ready.argv[0]!, csharp.setup.ready.argv.slice(1), { cwd: project, env });
     assert.match(`${ready.stdout}${ready.stderr}`, /Verified module/, "palcs translates the smoke file and the pinned F* verifies every module it wrote");
     const check = async (file: string) => {
         const command = csharp.commands.check(unit("Counter", file));
@@ -586,9 +671,12 @@ test("the program that reads palcs's compilation is built for each read in a fol
 test("real palcs: in each of pal-csharp's own test programs palcs translates, the trust account asks to verify exactly the members, getters and setters apart, that palcs emits a function for, at the C# start palcs records, and finds no code it can't classify; pal-csharp skips one annotated struct method without a word, which the account refuses", { skip: realPalcs, timeout: 3_600_000 }, async t => {
     useInstalledTools(t);
     const home = process.env.PDD_KIT_PALCS_HOME!;
+    const pin = sourceCheckout(palcsSource);
+    const source = existsSync(join(home, "pdd-kit-build.json")) ? join(toolsHome(), pin.tool, pin.version) : home;
+    assert.ok(await pin.installed(source, signal()), "Fetch the pinned test corpus with pdd-kit tool pulse-csharp source pal-csharp");
     const differences: string[] = [];
-    for (const name of (await readdir(join(home, "test"))).sort()) {
-        const dir = join(home, "test", name);
+    for (const name of (await readdir(join(source, "test"))).sort()) {
+        const dir = join(source, "test", name);
         const files = (await readdir(dir).catch(() => [] as string[])).filter(file => file.endsWith(".cs")).map(file => join(dir, file));
         if (!files.length) continue;
         const out = temporary("pdd-kit-palcs-corpus-");
@@ -764,7 +852,7 @@ const probeProject = (home: string, checked: boolean) => [
     ...checked ? ["    <CheckForOverflowUnderflow>true</CheckForOverflowUnderflow>"] : [],
     "  </PropertyGroup>",
     "  <ItemGroup>",
-    `    <Reference Include="Pal.Annotations"><HintPath>${join(home, "src", "Pal.Annotations", "bin", "Debug", "net10.0", "Pal.Annotations.dll")}</HintPath></Reference>`,
+    `    <Reference Include="Pal.Annotations"><HintPath>${palcsPaths(home).annotations}</HintPath></Reference>`,
     "  </ItemGroup>",
     "</Project>",
     "",

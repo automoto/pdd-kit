@@ -10,18 +10,19 @@ import { promisify } from "node:util";
 
 import { systemLine } from "../src/backends/system.ts";
 import { findUnzipLines, unzipLine } from "../src/backends/unzip-rules.ts";
-import { elanInstallLines, leanToolchainInstallLines, pinnedLeanEnvironment, pinnedLeanInstalled, pinnedLeanLines, pinnedLeanPackageLines } from "../src/backends/lean-kit/elan.ts";
+import { elanInstallLines, leanToolchainInstallLines, pinnedLeanEnvironment, pinnedLeanInstalled, pinnedLeanPackageLines } from "../src/backends/lean-kit/elan.ts";
+import { pinnedLeanLines } from "../src/backends/lean-kit/lean-shell.ts";
 import { elanPin, leanToolchainPin } from "../src/backends/lean-kit/pins.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
-import { lemmascript } from "../src/backends/lemmascript/index.ts";
+import { lemmascript, lemmascriptBootstrap } from "../src/backends/lemmascript/index.ts";
 
 const run = promisify(execFile);
 const skipWithoutShell = process.platform === "win32" ? "the fake elan-init and its archive are a shell script and a tar.gz" : false;
 const releases = `https://github.com/leanprover/elan/releases/download/v${elanPin.version}/`;
 
-test("setup and CI install the pinned elan from its release archive, checked by SHA-256, before the Lean toolchain", () => {
-  const script = lemmascript.setup.install[1]!.argv[2]!;
-  assert.deepEqual(lemmascript.setup.install[1]!.argv.slice(0, 2), ["/bin/sh", "-c"]);
+test("the internal CI bootstrap checks the pinned elan release archive's SHA-256 before installing the Lean toolchain", () => {
+  const script = lemmascriptBootstrap[1]!.run.argv[2]!;
+  assert.deepEqual(lemmascriptBootstrap[1]!.run.argv.slice(0, 2), ["/bin/sh", "-c"]);
   for (const { file, sha256 } of Object.values(elanPin.archives)) {
     assert.ok(script.includes(`archive=${file} pinned=${sha256}`), `${file} is pinned with its SHA-256`);
   }
@@ -30,24 +31,22 @@ test("setup and CI install the pinned elan from its release archive, checked by 
   assert.ok(script.indexOf("not the $pinned pdd-kit pins") < script.indexOf("tar -xzf"), "the checksum is checked before anything is unpacked");
   assert.ok(script.includes(`${findUnzipLines().join("\n")}\n`) && script.includes(`*.zip) ${unzipLine('"$work/$archive"', '"$work/elan"')} ;;`), "Windows' zip is unpacked as the Verus install unpacks its own: unzip, else Windows' tar.exe, else a stop naming both");
   assert.match(script, /"\$curl" --disable --proto '=https' --tlsv1\.2 /, "curl reads no configuration file: --disable is its first argument");
-  assert.deepEqual(lemmascript.ci.install.map(step => step.run.argv[0]), ["/bin/sh", "/bin/sh", "/bin/sh", "/bin/sh"]);
-  assert.equal(lemmascript.ci.install[1]!.run, lemmascript.setup.install[1]);
-  assert.match(lemmascript.ci.install[1]!.name, /pinned elan/);
+  assert.deepEqual(lemmascriptBootstrap.map(step => step.run.argv[0]), ["/bin/sh", "/bin/sh", "/bin/sh", "/bin/sh"]);
+  assert.match(lemmascriptBootstrap[1]!.name, /pinned elan/);
   assert.ok(lemmascript.setup.pins.some(pin => pin.tool === "elan" && pin.version === elanPin.version));
 });
 
-test("setup and CI install the pinned Lean toolchain from its release zip, checked by SHA-256, where elan finds it, and never ask elan to download one", () => {
+test("the internal CI bootstrap checks the pinned Lean release zip's SHA-256 and installs it where elan finds it", () => {
   assert.equal(leanToolchainPin.toolchain, lscPin.lean, "the toolchain installed is the one LemmaScript's lean-toolchain names");
-  const script = lemmascript.setup.install[2]!.argv[2]!;
-  assert.deepEqual(lemmascript.setup.install[2]!.argv.slice(0, 2), ["/bin/sh", "-c"]);
+  const script = lemmascriptBootstrap[2]!.run.argv[2]!;
+  assert.deepEqual(lemmascriptBootstrap[2]!.run.argv.slice(0, 2), ["/bin/sh", "-c"]);
   for (const { file, sha256 } of Object.values(leanToolchainPin.archives)) {
     assert.ok(script.includes(`archive=${file} pinned=${sha256}`), `${file} is pinned with its SHA-256`);
   }
   assert.ok(script.includes(`https://github.com/leanprover/lean4/releases/download/v${leanToolchainPin.version}/$archive`));
   assert.ok(script.indexOf("not the $pinned pdd-kit pins") < script.indexOf("unzip"), "the checksum is checked before anything is unpacked");
   assert.ok(script.includes(`${findUnzipLines().join("\n")}\n${unzipLine('"$work/$archive"', '"$work/lean"')}\n`), "the zip is unpacked as the Verus install unpacks its own: unzip, else Windows' tar.exe, else a stop naming both");
-  assert.equal(lemmascript.ci.install[2]!.run, lemmascript.setup.install[2]);
-  for (const command of [...lemmascript.setup.install, ...lemmascript.ci.install.map(step => step.run)]) {
+  for (const command of lemmascriptBootstrap.map(step => step.run)) {
     assert.doesNotMatch(command.argv.join(" "), /elan toolchain install|elan-init\.sh/, "no unpinned download");
   }
 });
@@ -289,6 +288,21 @@ const exe = process.platform === "win32" ? ".exe" : "";
 const ranPinned = (elanHome: string) => `the pinned lake\nleanprover/lean4:v4.34.0\n${elanHome}\n`;
 
 const guardedBuild = [...pinnedLeanLines(), 'cd "$1"', ...pinnedLeanPackageLines(), "lake build"].join("\n");
+
+test("a separate build and the audit find the installed Lean archive without an elan environment from setup", { skip: skipWithoutShell }, async () => {
+  const root = temporary("pdd-kit-lean-archive-");
+  const { pkg, ran } = await guardedPackage(root, `${lscPin.lean}\n`);
+  const tools = join(root, "tools with spaces");
+  const home = join(tools, "lean", leanToolchainPin.version);
+  await fakeToolchain(home);
+  const env = { HOME: root, PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, PDD_KIT_TOOLS_HOME: ` ${tools} `, LAKE_RAN: ran };
+  assert.ok("problem" in await pinnedLeanEnvironment(pkg, env));
+  await writeFile(join(home, "pdd-kit-build.json"), JSON.stringify({ tool: "lean", version: leanToolchainPin.version, platform: `${process.platform}-${process.arch}` }));
+  const lean = await pinnedLeanEnvironment(pkg, env);
+  assert.ok("env" in lean && lean.env.ELAN_HOME === home);
+  await run("sh", ["-c", guardedBuild, "guard", pkg], { env });
+  assert.equal(await readFile(ran, "utf8"), ranPinned(home));
+});
 
 test("a build runs the installed pinned toolchain's own lake, never one PATH names, with ELAN_TOOLCHAIN naming it, so elan selects nothing it would download", { skip: skipWithoutShell }, async () => {
   const root = temporary("pdd-kit-lean-guard-");

@@ -10,10 +10,11 @@ import type { BackendGate, BackendTool } from "../types.ts";
 import { justifiedLine } from "../../trust/ledger.ts";
 import { trustGateTool, trustTool } from "../trust-kit/tools.ts";
 import { cMarkers } from "./markers.ts";
+import { releaseBin, releaseChecksums } from "./archives.ts";
 import { requireBuilt, requireStarted } from "../programs.ts";
 import { diagnosticLine, palErrors, palHome, palPaths, palPin, runPal, survey } from "./pal.ts";
 import { sha256Tree } from "../../../scripts/sha256-tree.mjs";
-import { fstarChecksums, fstarPin, fstarWindows } from "./toolchain.ts";
+import { fstarPin } from "./toolchain.ts";
 import { printedPath, printedTail } from "../../workflows/lib/printed-path.ts";
 
 const cArguments = (args: readonly string[], cwd: string) => args.filter(argument => !argument.startsWith("--")).map(file => resolve(cwd, file));
@@ -45,7 +46,7 @@ const surveyTool: BackendTool = {
     const files = cArguments(args, cwd);
     if (!files.length) throw new UsageError("Name the C files to survey: pdd-kit tool pulse-c survey <file.c>…");
     const pal = palPaths(palHome(cwd)).pal;
-    const fix = `Run pdd-setup, which clones PAL at ${palPin.version} and builds it.`;
+    const fix = `Run pdd-setup, which installs PAL at ${palPin.version}.`;
     await requireBuilt("PAL", pal, fix);
     const result = await survey(files, cwd, signal);
     requireStarted("PAL", pal, result.startError, fix);
@@ -90,7 +91,7 @@ const report: BackendTool = {
     const home = palHome(cwd);
     const files = cArguments(args, cwd);
     if (!files.length) throw new UsageError("Name the C files to check: pdd-kit tool pulse-c report <file.c>…");
-    const fix = `Run pdd-setup, which clones PAL at ${palPin.version} and builds it.`;
+    const fix = `Run pdd-setup, which installs PAL at ${palPin.version}.`;
     await requireBuilt("PAL", palPaths(home).pal, fix);
     const out = await mkdtemp(join(tmpdir(), "pdd-kit-pulse-c-report-"));
     const lines: string[] = [];
@@ -101,9 +102,10 @@ const report: BackendTool = {
       const errors = palErrors(pal);
       lines.push(errors.length ? `PAL reports ${errors.length} error(s):` : "PAL reports no error.", ...errors.map(error => `  ${diagnosticLine(error, cwd)}`));
       for (const file of files) lines.push(...(cMarkers(await readFile(file, "utf8").catch(() => ""))).map(marker => `C ${file.replace(`${cwd}/`, "")}:${marker.line}: ${marker.marker}: ${marker.text}`));
+      const fstar = join(releaseBin() ?? "", "fstar.exe");
       const names = (await readdir(out).catch(() => [] as string[])).filter(name => name.endsWith(".fst") || name.endsWith(".fsti"));
       for (const name of [...names.filter(entry => entry.endsWith(".fsti")).sort(), ...names.filter(entry => entry.endsWith(".fst")).sort()]) {
-        const argv = ["fstar.exe", ...fstarFlags(home, out), name];
+        const argv = [fstar, ...fstarFlags(home, out), name];
         // F*'s output is read as F* prints it with no locale of the user's, as every tool output pdd-kit reads is.
         const run = await runProcess(["sh", "-c", 'exec "$@" 2>&1', "sh", ...argv], { cwd: out, signal, env: { ...process.env, LC_ALL: "C" } });
         lines.push(`$ ${argv.map(shellQuote).join(" ")}`, `exit ${run.exit_code ?? "none"}${run.timed_out ? ", timed out" : ""}`, ...describeFStarOutput(run.stdout));
@@ -150,7 +152,8 @@ const toolchain: BackendTool = {
   describe: toolchainHelp.summary,
   help: toolchainHelp,
   async run(_args, signal) {
-    const onPath = await fstarOnPath();
+    const bin = releaseBin();
+    const onPath = bin ? join(bin, "fstar.exe") : await fstarOnPath();
     if (!onPath) return "fstar.exe isn't on PATH: run pdd-setup, which installs the pinned F*.";
     const exe = await realpath(onPath);
     const install = dirname(dirname(exe));
@@ -164,7 +167,8 @@ const toolchain: BackendTool = {
         lines.push(`MISSING   ${name}: ${error instanceof Error ? error.message : String(error)}`);
       }
     };
-    const pinned = process.platform === "win32" ? fstarWindows.checksums : fstarChecksums;
+    const pinned = releaseChecksums();
+    if (!pinned) return `F* ${fstarPin.version} has no pinned release for this platform.`;
     const z3Program = process.platform === "win32" ? "z3.exe" : "z3";
     await compare("bin/fstar.exe", () => sha256(join(install, "bin", "fstar.exe")), pinned["fstar.exe"]);
     await compare("bin/krml", () => sha256(join(install, "bin", "krml")), pinned.krml);

@@ -9,6 +9,13 @@ import { readEntries } from "./git-list-entries.ts";
  * listing is read by git-list-entries.ts's proved reader; the decoding and the words of each unread part are this file's.
  */
 
+/** A setup step needs every path, never just the readable part of a listing. */
+export function completeGitList(output: string): string[] {
+  const list = readNulList(output);
+  if (list.unread.length) throw new Error(["git ls-files -z gave an incomplete list:", ...list.unread].join("\n"));
+  return list.records;
+}
+
 /** The entries of a `-z` listing, in git's order, and each part of it that isn't one. */
 export function readNulList(output: string | Uint8Array): { records: string[]; unread: string[] } {
   let text: string;

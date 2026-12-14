@@ -10,8 +10,8 @@ import { pathToFileURL } from "node:url";
 
 import { sessionEnvironment } from "../src/session.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
-import { verus as verusBackend, verusCiProve, verusProve, verusRelease } from "../src/backends/verus/index.ts";
-import { verusArtifacts, verusBundle } from "../src/backends/verus/bundle.ts";
+import { verus as verusBackend, verusCheck, verusCiProve, verusProve, verusRelease } from "../src/backends/verus/index.ts";
+import { verusBundle, verusTool, verusToolchain } from "../src/backends/verus/bundle.ts";
 import { verusBundleName, verusInstallLines } from "../src/backends/verus/account.ts";
 import { findUnzipLines, unzipLine } from "../src/backends/unzip-rules.ts";
 import { systemProgramLine } from "../src/backends/verus/system.ts";
@@ -49,6 +49,59 @@ case "$1" in
 esac
 `);
 }
+
+test("the check in a fresh shell uses the archived cargo-verus and its own Rust, not the host's cargo", { skip: process.platform === "win32" }, () => {
+  const tools = temporary("pdd-kit-verus-fresh-");
+  const home = join(tools, "verus", verusRelease.version);
+  const bundle = join(home, ".verus", here);
+  const rust = join(tools, "rust", verusRust.version);
+  mkdirSync(bundle, { recursive: true });
+  mkdirSync(join(rust, "bin"), { recursive: true });
+  for (const dir of [home, rust]) writeFileSync(join(dir, "pdd-kit-build.json"), "{}");
+  writeStandIn(join(tools, "cargo"), "#!/bin/sh\nexit 23\n");
+  writeStandIn(join(rust, "bin", "cargo"), "#!/bin/sh\necho \"$RUSTUP_HOME $RUSTUP_TOOLCHAIN $RUSTUP_AUTO_INSTALL\"\n");
+  writeStandIn(join(bundle, "cargo-verus"), "#!/bin/sh\n[ \"$1 $2\" = 'verus verify' ] && cargo\n");
+  const env = { ...process.env, PATH: `${tools}:/usr/bin:/bin`, PDD_KIT_TOOLS_HOME: tools };
+  const result = execFileSync("/bin/sh", verusCheck.argv.slice(1), { env, encoding: "utf8" });
+  assert.equal(result.trim(), `${join(rust, "rustup")} ${verusToolchain} 0`);
+});
+
+test("the Windows check puts the archive's drive paths on sh's PATH and names its z3.exe", async () => {
+  const root = temporary("pdd-kit-verus-drive-");
+  const tools = join(root, "tool cache");
+  const home = join(tools, "verus", verusRelease.version);
+  const bundle = join(home, ".verus", here);
+  const rust = join(tools, "rust", verusRust.version);
+  mkdirSync(bundle, { recursive: true });
+  mkdirSync(join(rust, "bin"), { recursive: true });
+  mkdirSync(join(rust, "rustup"));
+  for (const dir of [home, rust]) writeFileSync(join(dir, "pdd-kit-build.json"), "{}");
+  writeStandIn(join(root, "cargo"), "#!/bin/sh\nexit 23\n");
+  const windows = process.platform === "win32";
+  const cargo = '#!/bin/sh\n[ "$RUSTUP_HOME" -ef "$EXPECTED_HOME" ] && [ "$VERUS_Z3_PATH" -ef "$EXPECTED_Z3" ] && echo "$RUSTUP_TOOLCHAIN $RUSTUP_AUTO_INSTALL"\n';
+  writeStandIn(join(rust, "bin", "cargo"), cargo);
+  if (!windows) writeStandIn(join(rust, "bin", "cargo.exe"), cargo);
+  writeStandIn(join(bundle, windows ? "cargo-verus" : "cargo-verus.exe"), `#!/bin/sh\n[ "$1 $2" = 'verus verify' ] && cargo\n`);
+  const z3 = join(bundle, "z3.exe");
+  writeFileSync(z3, "", { mode: 0o755 });
+  const check = verusCheck.argv[2]!;
+  const drive = `system_run() {
+    case "$1" in
+      uname) echo MINGW64_NT ;;
+      cygpath) [ "$2" = -u ] && printf '%s\\n' "$DRIVE\${4#D:}" ;;
+    esac
+  }`;
+  const env = { ...systemEnv(), PATH: [root, systemEnv().PATH].join(delimiter), PDD_KIT_TOOLS_HOME: windows ? tools : "D:/tool cache", EXPECTED_Z3: z3, EXPECTED_HOME: join(rust, "rustup") };
+  const result = await shell('eval "$CHECK"', { shell: "sh", env, vars: { CHECK: windows ? check : check.replace(systemProgramLine, drive), DRIVE: root } });
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.stdout.trim(), `${verusToolchain} 0`);
+});
+
+test("a legacy bundle can be reused at its pin but missing build metadata never passes a staged install", async () => {
+  const stage = temporary("pdd-kit-verus-stage-");
+  fakeBundle(join(stage, ".verus", here));
+  assert.equal(await verusTool.installed(stage, AbortSignal.timeout(1000)), false);
+});
 
 const otherCommit = "0123456789abcdef0123456789abcdef01234567";
 
@@ -203,17 +256,19 @@ test("scaffold sets the host's own crate up in place from what the installed car
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("pdd-kit installs the Verus release's own bundle of the platform it runs on, by the release's own names: macOS gets its macOS bundle, never Linux's", () => {
-  assert.deepEqual(Object.fromEntries(Object.entries(verusArtifacts().files).map(([platform, artifact]) => [platform, [(artifact as Artifact).file, (artifact as Artifact).into]])), {
-    "linux-x64": ["verus-0.2026.11.29.f823b28-x86-linux.zip", ".verus"],
-    "linux-arm64": ["verus-0.2026.11.29.f823b28-arm64-linux.zip", ".verus"],
-    "darwin-arm64": ["verus-0.2026.11.29.f823b28-arm64-macos.zip", ".verus"],
-    "darwin-x64": ["verus-0.2026.11.29.f823b28-x86-macos.zip", ".verus"],
-    "win32-x64": ["verus-0.2026.11.29.f823b28-x86-win.zip", ".verus"],
-    "win32-arm64": ["verus-0.2026.11.29.f823b28-arm64-win.zip", ".verus"],
-  });
+test("the Verus installer selects each platform's authenticated GitHub release archive and unpacks it at the tool root", () => {
+  const table = verusTool.artifacts!();
+  assert.equal(new URL(table.base).origin, "https://github.com");
+  assert.equal(table.signIn, "github");
+  for (const platform of ["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64", "win32-x64", "win32-arm64"] as const) {
+    const archive = table.files[platform] as Artifact;
+    assert.equal(archive.file, `verus-${verusRelease.version}-${platform}.zip`);
+    assert.equal(archive.into, ".");
+  }
+});
+
+test("the independent Verus bootstrap selects the upstream bundle and checksum for the target platform", () => {
   assert.deepEqual([verusBundleName("darwin", "arm64"), verusBundleName("darwin", "x64"), verusBundleName("linux", "arm64"), verusBundleName("win32", "x64")], ["arm64-macos", "x86-macos", "arm64-linux", "x86-win"], "the folder each zip unpacks to");
-  // The documented install, which a CI runner and a person's machine run alike, picks the bundle by what uname prints.
   const lines = verusInstallLines(verusRelease);
   const probe = lines.findIndex(line => line.startsWith("system="));
   assert.ok(probe > 0 && lines[probe + 1]!.startsWith("case \"$system\" in "), "the machine is read once, before anything is downloaded");
@@ -235,8 +290,6 @@ test("pdd-kit installs the Verus release's own bundle of the platform it runs on
   assert.equal(pick("FreeBSD-amd64"), `exit 1: Verus ${verusRelease.version} has no build for this machine (FreeBSD-amd64), so nothing was installed: pdd-kit installs it on ${platforms}\n`);
   // A Linux whose C library is musl, which uname names as it names a glibc one: the release has no bundle for it.
   assert.equal(pick("Linux-x86_64-musl"), `exit 1: Verus ${verusRelease.version} has no build for this machine (Linux-x86_64-musl), so nothing was installed: pdd-kit installs it on ${platforms}\n`);
-  // The fix the trust account prints installs the bundle it looks for, Node's platform's, whatever uname says: an x64 Node
-  // on an ARM64 Windows looks for x86-win, where Git Bash's uname names ARM64.
   const named = (platform: string) => {
     const fix = verusInstallLines(verusRelease, platform);
     try {
@@ -257,7 +310,7 @@ const releaseZip = (version: string) => zip([
   { name: `${here}/version.json`, content: JSON.stringify({ verus: { version, commit: verusRelease.commit } }) },
 ]);
 
-test("the documented Verus install checks the zip's SHA-256 before it unpacks anything, unpacks it outside the checkout and every trusted folder, and only then moves it into pdd-kit's tools folder, marked as PDD Kit's install", () => {
+test("the independent Verus bootstrap checks the zip's SHA-256 before it unpacks anything, unpacks it outside the checkout and every trusted folder, and only then moves it into pdd-kit's tools folder, marked as PDD Kit's install", () => {
   const root = temporary("pdd-kit-verus-install-");
   try {
     const version = "0.2099.01.01.0000000";
@@ -272,7 +325,6 @@ test("the documented Verus install checks the zip's SHA-256 before it unpacks an
     const work = join(root, "tmp");
     mkdirSync(work);
     const env = { PATH: process.env.PATH ?? "", HOME: root, TMPDIR: work, PDD_KIT_TOOLS_HOME: tools, VERUS_RELEASES_URL: `file://${join(root, "releases")}` };
-    // A script, run with sh -c, or a command's whole argv, as setup runs it.
     const run = (script: string | readonly string[], extra: Record<string, string> = {}) => {
       const [program, ...args] = typeof script === "string" ? ["sh", "-c", script] : script;
       try {
@@ -315,7 +367,6 @@ test("the documented Verus install checks the zip's SHA-256 before it unpacks an
     assert.ok(statSync(join(before, ".verus", here, "verus")).isFile());
     assert.deepEqual(readdirSync(before), [".verus"], "no mark on a folder the install didn't make");
     assert.deepEqual(readdirSync(project), [], "nothing in the checkout when the tools folder can't be made");
-    // The one line the account names as the fix is the same script.
     const oneLine = run(verusInstallLines(release).join("; "), { PDD_KIT_TOOLS_HOME: join(root, "tools-2") });
     assert.equal(oneLine.code, 0, oneLine.err);
     assert.ok(statSync(join(root, "tools-2", "verus", version, ".verus", here, "verus")).isFile());
@@ -359,7 +410,7 @@ const slipZip = (token: string) => zip([
   { name: `/absolute-${token}.txt`, content: "outside\n" },
 ]);
 
-test("the documented Verus install unpacks its zip with the system's own unzip, else under Git for Windows with Windows' own tar.exe, else stops saying what to do; neither unpacks an entry outside the folder, and tar refuses one that climbs out", async () => {
+test("the independent Verus bootstrap unpacks its zip with the system's own unzip, else under Git for Windows with Windows' own tar.exe, else stops saying what to do; neither unpacks an entry outside the folder, and tar refuses one that climbs out", async () => {
   const lines = verusInstallLines(verusRelease);
   const unpacking = [...findUnzipLines(), unzipLine('"$zip"', '"$work/.verus"')];
   const at = lines.indexOf(unpacking[0]!);
@@ -425,7 +476,7 @@ test("the documented Verus install unpacks its zip with the system's own unzip, 
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("the documented Verus install, run whole, lands no entry of a zip whose pin is its own outside the bundle's folder: neither one that climbs out with `..` nor one with an absolute path", () => {
+test("the independent Verus bootstrap, run whole, lands no entry of a zip whose pin is its own outside the bundle's folder: neither one that climbs out with `..` nor one with an absolute path", () => {
   const root = temporary("pdd-kit-verus-zip-slip-");
   try {
     const version = "0.2099.01.01.0000000";

@@ -10,8 +10,10 @@ import { fileURLToPath } from "node:url";
 
 import { lscPin } from "../src/backends/lemmascript/pins.ts";
 import { verusBundleName } from "../src/backends/verus/account.ts";
-import { verusRelease } from "../src/backends/verus/release.ts";
-import { fullPath, pddKitBinDirectory, pinnedLsc, pinnedLscDirectory } from "../src/session.ts";
+import { verusRelease, verusRust } from "../src/backends/verus/release.ts";
+import { verusToolchain } from "../src/backends/verus/bundle.ts";
+import { platformOf } from "../src/backends/install.ts";
+import { fullPath, pddKitBinDirectory, pinnedLsc, pinnedLscDirectory, sessionEnvironment } from "../src/session.ts";
 
 const pddKit = fileURLToPath(new URL("../bin/pdd-kit.mjs", import.meta.url));
 const posix = process.platform === "win32" ? "the sh lines run in a POSIX shell" : false;
@@ -43,6 +45,38 @@ function toolEnv(args: string[], { home, tools, project }: ReturnType<typeof scr
   const result = spawnSync(process.execPath, [pddKit, "tool", "env", ...args], { cwd: project, env, encoding: "utf8" });
   return { code: result.status, stdout: result.stdout, stderr: result.stderr };
 }
+
+test("a new session finds Verus's archived Rust when needed, but never replaces host Rust or takes a project toolchain", async t => {
+  const { project, tools, home } = scratch(t);
+  const verus = installPinnedVerus(tools);
+  const rust = join(tools, "rust", verusRust.version);
+  const chain = join(rust, "rustup", "toolchains", verusToolchain);
+  for (const dir of [rust, chain]) {
+    mkdirSync(join(dir, "bin"), { recursive: true });
+    for (const name of ["rustup", "cargo", "rustc", "rustdoc"]) writeFileSync(join(dir, "bin", `${name}${exe}`), "", { mode: 0o755 });
+  }
+  for (const name of ["core", "std"]) {
+    const src = join(chain, "lib", "rustlib", "src", "rust", "library", name, "src");
+    mkdirSync(src, { recursive: true });
+    writeFileSync(join(src, "lib.rs"), "");
+  }
+  writeFileSync(join(rust, "pdd-kit-build.json"), JSON.stringify({ tool: "rust", version: verusRust.version, platform: platformOf() }));
+  const session = (path = "", folder = tools) => sessionEnvironment({ cwd: project, home, env: { PATH: path, PDD_KIT_TOOLS_HOME: folder } });
+  const fresh = await session();
+  assert.deepEqual(fresh.pathPrepend.slice(0, 2), [verus, join(rust, "bin")]);
+  assert.equal(fresh.env.RUSTUP_HOME, join(rust, "rustup"));
+  assert.equal(fresh.env.RUSTUP_TOOLCHAIN, verusToolchain);
+  assert.equal(fresh.env.RUSTUP_AUTO_INSTALL, "0");
+  writeFileSync(join(home, `cargo${exe}`), "", { mode: 0o755 });
+  const host = await session(home);
+  assert.ok(!host.pathPrepend.includes(join(rust, "bin")));
+  assert.equal(host.env.RUSTUP_HOME, undefined);
+  const inside = join(project, "tools");
+  renameSync(tools, inside);
+  const untrusted = await session("", inside);
+  assert.deepEqual(untrusted.pathPrepend, [pddKitBinDirectory]);
+  assert.equal(untrusted.env.RUSTUP_HOME, undefined);
+});
 
 /** What a POSIX shell has in PATH and VERUS_Z3_PATH after it runs `lines`. */
 function sourced(lines: string, path: string): { PATH: string; VERUS_Z3_PATH: string } {

@@ -1,11 +1,12 @@
 import { pinnedTools, temporary, withVariables } from "./support/hermetic.ts";
 import "./support/setup.ts";
+import { verifierPins } from "../src/backends/verifier-pins.ts";
 import { personalHomes } from "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { chmod, cp, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
@@ -16,22 +17,24 @@ import { closureProblems, externContracts } from "../src/backends/lemmascript/cl
 import { lines, refused, accepted, spotFile, leadingVerify, verifiedCallback, recordProbe, routesProbe, moduleStateRefused, moduleStateAccepted, helperRepository, importsAllowed, importsRefused, contracted, externMember, externNamed, externStray, scopeAccepted, scopeRefused, spotFlagged } from "./support/closures-corpus.ts";
 import { resolveImport, tsconfigAliases } from "../src/backends/lemmascript/imports.ts";
 import { defaultProblems } from "../src/backends/lemmascript/defaults.ts";
-import { ToolInstallStop } from "../src/backends/install.ts";
-import { pinnedLeanLines } from "../src/backends/lean-kit/elan.ts";
+import { pinnedToolHome, ToolInstallStop } from "../src/backends/install.ts";
+import { pinnedLeanLines } from "../src/backends/lean-kit/lean-shell.ts";
 import { absolutePathLines } from "../src/backends/path-program.ts";
+import { posixSh, shProgram } from "../src/backends/sh.ts";
+import { runProcess } from "../src/workflows/lib/processes.ts";
 import { lemmascriptCheckoutLines } from "../src/backends/lemmascript/checkout.ts";
-import { lakePackageFunction, leanBaseFunctions, lemmascript } from "../src/backends/lemmascript/index.ts";
+import { lakePackageFunction, leanBaseFunctions, lemmascript, lemmascriptBootstrap } from "../src/backends/lemmascript/index.ts";
 import { leanBase, leanFile, leanModule } from "../src/backends/lemmascript/lean-modules.ts";
-import { generateLean, lscInstallCommand, lscInstallLines, lscPin, lscSetupInstallLines, lscTool, pinnedLsc, pinnedLscLines, runLsc } from "../src/backends/lemmascript/lsc.ts";
+import { generateLean, lscInstallCommand, lscInstallLines, lscPin, lscTool, pinnedLscLines, runLsc } from "../src/backends/lemmascript/lsc.ts";
 import { lscLockFile, lscLockScript } from "../src/backends/lemmascript/lsc-lock.ts";
 import { lscLock } from "../src/backends/lemmascript/pins.ts";
-import { shellQuote } from "../src/workflows/lib/processes.ts";
 import { lemmascriptToolSource } from "../src/backends/lemmascript/sources.ts";
+import { configureLemmaScriptPackages } from "../src/backends/lemmascript/verifiers.ts";
 import { tsMarkers } from "../src/backends/lemmascript/markers.ts";
 import { attemptsBlock, attemptTactic, lakePackage, lemmascriptTrust } from "../src/backends/lemmascript/trust.ts";
 import { leanAuditProgram } from "../src/backends/lean-kit/audit.ts";
 import { repositoryRoot } from "../src/plans/plan-tests.ts";
-import { lscLockLimit, lscPackage } from "../src/backends/lemmascript/lsc-package.ts";
+import { lscHome, lscLockLimit, lscPackage } from "../src/backends/lemmascript/lsc-package.ts";
 import { clauseProblems, codeProblems, leanProblems, pureBuiltins, type AllowedRead } from "../src/backends/lemmascript/union-fields.mjs";
 import { unionFieldProblems } from "../src/backends/lemmascript/union-fields.ts";
 import { changeProblems } from "../src/backends/lemmascript/mutations.ts";
@@ -40,13 +43,14 @@ import { missingSkills, registryProblems } from "../src/backends/registry-rules.
 import { registry } from "../src/backends/registry.ts";
 import { resolveBackend } from "../src/backends/resolve.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
-import type { ProofBackend, Unit } from "../src/backends/types.ts";
+import type { Command, ProofBackend, Unit } from "../src/backends/types.ts";
 import { calls, clampDefinition, clampReport, clampSource, fakeElanHome, fakeLscPackage, fakeTools, inProject, lemmascriptProject, type FakeUnit } from "./support/lemmascript-project.ts";
 import { unitSource } from "../src/backends/layout.ts";
 import { pddKitShim } from "./support/pdd-kit-shim.ts";
 import { writeTrustGate } from "../src/backends/trust-kit/file.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
-import { skillsRoot } from "./support/repo.ts";
+import { repoRoot, skillsRoot } from "./support/repo.ts";
+import { execProgram, execProgramSync, programAt, resolveProgram, spawnProgramSync, thisNode, type ResolvedProgram } from "../src/program-launch.ts";
 
 const signal = () => AbortSignal.timeout(900_000);
 const execFileAsync = promisify(execFile);
@@ -857,27 +861,120 @@ test("a default parameter that isn't a literal is a problem, and a literal one i
     for (const text of ["a.push(9)", "x + 1", "f()", "{}", "[1]", "`${x}`"]) assert.equal(defaultProblems(report({ n: text })).length, 1, text);
 });
 
-test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the runner commands generate with lsc and build with lake, and prove makes every warning fatal", { skip: skipWithoutShell }, async () => {
+test("an invalid ELAN_HOME stops LemmaScript setup before any tools are downloaded", async () => {
+    const cwd = temporary("pdd-kit-invalid-elan-");
+    await withVariables({ ELAN_HOME: "relative", PDD_KIT_TOOLS_HOME: temporary(), ATOMIC_OFFLINE: "1" }, async () => {
+        await assert.rejects(lemmascript.ensureTool(cwd, signal()), { name: "ToolInstallStop", tool: "lean", message: /ELAN_HOME isn't an absolute path/ });
+    });
+});
+
+async function fakeLakePackages(vendor: string): Promise<void> {
+    const contents = {
+        "LemmaScript/.git/HEAD": lscPin.commit,
+        "velvet/.git/HEAD": lscPin.velvetCommit,
+        "LemmaScript/.lake/packages/mathlib/.git/HEAD": lscPin.mathlib,
+        "LemmaScript/lakefile.lean": "lean_lib LemmaScript\n",
+        "LemmaScript/lake-manifest.json": JSON.stringify({ version: "1.2.0", packages: [{ name: "velvet", configFile: "lakefile.toml" }, { name: "mathlib", configFile: "lakefile.lean", rev: lscPin.mathlib }] }),
+        "velvet/lakefile.toml": "",
+        "LemmaScript/.lake/build/lib/lean/LemmaScript.olean": "",
+        "velvet/.lake/build/lib/lean/Velvet.olean": "",
+        "LemmaScript/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib/Tactic/NormNum.olean": "",
+    };
+    for (const [file, text] of Object.entries(contents)) {
+        await mkdir(dirname(join(vendor, file)), { recursive: true });
+        await writeFile(join(vendor, file), text);
+    }
+}
+
+async function forbidReinstall(): Promise<() => Promise<void>> {
+    const cli = join(dirname(process.env.PDD_KIT_TOOLS_HOME!), "pdd-kit");
+    await rename(cli, `${cli}.real`);
+    await writeFile(cli, '#!/bin/sh\n[ "$3" != install ] || { echo "unexpected reinstall" >&2; exit 1; }\nexec "$0.real" "$@"\n', { mode: 0o755 });
+    return () => rename(`${cli}.real`, cli);
+}
+
+test("an offline install configures the pinned Lake packages for later check and prove processes and leaves other vendors alone", { skip: skipWithoutShell || needsNativeAddon }, async () => {
+    const cwd = await lemmascriptProject({ files: { "lakefile.lean": 'require LemmaScript from ".pdd-kit/vendor/LemmaScript"\n' } });
+    await withTools(async () => {
+        const tools = process.env.PDD_KIT_TOOLS_HOME!;
+        const lean = join(tools, "lean", "4.34.0");
+        await cp(process.env.ELAN_HOME!, lean, { recursive: true });
+        await writeFile(join(lean, "pdd-kit-build.json"), JSON.stringify({ tool: "lean", version: "4.34.0", platform: `${process.platform}-${process.arch}` }));
+        const lake = join(tools, "lemmascript-lake", lscPin.commit);
+        const vendor = join(cwd, ".pdd-kit", "vendor");
+        await mkdir(join(vendor, "pal"), { recursive: true });
+        const env = { ...process.env, ELAN_HOME: join(cwd, "no-elan"), ATOMIC_OFFLINE: "1", CI: "false" };
+        const run = (command: { argv: readonly string[] }) => execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env });
+        const install = { argv: ["pdd-kit", "tool", "lemmascript", "install"] };
+        await assert.rejects(run(install), /lemmascript-lake .*offline/);
+        await fakeLakePackages(lake);
+        for (const pin of verifierPins.filter(pin => pin.tool === "lemmascript-lake" && pin.version === lscPin.commit)) {
+            const name = pin.part && pin.part > 1 ? `pdd-kit-build.part${pin.part}.json` : "pdd-kit-build.json";
+            await writeFile(join(lake, name), JSON.stringify({ tool: "lemmascript-lake", version: lscPin.commit, platform: null, part: pin.part, parts: pin.parts }));
+        }
+        await run(ls.commands.check(unit()));
+        const overrides = join(cwd, ".lake", "package-overrides.json");
+        const packages = JSON.parse(await readFile(overrides, "utf8")).packages;
+        assert.deepEqual(packages.map((pkg: { dir: string }) => pkg.dir), [join(lake, "LemmaScript"), join(lake, "velvet"), join(lake, "LemmaScript", ".lake", "packages", "mathlib")]);
+        assert.equal(JSON.parse(await readFile(join(cwd, "lake-manifest.json"), "utf8")).version, "1.2.0");
+        await writeFile(join(cwd, "lake-manifest.json"), "{\"version\":\"1.2.0\",\"name\":\"existing\"}");
+        await run(install);
+        assert.equal(JSON.parse(await readFile(join(cwd, "lake-manifest.json"), "utf8")).name, "existing");
+        assert.deepEqual(await readdir(join(vendor, "pal")), []);
+        const restore = await forbidReinstall();
+        assert.match((await run(ls.commands.check(unit()))).stdout, /Built .*clamp.proof/);
+        assert.match((await run(ls.commands.prove(unit()))).stdout, /trust account: justified/);
+        await restore();
+        const velvetHead = join(lake, "velvet", ".git", "HEAD");
+        await writeFile(velvetHead, "old");
+        await assert.rejects(run(ls.commands.check(unit())), /lemmascript-lake .*offline/);
+        await writeFile(velvetHead, lscPin.velvetCommit);
+        await writeFile(overrides, "personal configuration");
+        await assert.rejects(run(ls.commands.check(unit())), /package-overrides.json/);
+        await assert.rejects(run(install), /package-overrides.json/);
+        assert.equal(await readFile(overrides, "utf8"), "personal configuration");
+    });
+});
+
+test("a nested Lake package reuses the repository's pinned bootstrap offline", { skip: skipWithoutShell || needsNativeAddon }, async () => {
+    const top = temporary("pdd-kit-bootstrapped-");
+    const cwd = join(top, "packages", "core");
+    execProgramSync(realProgram("git"), ["init", "-q"], { cwd: top });
+    await mkdir(dirname(cwd));
+    await rename(await lemmascriptProject({ files: { "lakefile.lean": 'require LemmaScript from "../../.pdd-kit/vendor/LemmaScript"\n' } }), cwd);
+    await fakeLakePackages(join(top, ".pdd-kit", "vendor"));
+    await withTools(() => withVariables({ ATOMIC_OFFLINE: "1" }, async () => {
+        await forbidReinstall();
+        const check = await runRealCommand(ls.commands.check(unit()), cwd);
+        assert.equal(check.code, 0, check.out);
+        await lemmascript.ensureTool(cwd, signal());
+        assert.equal(existsSync(join(cwd, ".lake", "package-overrides.json")), false);
+    }));
+});
+
+test("a legacy installation of all three pinned Lake packages still works offline without a managed archive", { skip: skipWithoutShell }, async () => {
+    const cwd = temporary("pdd-kit-legacy-lake-");
+    const vendor = join(cwd, ".pdd-kit", "vendor");
+    await writeFile(join(cwd, "lakefile.lean"), 'require LemmaScript from ".pdd-kit/vendor/LemmaScript"\n');
+    await fakeLakePackages(vendor);
+    await withTools(() => withVariables({ ATOMIC_OFFLINE: "1" }, async () => {
+        await lemmascript.ensureTool(cwd, signal());
+        assert.equal(existsSync(join(cwd, ".lake", "package-overrides.json")), false);
+        await writeFile(join(vendor, "velvet", ".git", "HEAD"), "old");
+        await assert.rejects(lemmascript.ensureTool(cwd, signal()), /lemmascript-lake .*offline/);
+    }));
+});
+
+test("setup pins LemmaScript and installs lsc, Lean and the prebuilt packages; the runner commands generate with lsc and build with lake, and prove makes every warning fatal", { skip: skipWithoutShell }, async () => {
     assert.deepEqual(ls.setup.pins.map(pin => pin.tool), ["lemmascript", "LemmaScript", "velvet", "mathlib", "lean", "elan"]);
     assert.equal(lscPin.version, "0.6.19");
-    assert.deepEqual(ls.setup.install.map(command => command.argv[0]), ["/bin/sh", "/bin/sh", "/bin/sh", "/bin/sh"]);
-    assert.ok(ls.setup.install[0]!.argv[2]!.endsWith([
-        `lsc_home="$(node -e 'process.stdout.write(require("node:path").resolve((process.env.PDD_KIT_TOOLS_HOME ?? "").trim() || require("node:path").join(require("node:os").homedir(), ".pdd-kit", "tools"), "lemmascript", "0.6.19"))')"`,
-        `lsc_lock="$(node -e 'process.stdout.write(require("node:path").resolve(process.argv[1]))' -- ${shellQuote(lscLockFile)})"`,
-        ...lscSetupInstallLines.slice(3),
-    ].join("\n")), "lsc is installed where pdd-kit installs it for itself, never globally, from the lockfile this pdd-kit ships, so a project needs no trust gate first");
-    assert.deepEqual(lscSetupInstallLines.slice(3).map(line => line.split(" ")[0]), ["lsc_new=\"$(node", "lsc_stage=\"$lsc_new\"", "case", "trap", "cd", "node", "npm", "cd", "node"], "it makes its own new folder, installs there with npm ci, and renames it into place with Node.js");
-    assert.ok(lscSetupInstallLines.includes("npm ci --no-audit --no-fund"));
-    assert.ok(ls.setup.install[2]!.argv[2]!.includes('dest="$toolchains/leanprover--lean4---v4.34.0"'), "the pinned Lean, where elan finds leanprover/lean4:v4.34.0");
-    assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. checkout --quiet b360450d23a5b82be14dd40a7e6d861cc537b5b0"), "LemmaScript at its pinned commit");
-    assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -c submodule.recurse=false clone --quiet --no-checkout --branch lemma2 https://github.com/namin/velvet .pdd-kit/vendor/velvet"), "Velvet's lemma2 branch beside it, since LemmaScript's lakefile requires ../velvet");
-    assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -c submodule.recurse=false clone --quiet --no-checkout https://github.com/midspiral/LemmaScript .pdd-kit/vendor/LemmaScript"));
-    assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -c submodule.recurse=false -C .pdd-kit/vendor/velvet --git-dir=.git --work-tree=. checkout --quiet 22ed7829f4a90e786eed9b193d29fe46e61fe949"));
+    const install = [{ argv: ["pdd-kit", "tool", "lemmascript", "install"] }];
+    assert.deepEqual(ls.setup.install, install);
+    assert.equal(ls.ci.install[0]!.run.argv.at(-1), ".github/pdd-kit/lemmascript-lock.json");
+    assert.deepEqual(ls.ci.install.slice(1).map(step => step.run), install);
     assert.ok(ls.setup.ready.argv[2]!.startsWith(`set -eu\n${absolutePathLines.join("\n")}\n${pinnedLscLines.join("\n")}\n${pinnedLeanLines().join("\n")}\n"$LAKE" --version\nw="$(mktemp -d)"\n`), "PATH keeps only its absolute folders (test/path-program.test.ts runs these lines), lake is the installed pinned toolchain's own, from an absolute elan home (test/lean-kit-elan.test.ts runs these lines), then lsc translates a smoke file in a scratch folder, never one in the project");
-    for (const command of [ls.setup.ready, ...ls.setup.install.slice(1), ls.commands.check(unit()), ls.commands.prove(unit()), ...ls.ci.install.slice(1).map(step => step.run), ...ls.ci.steps.map(step => step.run)]) {
+    for (const command of [ls.setup.ready, ls.commands.check(unit()), ls.commands.prove(unit()), ...ls.ci.steps.map(step => step.run)]) {
         assert.equal(command.argv[0], "/bin/sh", "every LemmaScript shell command names its sh by path, so no PATH lookup in the folder it runs in picks it");
-    }
-    for (const command of [ls.setup.ready, ...ls.setup.install.slice(3), ls.commands.check(unit()), ls.commands.prove(unit()), ...ls.ci.steps.map(step => step.run)]) {
         assert.ok(command.argv[2]!.startsWith(`set -eu\n${absolutePathLines.join("\n")}\n`), "every LemmaScript shell command keeps only PATH's absolute folders before it names a program");
     }
     assert.match(ls.setup.ready.argv[2]!, /\nlsc gen --backend=lean "\$w\/smoke\.ts"\n/);
@@ -1153,9 +1250,9 @@ test("pdd-kit tool lemmascript report runs one lsc extract at a time, each file 
         await withTools(() => inProject(cwd, async () => {
             const out: string[] = [];
             assert.equal(await runTool("lemmascript", "report", names.map(name => `src/${name}.ts`), { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
-            // Each call as the fake logs it, the file by its path in the project: the fake runs in the project's real folder.
-            const extracts = (await readFile(join(cwd, "lsc-calls.log"), "utf8")).split("\n").filter(line => /^(?:ended )?extract /.test(line)).map(line => line.replace(/ \S*\/(src\/\w+\.ts)$/, " $1"));
-            assert.deepEqual(extracts, names.flatMap(name => [`extract src/${name}.ts`, `ended extract src/${name}.ts`]), "each extract ends before the next starts, and no file is extracted twice");
+            const extracts = (await calls(cwd)).filter(line => /^(?:ended )?extract /.test(line));
+            const paths = names.map(name => resolve("src", `${name}.ts`));
+            assert.deepEqual(extracts, paths.flatMap(path => [`extract ${path}`, `ended extract ${path}`]), "each extract ends before the next starts, and no file is extracted twice");
         }));
     } finally { await rm(cwd, { recursive: true, force: true }); }
 });
@@ -1576,9 +1673,8 @@ test("the LemmaScript checkout keeps only its core library, so a unit named like
     } finally {
         for (const root of roots) await rm(root, { recursive: true, force: true });
     }
-    const step = ls.setup.install[3]!.argv[2]!;
-    assert.ok(step.includes(`\n${lemmascriptCheckoutLines(".pdd-kit/vendor", { repository: "https://github.com/midspiral/LemmaScript", commit: lscPin.commit }, { repository: "https://github.com/namin/velvet", branch: "lemma2", commit: lscPin.velvetCommit }).join("\n")}`), "setup and CI check out LemmaScript and Velvet with these lines");
-    assert.equal(ls.ci.install[3]!.run, ls.setup.install[3]);
+    const step = lemmascriptBootstrap[3]!.run.argv[2]!;
+    assert.ok(step.includes(`\n${lemmascriptCheckoutLines(".pdd-kit/vendor", { repository: "https://github.com/midspiral/LemmaScript", commit: lscPin.commit }, { repository: "https://github.com/namin/velvet", branch: "lemma2", commit: lscPin.velvetCommit }).join("\n")}`), "the internal CI bootstrap checks out LemmaScript and Velvet with these lines");
 });
 
 test("the report's Lake package and the build's lake_package agree, from any folder of the project", { skip: skipWithoutShell }, async () => {
@@ -1814,30 +1910,45 @@ test("check and prove refuse a unit file whose path holds a line break before ls
 });
 
 const checkout = process.env.PDD_KIT_LEMMASCRIPT_CHECKOUT;
-/** The pinned lsc the trust gate runs, where the person's tools folder holds it. */
-const pinnedLscFolder = join(personalHomes.tools, "lemmascript", lscPin.version);
-const real = (() => {
-    if (process.env.PDD_KIT_REAL_LEMMASCRIPT !== "1") return "set PDD_KIT_REAL_LEMMASCRIPT=1 to run tests against real LemmaScript";
-    if (!checkout) return "set PDD_KIT_LEMMASCRIPT_CHECKOUT to a built LemmaScript v0.6.19 checkout, with lsc 0.6.19 and lake for Lean 4.34 on PATH";
-    try {
-        const version = execFileSync("lsc", ["version"], { encoding: "utf8", timeout: 60_000 }).trim();
-        execFileSync("lake", ["--version"], { stdio: "ignore", timeout: 60_000, env: { ...process.env, ELAN_HOME: personalHomes.elan } });
-        if (version !== lscPin.version) return `lsc ${version} is on PATH, not ${lscPin.version}`;
-        return existsSync(pinnedLscFolder) ? false : `the pinned lsc ${lscPin.version} isn't installed in ${pinnedLscFolder}, where the trust gate runs it from`;
-    } catch {
-        return "lsc and lake aren't both on PATH";
-    }
-})();
+const real = process.env.PDD_KIT_REAL_LEMMASCRIPT === "1" ? false : "set PDD_KIT_REAL_LEMMASCRIPT=1 to run tests against real LemmaScript";
+const lscEntry = () => lscPackage(lscPin.version, lscHome()).entry;
 
-// The real tests' prove commands end with `pdd-kit tool lemmascript trust`, which this checkout answers.
-if (real === false) process.env.PATH = `${pddKitShim()}${delimiter}${process.env.PATH ?? ""}`;
+function realProgram(name: "git" | "tar" | "lake" | "sh") {
+    const path = name === "sh" ? shProgram() : resolveProgram(name);
+    assert.ok(path, `The real LemmaScript tests need ${name}`);
+    return programAt(path);
+}
 
-// The shared setup gives this file a home and a tools folder of its own, empty. The real tests run the person's own
-// Lean, from their Elan home, and the trust gate runs the pinned lsc from their tools folder, linked into this file's.
 if (real === false) {
+    assert.ok(checkout && existsSync(join(checkout, "LemmaScript")), "Set PDD_KIT_LEMMASCRIPT_CHECKOUT to a built LemmaScript checkout");
+    process.env.PDD_KIT_TOOLS_HOME = personalHomes.tools;
     process.env.ELAN_HOME = personalHomes.elan;
-    mkdirSync(join(process.env.PDD_KIT_TOOLS_HOME!, "lemmascript"), { recursive: true });
-    symlinkSync(pinnedLscFolder, join(process.env.PDD_KIT_TOOLS_HOME!, "lemmascript", lscPin.version));
+    process.env.MATHLIB_NO_CACHE_ON_UPDATE = "1";
+    process.env.LAKE_NO_CACHE = "true";
+    process.env.PATH = `${pddKitShim()}${delimiter}${process.env.PATH ?? ""}`;
+    assert.equal(execProgramSync(thisNode, [lscEntry(), "version"], { encoding: "utf8", timeout: 60_000 }).trim(), lscPin.version);
+    execProgramSync(realProgram("lake"), ["--version"], { timeout: 60_000 });
+}
+
+function execReal(program: ResolvedProgram, args: readonly string[], cwd: string, timeout: number): Promise<{ stdout: string; stderr: string }> {
+    return new Promise((done, fail) => {
+        execProgram(program, args, { cwd, timeout, maxBuffer: 1 << 26 }, (error, stdout, stderr) => {
+            if (error) fail(Object.assign(error, { stdout, stderr }));
+            else done({ stdout, stderr });
+        });
+    });
+}
+
+const realLsc = (args: readonly string[], cwd: string) => execReal(thisNode, [lscEntry(), ...args], cwd, 120_000);
+const lakeBuild = (target: string, cwd: string) => execReal(realProgram("lake"), ["build", target], cwd, 1_500_000);
+
+async function runRealCommand(command: Command, cwd: string) {
+    assert.equal(command.argv[0], posixSh);
+    const ran = await runProcess([realProgram("sh"), ...command.argv.slice(1)], { cwd, signal: AbortSignal.timeout(1_500_000), maxStderrChars: 1 << 26 });
+    assert.equal(ran.error, undefined);
+    assert.ok(!ran.stdout_truncated && !ran.stderr_truncated && !ran.stdout_open && !ran.stderr_open, "the command must return all its output");
+    assert.notEqual(ran.exit_code, null, ran.stderr);
+    return { code: ran.exit_code, out: `${ran.stdout}${ran.stderr}` };
 }
 
 /** A TypeScript package with its Lake package at its root, for the files under `src/`, verified in place, building `modules`, that requires the LemmaScript checkout by path and shares its built packages, so only the fixture's own modules are built. */
@@ -1854,9 +1965,10 @@ async function fixture(modules: readonly string[], files: Record<string, string>
     await writeFile(join(pkg, "lakefile.lean"), [
         "import Lake", "open Lake DSL", "",
         `require LemmaScript from ${JSON.stringify(lemmascriptCheckout)}`, "",
-        "package fixture where", `  packagesDir := ${JSON.stringify(join(lemmascriptCheckout, ".lake", "packages"))}`, "",
+        "package fixture", "",
         "@[default_target]", "lean_lib Fixture where", "  srcDir := \"src\"", `  roots := #[${modules.map(module => `\`«${module}»`).join(", ")}]`, "",
     ].join("\n"));
+    await configureLemmaScriptPackages(cwd, new Set([pkg]), dirname(lemmascriptCheckout));
     for (const [name, content] of Object.entries(files)) await writeFile(join(cwd, "src", name), content);
     return cwd;
 }
@@ -1870,7 +1982,7 @@ test("real LemmaScript: lsc reads a module-scope node:test callback only when it
     await writeFile(join(dir, "double.ts"), lines("export function double(x: number): number {", "  return x * 2;", "}"));
     const extracted = async (name: string, source: string) => {
         await writeFile(join(dir, name), source);
-        const read = JSON.parse(execFileSync("lsc", ["extract", name], { cwd: dir, encoding: "utf8", timeout: 300_000 })) as { functions: { name: string }[] };
+        const read = JSON.parse(execProgramSync(thisNode, [lscEntry(), "extract", name], { cwd: dir, encoding: "utf8", timeout: 300_000 })) as { functions: { name: string }[] };
         return read.functions.map(fn => fn.name).sort();
     };
     assert.deepEqual(await extracted("plain.test.ts", spotFile), ["spotDouble"], "lsc reads the SPOT function and none of the node:test callbacks");
@@ -1890,10 +2002,7 @@ test("real LemmaScript: a clamp unit resolves in place, check and prove pass wit
         await inProject(cwd, async () => {
             const resolved = await resolveBackend(clampUnit, {}, undefined, signal());
             assert.deepEqual([resolved.backend, "relation" in resolved && resolved.relation], ["lemmascript", "in-place"]);
-            const run = (mode: "check" | "prove") => {
-                const command = ls.commands[mode](clampUnit);
-                return execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
-            };
+            const run = (mode: "check" | "prove") => runRealCommand(ls.commands[mode](clampUnit), cwd);
             const print = async (name: string, ...args: string[]) => {
                 const out: string[] = [];
                 assert.equal(await runTool("lemmascript", name, args, { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
@@ -1903,6 +2012,7 @@ test("real LemmaScript: a clamp unit resolves in place, check and prove pass wit
             await writeFile(join(cwd, "src", "pddclamp.proof.lean"), "import «pddclamp.def»\n");
             const noProof = await run("check");
             assert.equal(noProof.code, 0, noProof.out);
+            assert.doesNotMatch(noProof.out, /no previous manifest|running post-update hooks|Attempting to download/, "the first check must reuse the installed Lake packages");
             assert.match(await print("report", "src/pddclamp.ts"), /NO PROOF clamp: pddclamp\.proof\.lean has no prove_correct clamp/);
             await writeFile(join(cwd, "src", "pddclamp.proof.lean"), proof("pddclamp", "velvet_vcgen [clamp] with finish"));
             const checked = await run("check");
@@ -1911,7 +2021,13 @@ test("real LemmaScript: a clamp unit resolves in place, check and prove pass wit
             assert.equal(proved.code, 0, proved.out);
             const provedReport = await print("report", "src/pddclamp.ts", "--axioms");
             assert.match(provedReport, /clamp: has a prove_correct/);
-            assert.doesNotMatch(provedReport, /PROBLEM /);
+            const problems = provedReport.split(/\r?\n/).filter(line => line.startsWith("PROBLEM "));
+            if (process.platform === "win32") {
+                assert.equal(problems.length, 1, provedReport);
+                assert.match(problems[0]!, /^PROBLEM lsc claimcheck .+pddclamp\.ts --claims-only failed: on Windows, claimcheck's own lsc extract can't be bound to the pinned lsc, so pdd-kit doesn't run it$/);
+            } else {
+                assert.deepEqual(problems, [], provedReport);
+            }
             assert.match(provedReport, /\d+ theorem\(s\) depend on no axiom beyond propext, Classical\.choice, Quot\.sound\./);
             await writeFile(join(cwd, "src", "pddclamp.proof.lean"), proof("pddclamp", "sorry"));
             const sorried = await run("check");
@@ -1934,13 +2050,15 @@ async function coreOnlyCheckout(): Promise<string> {
     const vendor = temporary("pdd-kit-lemmascript-vendor-");
     const copy = join(vendor, "LemmaScript");
     await mkdir(join(copy, ".lake"), { recursive: true });
-    execFileSync("tar", ["-x", "-C", copy], { input: execFileSync("git", ["-C", checkout!, "archive", "HEAD"], { maxBuffer: 1 << 30 }) });
-    await symlink(join(checkout!, ".lake", "packages"), join(copy, ".lake", "packages"));
-    execFileSync("cp", ["-a", join(dirname(checkout!), "velvet"), join(vendor, "velvet")]);
-    for (const args of [["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "pin"]]) execFileSync("git", ["-C", copy, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args]);
-    const commit = execFileSync("git", ["-C", copy, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const git = realProgram("git");
+    const archive = execProgramSync(git, ["-c", "core.autocrlf=false", "-C", checkout!, "archive", "HEAD"], { maxBuffer: 1 << 30 });
+    execProgramSync(realProgram("tar"), ["-xf", "-"], { cwd: copy, input: archive });
+    await symlink(join(checkout!, ".lake", "packages"), join(copy, ".lake", "packages"), "junction");
+    await cp(join(dirname(checkout!), "velvet"), join(vendor, "velvet"), { recursive: true, preserveTimestamps: true });
+    for (const args of [["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "pin"]]) execProgramSync(git, ["-C", copy, "-c", "core.autocrlf=false", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args]);
+    const commit = execProgramSync(git, ["-C", copy, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     // The copy is a checkout already, so the lines clone nothing: the repository they name is LemmaScript's own.
-    execFileSync("/bin/sh", ["-c", ["set -eu", ...lemmascriptCheckoutLines(".", { repository: lemmascriptToolSource.repository, commit })].join("\n")], { cwd: vendor });
+    execProgramSync(realProgram("sh"), ["-c", ["set -eu", ...lemmascriptCheckoutLines(".", { repository: lemmascriptToolSource.repository, commit })].join("\n")], { cwd: vendor });
     return copy;
 }
 
@@ -1952,7 +2070,7 @@ test("real LemmaScript: a unit named clamp.ts, like one of LemmaScript's example
         await writeFile(join(cwd, "src", "clamp.proof.lean"), proof("clamp", "velvet_vcgen [clamp] with finish"));
         for (const mode of ["check", "prove"] as const) {
             const command = ls.commands[mode](clampUnit);
-            const run = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+            const run = await runRealCommand(command, cwd);
             assert.equal(run.code, 0, `${mode}: ${run.out}`);
             assert.doesNotMatch(run.out, /could not disambiguate/);
         }
@@ -1970,7 +2088,7 @@ test("real LemmaScript: an await stays a trusted boundary with lsc's own message
             await writeFile(join(cwd, "src", "pddwait.ts"), "export async function wait(x: number): Promise<number> {\n  return await Promise.resolve(x);\n}\n");
             const awaited = await resolveBackend(unit({ name: "Wait", source: "src/pddwait.ts::wait", files: ["src/pddwait.ts"] }), {}, undefined, signal());
             assert.equal(awaited.backend, null);
-            assert.match(awaited.why, /lemmascript refused it: src\/pddwait\.ts: lsc extract .*pddwait\.ts failed: Unsupported expression: await Promise\.resolve\(x\)/);
+            assert.ok(awaited.why.includes(`lemmascript refused it: src/pddwait.ts: lsc extract ${resolve("src", "pddwait.ts")} failed: Unsupported expression: await Promise.resolve(x)`), awaited.why);
 
             const lateUnit = unit({ name: "late", source: "src/pddlate.ts::late", files: ["src/pddlate.ts"] });
             const refused = await resolveBackend(lateUnit, {}, undefined, signal());
@@ -1978,15 +2096,15 @@ test("real LemmaScript: an await stays a trusted boundary with lsc's own message
             assert.match(refused.why, /a closure captures `n`, a `let` variable declared on line 3/);
 
             // lsc accepts it, and the false postcondition builds: node returns 6.
-            execFileSync("lsc", ["gen", "--backend=lean", "src/pddlate.ts"], { cwd, stdio: "pipe", timeout: 120_000 });
+            execProgramSync(thisNode, [lscEntry(), "gen", "--backend=lean", "src/pddlate.ts"], { cwd, stdio: "pipe", timeout: 120_000 });
             await writeFile(join(cwd, "src", "pddlate.proof.lean"), proof("pddlate", "velvet_vcgen [late] with finish").replace("prove_correct clamp", "prove_correct late"));
             const command = ls.commands.prove(lateUnit);
             // The build proves it; prove's trust gate runs the soundness checks too and refuses it.
-            const gated = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+            const gated = await runRealCommand(command, cwd);
             assert.equal(gated.code, 1, gated.out);
             assert.match(gated.out, /Build completed successfully/);
             assert.match(gated.out, /^UNSOUND {4}src\/pddlate\.ts:4 {2}closure: a closure captures `n`, a `let` variable declared on line 3/m);
-            assert.equal(execFileSync("node", ["-e", "function late(){ let n = 1; const f = (x) => x + n; n = 5; return f(1); } console.log(late())"], { encoding: "utf8" }).trim(), "6");
+            assert.equal(execProgramSync(thisNode, ["-e", "function late(){ let n = 1; const f = (x) => x + n; n = 5; return f(1); } console.log(late())"], { encoding: "utf8" }).trim(), "6");
             const out: string[] = [];
             assert.equal(await runTool("lemmascript", "report", ["src/pddlate.ts"], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0);
             assert.match(out.join(""), /CLOSURE src\/pddlate\.ts:4: a closure captures `n`, a `let` variable declared on line 3/);
@@ -2008,13 +2126,13 @@ test("real LemmaScript: an early return inside a loop no longer proves a false e
     const cwd = await fixture(["pddhoist.def", "pddhoist.proof"], files);
     try {
         await inProject(cwd, async () => {
-            const generated = await execFileAsync("lsc", ["gen", "--backend=lean", "src/pddhoist.ts"], { cwd, timeout: 120_000 });
+            const generated = await realLsc(["gen", "--backend=lean", "src/pddhoist.ts"], cwd);
             assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, "lsc accepts counted");
             assert.doesNotMatch(await readFile(join(cwd, "src", "pddhoist.def.lean"), "utf8"), /let mut _loopRet := x/, "the code after the loop isn't read before it");
             await writeFile(join(cwd, "src", "pddhoist.proof.lean"), "import «pddhoist.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct counted by\n  velvet_vcgen [counted] with (expose_names; try finish)\n");
-            await assert.rejects(execFileAsync("lake", ["build", "+«pddhoist.proof»"], { cwd, env: process.env, timeout: 1_500_000 }), "counted's false ensures no longer proves");
-            assert.equal(execFileSync("node", ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=module", "-e", "import { counted } from \"./src/pddhoist.ts\"; console.log(counted(5));"], { cwd, encoding: "utf8" }).trim(), "5");
-            await assert.rejects(execFileAsync("lsc", ["gen", "--backend=lean", "src/pddpower.ts"], { cwd, timeout: 120_000 }), /Unsupported Lean binary operator: \^/, "lsc refuses ^, which 0.6.6 read as a power: node gives 1 for 3 ^ 2");
+            await assert.rejects(lakeBuild("+«pddhoist.proof»", cwd), { code: 1, stdout: /error: .*pddhoist\.proof\.lean:\d+:\d+:/ }, "counted's false ensures no longer proves");
+            assert.equal(execProgramSync(thisNode, ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=module", "-e", "import { counted } from \"./src/pddhoist.ts\"; console.log(counted(5));"], { cwd, encoding: "utf8" }).trim(), "5");
+            await assert.rejects(realLsc(["gen", "--backend=lean", "src/pddpower.ts"], cwd), /Unsupported Lean binary operator: \^/, "lsc refuses ^, which 0.6.6 read as a power: node gives 1 for 3 ^ 2");
             const power = await lemmascript.supports(unit({ name: "power", source: "src/pddpower.ts::power", files: ["src/pddpower.ts"] }), signal());
             assert.ok(!power.ok);
             assert.match(power.reasons.join("\n"), /Unsupported Lean binary operator: \^/);
@@ -2037,15 +2155,15 @@ test("real LemmaScript: a default parameter that isn't a literal keeps the unit 
             assert.match(refused.why, /size's parameter n defaults to `a\.push\(9\)`/);
 
             // lsc accepts it, and the postcondition builds, though node returns 2 for size([7]).
-            execFileSync("lsc", ["gen", "--backend=lean", "src/pddsize.ts"], { cwd, stdio: "pipe", timeout: 120_000 });
+            execProgramSync(thisNode, [lscEntry(), "gen", "--backend=lean", "src/pddsize.ts"], { cwd, stdio: "pipe", timeout: 120_000 });
             await writeFile(join(cwd, "src", "pddsize.proof.lean"), proof("pddsize", "velvet_vcgen [size] with (expose_names; try finish)\n  all_goals (simp_all [Pure.size])").replace("prove_correct clamp", "prove_correct size"));
             const command = ls.commands.prove(sizeUnit);
             // The build proves it; prove's trust gate runs the soundness checks too and refuses it.
-            const gated = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+            const gated = await runRealCommand(command, cwd);
             assert.equal(gated.code, 1, gated.out);
             assert.match(gated.out, /Build completed successfully/);
             assert.match(gated.out, /^UNSOUND {4}src\/pddsize\.ts:3 {2}default: size's parameter n defaults to `a\.push\(9\)`/m);
-            assert.equal(execFileSync("node", ["-e", "function size(a, n = a.push(9)) { return a.length; } console.log(size([7]))"], { encoding: "utf8" }).trim(), "2");
+            assert.equal(execProgramSync(thisNode, ["-e", "function size(a, n = a.push(9)) { return a.length; } console.log(size([7]))"], { encoding: "utf8" }).trim(), "2");
         });
     } finally {
         await rm(cwd, { recursive: true, force: true });
@@ -2070,7 +2188,7 @@ test("real LemmaScript: module-scope state keeps the unit off LemmaScript, becau
                 const resolved = await resolveBackend(unit({ name: file, source: `src/${file}.ts::f`, files: [`src/${file}.ts`] }), {}, undefined, signal());
                 assert.equal(resolved.backend, null, `module-scope state keeps ${file} off LemmaScript`);
                 assert.match(resolved.why, /mentions `\w+`, (?:a module-scope|imported on line).*lsc models module-scope state as fixed/, file);
-                const generated = await execFileAsync("lsc", ["gen", "--backend=lean", `src/${file}.ts`], { cwd, timeout: 120_000 });
+                const generated = await realLsc(["gen", "--backend=lean", `src/${file}.ts`], cwd);
                 assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, `lsc accepts ${file} without a word`);
             }
 
@@ -2078,11 +2196,11 @@ test("real LemmaScript: module-scope state keeps the unit off LemmaScript, becau
             await writeFile(join(cwd, "src", "pddlog.proof.lean"), "import «pddlog.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct push1 by\n  velvet_vcgen [push1] with finish\n\nprove_correct record by\n  velvet_vcgen [record]\n  all_goals simp_all [log]\n");
             const command = ls.commands.prove(unit({ name: "record", source: "src/pddlog.ts::record", files: ["src/pddlog.ts"] }));
             // The build proves it; prove's trust gate runs the soundness checks too and refuses it.
-            const gated = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+            const gated = await runRealCommand(command, cwd);
             assert.equal(gated.code, 1, gated.out);
             assert.match(gated.out, /Build completed successfully/);
             assert.match(gated.out, /^UNSOUND {4}src\/pddlog\.ts:5 {2}module state: `record` mentions `log`, a module-scope `const` declared on line 1/m);
-            assert.equal(execFileSync("node", ["-e", "const log = []; function push1(a, n) { a.push(n); } function record(n) { push1(log, n); return log.length; } console.log(record(7))"], { encoding: "utf8" }).trim(), "1");
+            assert.equal(execProgramSync(thisNode, ["-e", "const log = []; function push1(a, n) { a.push(n); } function record(n) { push1(log, n); return log.length; } console.log(record(7))"], { encoding: "utf8" }).trim(), "1");
         });
     } finally {
         await rm(cwd, { recursive: true, force: true });
@@ -2169,11 +2287,11 @@ test("real LemmaScript: a field two variants of a union carry, read without narr
 
             // lsc accepts label. lsc 0.6.6's Lean read name from circle alone, and this false postcondition proved; the
             // pinned lsc's Lean reads it from either variant, so it no longer proves. The check still refuses the read.
-            const generated = await execFileAsync("lsc", ["gen", "--backend=lean", "src/pddlabel.ts"], { cwd, timeout: 120_000 });
+            const generated = await realLsc(["gen", "--backend=lean", "src/pddlabel.ts"], cwd);
             assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, "lsc accepts label without a word");
             await writeFile(join(cwd, "src", "pddlabel.proof.lean"), "import «pddlabel.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct label by\n  velvet_vcgen [label] with (expose_names; try finish)\n  all_goals (cases s <;> simp_all [Pure.label])\n");
-            await assert.rejects(execFileAsync("lake", ["build", "+«pddlabel.proof»"], { cwd, env: process.env, timeout: 1_500_000 }), "the false postcondition no longer proves");
-            assert.equal(execFileSync("node", ["-e", "function label(s) { return s.name; } console.log(label({ kind: \"square\", name: \"x\", side: 1 }))"], { encoding: "utf8" }).trim(), "x");
+            await assert.rejects(lakeBuild("+«pddlabel.proof»", cwd), { code: 1, stdout: /error: .*pddlabel\.proof\.lean:\d+:\d+:/ }, "the false postcondition no longer proves");
+            assert.equal(execProgramSync(thisNode, ["-e", "function label(s) { return s.name; } console.log(label({ kind: \"square\", name: \"x\", side: 1 }))"], { encoding: "utf8" }).trim(), "x");
         });
     } finally {
         await rm(cwd, { recursive: true, force: true });
@@ -2200,7 +2318,7 @@ test("real LemmaScript: a change to an array or object through a parameter, an a
     };
     const proved = async (module: string, names: readonly string[]) => {
         await writeFile(join(cwd, "src", `${module}.proof.lean`), `import «${module}.def»\n\nset_option velvet.semantics.termination "total"\n${names.map(name => `\nprove_correct ${name} by\n  velvet_vcgen [${name}] with (expose_names; try finish)\n  all_goals (simp_all)\n`).join("")}`);
-        const built = await execFileAsync("lake", ["build", `+«${module}.proof»`], { cwd, env: process.env, timeout: 1_500_000 });
+        const built = await lakeBuild(`+«${module}.proof»`, cwd);
         assert.doesNotMatch(`${built.stdout}${built.stderr}`, /declaration uses .?sorry/, `${module}: the false postcondition proves outright`);
     };
     try {
@@ -2211,7 +2329,7 @@ test("real LemmaScript: a change to an array or object through a parameter, an a
             assert.match(await reasons("aliased", "pddalias"), /^src\/pddalias\.ts line 4: `aliased` changes b, a parameter, with `b\.push\(1\)`/m);
             // lsc refuses the write through q, an alias of p, itself now; the change check refuses it on its own too.
             assert.match(await reasons("moved", "pddfield"), /^lsc gen --backend=lean refuses src\/pddfield\.ts: Live-alias mutation in `moved`/m);
-            const field = JSON.parse((await execFileAsync("lsc", ["extract", "src/pddfield.ts"], { cwd })).stdout) as { functions: { name: string; line: number }[] };
+            const field = JSON.parse((await realLsc(["extract", "src/pddfield.ts"], cwd)).stdout) as { functions: { name: string; line: number }[] };
             assert.match(changeProblems(join(cwd, "src", "pddfield.ts"), new Map([[join(cwd, "src", "pddfield.ts"), field.functions]]), new Set()).map(problem => `${problem.line} ${problem.detail}`).join("\n"), /^7 `moved` changes q, which another name may also hold, with `q\.x = q\.x \+ 1`/m);
             const out: string[] = [];
             await runTool("lemmascript", "report", ["src/pddrebind.ts"], { out: text => out.push(text), err: text => out.push(text) }, signal());
@@ -2219,12 +2337,12 @@ test("real LemmaScript: a change to an array or object through a parameter, an a
 
             // lsc accepts the others without a word, the false postconditions prove, and node falsifies them.
             for (const file of ["pddrebind", "pddpush", "pddalias"]) {
-                const generated = await execFileAsync("lsc", ["gen", "--backend=lean", `src/${file}.ts`], { cwd, timeout: 120_000 });
+                const generated = await realLsc(["gen", "--backend=lean", `src/${file}.ts`], cwd);
                 assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, `lsc accepts ${file} without a word`);
             }
             await proved("pddrebind", ["sameName"]);
             await proved("pddpush", ["add", "grew"]);
-            const run = (script: string) => execFileSync("node", ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=module", "-e", script], { cwd, encoding: "utf8" }).trim();
+            const run = (script: string) => execProgramSync(thisNode, ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=module", "-e", script], { cwd, encoding: "utf8" }).trim();
             assert.equal(run("import { sameName } from \"./src/pddrebind.ts\"; const xs = [{ kind: \"square\", side: 1, name: \"a\" }]; console.log(sameName(xs, xs, { kind: \"square\", side: 1, name: \"b\" }));"), "false");
             assert.equal(run("import { grew } from \"./src/pddpush.ts\"; console.log(grew([1]));"), "1");
             assert.equal(run("import { aliased } from \"./src/pddalias.ts\"; const a = [1]; console.log(aliased(a, a));"), "1");
@@ -2256,17 +2374,18 @@ test("real LemmaScript: a generic or cast value handed to a library call, an int
                 "pddselfforof.ts": ["selfForOf", /^src\/pddselfforof\.ts line 3: `selfForOf` changes out, which another name may also hold, with `out\[0\]`/m],
             };
             for (const [file, [name, refusal]] of Object.entries(expected)) {
-                const generated = await execFileAsync("lsc", ["gen", "--backend=lean", `src/${file}`], { cwd, timeout: 120_000 });
+                const generated = await realLsc(["gen", "--backend=lean", `src/${file}`], cwd);
                 assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, `lsc accepts ${file} without a word`);
                 const support = await lemmascript.supports(unit({ name, source: `src/${file}::${name}`, files: [`src/${file}`] }), signal());
                 assert.ok(!support.ok, file);
                 assert.match(support.reasons.join("\n"), refusal, file);
             }
-            // A decoy node in a folder a relative PATH entry names, which would leave a mark if run.
             await mkdir(join(cwd, "decoy"));
-            await writeFile(join(cwd, "decoy", "node"), `#!/bin/sh\ntouch ${JSON.stringify(join(cwd, "ran"))}\nexit 1\n`, { mode: 0o755 });
+            await writeFile(join(cwd, "decoy", "node"), "#!/bin/sh\ntouch ran\nexit 1\n", { mode: 0o755 });
+            if (process.platform === "win32") await writeFile(join(cwd, "decoy", "node.exe"), "not an executable");
             process.env.PATH = `decoy${delimiter}${path}`;
             const version = await runLsc(["version"], cwd, signal(), 60_000);
+            assert.ok(version.ok, version.why);
             assert.equal(version.stdout.trim(), lscPin.version, version.why);
             assert.equal(existsSync(join(cwd, "ran")), false, "lsc's #!/usr/bin/env node found no decoy");
         });
@@ -2302,19 +2421,19 @@ test("real LemmaScript: a change used as a value, in an initializer, an argument
                 assert.ok(!support.ok, file);
                 const refusal = lscRefuses[name];
                 if (refusal !== undefined) {
-                    await assert.rejects(execFileAsync("lsc", ["gen", "--backend=lean", file], { cwd, timeout: 120_000 }), refusal, file);
+                    await assert.rejects(realLsc(["gen", "--backend=lean", file], cwd), refusal, file);
                     continue;
                 }
-                const generated = await execFileAsync("lsc", ["gen", "--backend=lean", file], { cwd, timeout: 120_000 });
+                const generated = await realLsc(["gen", "--backend=lean", file], cwd);
                 assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, `lsc accepts ${file} without a word`);
                 assert.match(support.reasons.join("\n").replace(/^src\/pddvp\w+\.ts line (\d+): /gm, "$1 "), said, file);
             }
             // The initializer's push: lsc writes `let size := Array.push out 1` and out keeps one element, so 1 proves, and node returns 2.
             assert.match(await readFile(join(cwd, "src", "pddvpinit.types.lean"), "utf8"), /let size := Array\.push out 1\n {2}out\.size/);
             await writeFile(join(cwd, "src", "pddvpinit.proof.lean"), "import «pddvpinit.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct vp by\n  velvet_vcgen [vp] with (expose_names; try finish)\n  all_goals (simp_all [Pure.vp])\n");
-            const built = await execFileAsync("lake", ["build", "+«pddvpinit.proof»"], { cwd, env: process.env, timeout: 1_500_000 });
+            const built = await lakeBuild("+«pddvpinit.proof»", cwd);
             assert.doesNotMatch(`${built.stdout}${built.stderr}`, /declaration uses .?sorry/, "the false postcondition proves outright");
-            assert.equal(execFileSync("node", ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=module", "-e", "import { vp } from \"./src/pddvpinit.ts\"; console.log(vp());"], { cwd, encoding: "utf8" }).trim(), "2");
+            assert.equal(execProgramSync(thisNode, ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=module", "-e", "import { vp } from \"./src/pddvpinit.ts\"; console.log(vp());"], { cwd, encoding: "utf8" }).trim(), "2");
         });
     } finally {
         await rm(cwd, { recursive: true, force: true });
@@ -2342,13 +2461,13 @@ test("real LemmaScript: a for loop's own array, a destructuring that writes a pa
     try {
         await inProject(cwd, async () => {
             for (const file of Object.keys(files).filter(file => file !== "pddforinit.ts")) {
-                const generated = await execFileAsync("lsc", ["gen", "--backend=lean", `src/${file}`], { cwd, timeout: 120_000 });
+                const generated = await realLsc(["gen", "--backend=lean", `src/${file}`], cwd);
                 assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, `lsc accepts ${file} without a word`);
             }
             // lsc 0.6.6 accepted the for loop's push through saved's alias, and its false postcondition proved while node
             // returned 1; the pinned lsc refuses the alias itself, and the change check refuses the push on its own too.
             assert.match(await reasons("forInit", ["src/pddforinit.ts"]), /^lsc gen --backend=lean refuses src\/pddforinit\.ts: Live-alias mutation in `forInit`/m);
-            const forInit = JSON.parse((await execFileAsync("lsc", ["extract", "src/pddforinit.ts"], { cwd })).stdout) as { functions: { name: string; line: number }[] };
+            const forInit = JSON.parse((await realLsc(["extract", "src/pddforinit.ts"], cwd)).stdout) as { functions: { name: string; line: number }[] };
             assert.match(changeProblems(join(cwd, "src", "pddforinit.ts"), new Map([[join(cwd, "src", "pddforinit.ts"), forInit.functions]]), new Set()).map(problem => `${problem.line} ${problem.detail}`).join("\n"), /^9 `forInit` changes out, which another name may also hold, with `out\.push\(i\)`/m);
             assert.match(await reasons("mixed", ["src/pdddestruct.ts"]), /^src\/pdddestruct\.ts line 6: `mixed` changes b, a parameter, with `\[out\[0\], b\[0\]\] = \[1, before \+ 1\]`/m);
             const callbacks = await reasons("callAny", ["src/pddcallback.ts"]);
@@ -2356,7 +2475,7 @@ test("real LemmaScript: a for loop's own array, a destructuring that writes a pa
             assert.match(callbacks, /^src\/pddcallback\.ts line 6: `callFunc` hands `fn as any` to `xs\.map\(fn as any\)`, a value that may be a function pdd-kit can't read/m);
             // The module-state check refuses the namespace first; the change check refuses the call on its own too.
             assert.match(await reasons("main", ["src/pddnsmain.ts", "src/pddnshelper.ts"]), /^src\/pddnsmain\.ts line 4: `main` mentions `N`, imported on line 1 from `\.\/pddnshelper`, which src\/pddnshelper\.ts declares as a namespace/m);
-            const lines = async (file: string) => JSON.parse((await execFileAsync("lsc", ["extract", file], { cwd })).stdout) as { functions: { name: string; line: number }[]; externs: { qualified: string }[] };
+            const lines = async (file: string) => JSON.parse((await realLsc(["extract", file], cwd)).stdout) as { functions: { name: string; line: number }[]; externs: { qualified: string }[] };
             const [main, helper] = [await lines("src/pddnsmain.ts"), await lines("src/pddnshelper.ts")];
             assert.deepEqual(main.externs.map(entry => entry.qualified), ["N.sneak"], "lsc reports the namespace function it calls as an extern, with no //@ extern behind it");
             const calls = changeProblems(join(cwd, "src", "pddnsmain.ts"), new Map([[join(cwd, "src", "pddnsmain.ts"), main.functions], [join(cwd, "src", "pddnshelper.ts"), helper.functions]]), new Set(main.externs.map(entry => entry.qualified)));
@@ -2364,7 +2483,7 @@ test("real LemmaScript: a for loop's own array, a destructuring that writes a pa
             // lsc extracts nothing from the namespace and calls it as an opaque function, so main's Lean never sees the push.
             assert.deepEqual(helper.functions, []);
             assert.match(await readFile(join(cwd, "src", "pddnsmain.types.lean"), "utf8"), /opaque N_sneak \(xs : Array Int\) : Int/);
-            assert.equal(execFileSync("node", ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=module", "-e", "import { forInit } from \"./src/pddforinit.ts\"; console.log(forInit());"], { cwd, encoding: "utf8" }).trim(), "1");
+            assert.equal(execProgramSync(thisNode, ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=module", "-e", "import { forInit } from \"./src/pddforinit.ts\"; console.log(forInit());"], { cwd, encoding: "utf8" }).trim(), "1");
         });
     } finally {
         await rm(cwd, { recursive: true, force: true });
@@ -2383,7 +2502,7 @@ test("real LemmaScript: a node:test callback on the line of a function lsc extra
     try {
         await inProject(cwd, async () => {
             for (const file of ["pddsameline.test.ts", "pddslice.ts"]) {
-                const generated = await execFileAsync("lsc", ["gen", "--backend=lean", `src/${file}`], { cwd, timeout: 120_000 });
+                const generated = await realLsc(["gen", "--backend=lean", `src/${file}`], cwd);
                 assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, `lsc accepts ${file} without a word`);
             }
             const sameLine = await lemmascript.supports(unit({ name: "value", source: "src/pddsameline.test.ts::value", files: ["src/pddsameline.test.ts"] }), signal());
@@ -2391,7 +2510,7 @@ test("real LemmaScript: a node:test callback on the line of a function lsc extra
             const slice = await lemmascript.supports(unit({ name: "head", source: "src/pddslice.ts::head", files: ["src/pddslice.ts"] }), signal());
             assert.ok(slice.ok, JSON.stringify(slice));
             // lsc names the //@ verify callback itself, so every function on its line is read, and the push is refused.
-            const handler = JSON.parse((await execFileAsync("lsc", ["extract", "src/pddhandler.ts"], { cwd })).stdout) as { functions: { name: string; line: number }[] };
+            const handler = JSON.parse((await realLsc(["extract", "src/pddhandler.ts"], cwd)).stdout) as { functions: { name: string; line: number }[] };
             assert.deepEqual(handler.functions.map(entry => `${entry.name}@${entry.line}`), ["get_x@2"]);
             const refused = changeProblems(join(cwd, "src", "pddhandler.ts"), new Map([[join(cwd, "src", "pddhandler.ts"), handler.functions]]), new Set());
             assert.match(refused.map(problem => `${problem.line} ${problem.detail}`).join("\n"), /^4 `a function` changes xs, a parameter, with `xs\.push\(1\)`/m);
@@ -2422,7 +2541,7 @@ test("real LemmaScript: a getter, a property defined at module scope, a proxy in
     try {
         await inProject(cwd, async () => {
             for (const file of Object.keys(files)) {
-                const generated = await execFileAsync("lsc", ["gen", "--backend=lean", `src/${file}`], { cwd, timeout: 120_000 });
+                const generated = await realLsc(["gen", "--backend=lean", `src/${file}`], cwd);
                 assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, `lsc accepts ${file} without a word`);
             }
             const reasons = async (name: string, unitFiles: readonly string[]) => {
@@ -2436,12 +2555,12 @@ test("real LemmaScript: a getter, a property defined at module scope, a proxy in
             const key = await reasons("same", ["src/pddkey.ts"]);
             assert.match(key, /^src\/pddkey\.ts line 11: reads `xs\[i\]` with a key computed at run time/m);
             assert.match(key, /^src\/pddkey\.ts line 17: calls `at\(\[\], keys\[0\]!\)`, giving a parameter the function reads an element with a value that isn't a number by how it is built/m);
-            assert.equal(execFileSync("node", ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=module", "-e", "import { same, box } from \"./src/pddkey.ts\"; console.log(same(box));"], { cwd, encoding: "utf8" }).trim(), "false", "the key reads __defineGetter__, and node returns false for the unit's own box");
+            assert.equal(execProgramSync(thisNode, ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=module", "-e", "import { same, box } from \"./src/pddkey.ts\"; console.log(same(box));"], { cwd, encoding: "utf8" }).trim(), "false", "the key reads __defineGetter__, and node returns false for the unit's own box");
             // same's postcondition proves, and node returns false for the unit's own odd.
             await writeFile(join(cwd, "src", "pddsame.proof.lean"), "import «pddsame.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct same by\n  velvet_vcgen [same] with (expose_names; try finish)\n  all_goals (simp_all [Pure.same])\n");
-            const built = await execFileAsync("lake", ["build", "+«pddsame.proof»"], { cwd, env: process.env, timeout: 1_500_000 });
+            const built = await lakeBuild("+«pddsame.proof»", cwd);
             assert.doesNotMatch(`${built.stdout}${built.stderr}`, /declaration uses .?sorry/, "the postcondition proves outright");
-            assert.equal(execFileSync("node", ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=module", "-e", "import { same, odd } from \"./src/pddsame.ts\"; console.log(same(odd));"], { cwd, encoding: "utf8" }).trim(), "false");
+            assert.equal(execProgramSync(thisNode, ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=module", "-e", "import { same, odd } from \"./src/pddsame.ts\"; console.log(same(odd));"], { cwd, encoding: "utf8" }).trim(), "false");
         });
     } finally {
         await rm(cwd, { recursive: true, force: true });
@@ -2466,7 +2585,7 @@ test("real LemmaScript: an imported helper is an opaque function whose contract 
             const unproved = await resolveBackend(step(["src/pddreducer.ts"]), {}, undefined, signal());
             assert.equal(unproved.backend, null, "the helper's contract would be an axiom nothing in the unit proves");
             assert.match(unproved.why, /whose `clampCount` in src\/pddhelpers\.ts carries a `\/\/@` contract, which lsc turns into an axiom/);
-            await execFileAsync("lsc", ["gen", "--backend=lean", "src/pddreducer.ts"], { cwd, timeout: 120_000 });
+            await realLsc(["gen", "--backend=lean", "src/pddreducer.ts"], cwd);
             const types = await readFile(join(cwd, "src", "pddreducer.types.lean"), "utf8");
             assert.match(types, /opaque clampCount \(n : Int\) : Int/);
             assert.match(types, /axiom clampCount_spec \(n : Int\) : \(clampCount n ≥ 0\)/);
@@ -2475,21 +2594,51 @@ test("real LemmaScript: an imported helper is an opaque function whose contract 
             const refused = await resolveBackend(diffUnit, {}, undefined, signal());
             assert.equal(refused.backend, null, "a helper with state keeps the unit off LemmaScript");
             assert.match(refused.why, /`diff` mentions `next`, imported on line 1 from `\.\/pddcounter`, whose `next` in src\/pddcounter\.ts isn't a function of its arguments alone/);
-            const generated = await execFileAsync("lsc", ["gen", "--backend=lean", "src/pdddiff.ts"], { cwd, timeout: 120_000 });
+            const generated = await realLsc(["gen", "--backend=lean", "src/pdddiff.ts"], cwd);
             assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, "lsc accepts it without a word");
             // The Lean builds and the false postcondition proves, node returns -1, and prove's trust gate says why: the
             // import is lsc's opaque next, taken as deterministic and pure, and nothing vouches for it.
             await writeFile(join(cwd, "src", "pdddiff.proof.lean"), "import «pdddiff.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct diff by\n  velvet_vcgen [diff]\n  all_goals (simp_all [Pure.diff]; try grind)\n");
             const command = ls.commands.prove(diffUnit);
-            const proved = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+            const proved = await runRealCommand(command, cwd);
             assert.equal(proved.code, 1, proved.out);
             assert.match(proved.out, /^proven {5}diff {2}src\/pdddiff\.ts {2}«pdddiff\.proof» proves diff\.spec/m, "the false postcondition proves");
             assert.match(proved.out, /^MISSING {4}imported next, which no file this gate checks proves \(lsc's opaque next, with no contract; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/pdddiff\.ts:1 /m);
-            assert.equal(execFileSync("node", ["-e", "let counter = 0; function next() { counter = counter + 1; return counter; } function diff() { const a = next(); const b = next(); return a - b; } console.log(diff())"], { encoding: "utf8" }).trim(), "-1");
+            assert.equal(execProgramSync(thisNode, ["-e", "let counter = 0; function next() { counter = counter + 1; return counter; } function diff() { const a = next(); const b = next(); return a - b; } console.log(diff())"], { encoding: "utf8" }).trim(), "-1");
         });
     } finally {
         await rm(cwd, { recursive: true, force: true });
     }
+});
+
+test("the CI backend check reuses the pinned npm bootstrap without a native module, but never an archive or a changed lockfile", async () => {
+    const cwd = temporary("pdd-kit-lsc-ci-");
+    await writeFile(join(cwd, "clamp.ts"), clampSource);
+    await writeFile(join(cwd, "lsc-fake.json"), JSON.stringify({ files: { "clamp.ts": { report: clampReport, gen: { "clamp.def.lean": clampDefinition } } } }));
+    const tools = temporary("pdd-kit-lsc-bootstrap-");
+    await fakeLscPackage(tools, `import(${JSON.stringify(new URL("./fixtures/lemmascript/lsc.mjs", import.meta.url).href)});`);
+    const home = join(tools, "lemmascript", lscPin.version);
+    const check = () => spawnProgramSync(thisNode, ["--no-addons", join(repoRoot, "bin/pdd-kit.mjs"), "tool", "backend", "--backend", "lemmascript", "--name", "clamp", "clamp.ts"], {
+        cwd, encoding: "utf8", env: { ...process.env, PDD_KIT_TOOLS_HOME: tools, ATOMIC_OFFLINE: "1" },
+    });
+    const bootstrapped = check();
+    assert.equal(bootstrapped.status, 0, bootstrapped.stderr);
+    assert.match(bootstrapped.stdout, /lemmascript, in place/);
+    const refused = () => {
+        const result = check();
+        assert.equal(result.status, 1, result.stdout);
+        assert.match(result.stderr, /lemmascript .*isn't installed/);
+    };
+    for (const record of ["pdd-kit-build.json", "PDD-KIT-BUILD.part42.JSON"]) {
+        await writeFile(join(home, record), "{}");
+        refused();
+        await rm(join(home, record));
+    }
+    await mkdir(join(tools, ".git"));
+    refused();
+    await rm(join(tools, ".git"), { recursive: true });
+    await writeFile(join(home, "package-lock.json"), "{}");
+    refused();
 });
 
 test("the lsc asked is only the pinned package in pdd-kit's tools folder: an lsc on PATH, even the pinned version, is never asked, the package is installed instead, and an offline session stops on it", { skip: skipWithoutShell }, async () => {
@@ -2586,7 +2735,7 @@ test("lsc installs from the pinned lockfile: lemmascript at the pin and every pa
     } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test("on Windows, pdd-kit installs the pinned lsc itself with no Git Bash on PATH, and runs it", { skip: process.platform !== "win32" || !process.env.CI ? "it downloads lemmascript from npm, on Windows CI only" : false, timeout: 600_000 }, async () => {
+test("on Windows, the internal bootstrap installs the pinned lsc with no Git Bash on PATH, and runs it", { skip: process.platform !== "win32" || !process.env.CI ? "it downloads lemmascript from npm, on Windows CI only" : false, timeout: 600_000 }, async () => {
     const tools = temporary("pdd-kit-lsc-install-");
     const saved = { PATH: process.env.PATH, PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME, ATOMIC_OFFLINE: process.env.ATOMIC_OFFLINE, PI_OFFLINE: process.env.PI_OFFLINE };
     try {
@@ -2595,7 +2744,7 @@ test("on Windows, pdd-kit installs the pinned lsc itself with no Git Bash on PAT
         process.env.PDD_KIT_TOOLS_HOME = tools;
         delete process.env.ATOMIC_OFFLINE;
         delete process.env.PI_OFFLINE;
-        await pinnedLsc(AbortSignal.timeout(540_000));
+        await pinnedToolHome(lscTool, AbortSignal.timeout(540_000));
         const version = await runLsc(["version"], tools, AbortSignal.timeout(60_000));
         assert.equal(version.stdout.trim(), "0.6.19", version.why);
         assert.equal(lscPackage("0.6.19", join(tools, "lemmascript", "0.6.19")).entry, join(await realpath(tools), "lemmascript", "0.6.19", "node_modules", "lemmascript", "tools", "dist", "lsc.js"));
@@ -2928,7 +3077,7 @@ test("real LemmaScript: the trust gate takes a proof whose printed statement nam
     try {
         const prove = (name: string) => {
             const command = ls.commands.prove(unit({ name, source: `src/${name}.ts::${name}`, files: [`src/${name}.ts`] }));
-            return execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+            return runRealCommand(command, cwd);
         };
         const optionalProved = await prove("pddoptional");
         const generated = await readFile(join(cwd, "src", "pddoptional.def.lean"), "utf8");
@@ -2965,7 +3114,7 @@ test("real LemmaScript: prove ends with the trust gate, which passes an //@ exte
     try {
         const prove = (name: string) => {
             const command = ls.commands.prove(unit({ name, source: `src/${name}.ts::${name}`, files: [`src/${name}.ts`] }));
-            return execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+            return runRealCommand(command, cwd);
         };
         const trusted = await prove("pddtotal");
         assert.equal(trusted.code, 0, trusted.out);
@@ -3000,16 +3149,16 @@ test("real LemmaScript: a unit whose files name their Lean modules with //@ lean
         "pddnamedspots.proof.lean": "import «pddnamedspots.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct four by\n  velvet_vcgen [four] with (expose_names; try finish)\n  all_goals (simp only [Pure.four]; have := inc_spec 3; omega)\n",
     });
     try {
-        execFileSync("git", ["init", "-q", cwd]);
-        execFileSync("git", ["add", "-A"], { cwd });
-        const run = (command: { argv: readonly string[] }) => execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+        execProgramSync(realProgram("git"), ["init", "-q", cwd]);
+        execProgramSync(realProgram("git"), ["add", "-A"], { cwd });
+        const run = (command: Command) => runRealCommand(command, cwd);
         const proved = await run(ls.commands.prove(unit({ name: "pddnamed", source: "src/pddnamed.ts::inc", files: ["src/pddnamed.ts"] })));
         assert.equal(proved.code, 0, proved.out);
         assert.match(proved.out, /^proven {5}inc {2}src\/pddnamed\.ts {2}«pddrenamed\.proof» proves inc\.spec/m);
         assert.match(proved.out, /^proven {5}four {2}src\/pddnamed\.test\.ts {2}«pddnamedspots\.proof» proves four\.spec/m);
         assert.match(proved.out, /^refuted {4}five {2}src\/pddnamed\.test\.ts:13 /m);
         assert.match(proved.out, /\ntrust account: justified\n/);
-        execFileSync("git", ["add", "-A"], { cwd });
+        execProgramSync(realProgram("git"), ["add", "-A"], { cwd });
         for (const step of ls.ci.steps) {
             const ran = await run(step.run);
             assert.equal(ran.code, 0, `${step.name}: ${ran.out}`);
@@ -3030,13 +3179,10 @@ test("real LemmaScript: mutate's check step kills a spec mutant that loosens the
         "pddat.proof.lean": "import «pddat.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct elementAt by\n  velvet_vcgen [elementAt] with (expose_names; try finish)\n  all_goals (simp_all [Pure.elementAt])\n",
     });
     try {
-        execFileSync("git", ["init", "-q", cwd]);
-        execFileSync("git", ["add", "-A"], { cwd });
+        execProgramSync(realProgram("git"), ["init", "-q", cwd]);
+        execProgramSync(realProgram("git"), ["add", "-A"], { cwd });
         const pddat = unit({ name: "pddat", source: "src/pddat.ts::elementAt", files: ["src/pddat.ts"] });
-        const line = () => {
-            const command = ls.commands.check(pddat);
-            return execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
-        };
+        const line = () => runRealCommand(ls.commands.check(pddat), cwd);
         const step = ls.commands.checkStep!(pddat)!;
         const stepEnv = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
         const untouched = await line();
@@ -3071,11 +3217,11 @@ test("real LemmaScript: the trust gate proves each refuted SPOT with its //@ ski
         "pddlimit.test.proof.lean": "import «pddlimit.test.def»\n\nset_option velvet.semantics.termination \"total\"\n\nopen Lean Elab Tactic in\nelab \"pdd_test_blow\" : tactic => do throwMaxRecDepthAt (← getRef)\n\nprove_correct spotTen by\n  velvet_vcgen [spotTen] with (expose_names; try finish)\n  all_goals (first | (simp only [Pure.spotTen] at *; grind) | pdd_test_blow)\n",
     });
     try {
-        execFileSync("git", ["init", "-q", cwd]);
-        execFileSync("git", ["add", "-A"], { cwd });
+        execProgramSync(realProgram("git"), ["init", "-q", cwd]);
+        execProgramSync(realProgram("git"), ["add", "-A"], { cwd });
         const prove = () => {
             const command = ls.commands.prove(unit({ name: "pddlimit", source: "src/pddlimit.ts::inLimit", files: ["src/pddlimit.ts"] }));
-            return execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+            return runRealCommand(command, cwd);
         };
         const scratchLeft = async () => (await readdir(join(cwd, "src"))).filter(name => name.includes("pdd-kit-refute"));
         const strict = await prove();
@@ -3121,13 +3267,10 @@ test("real LemmaScript: a .test.ts beside the unit that holds only refuted SPOTs
         "pddrefutes.test.ts": refutes,
     });
     try {
-        execFileSync("git", ["init", "-q", cwd]);
-        execFileSync("git", ["add", "-A"], { cwd });
+        execProgramSync(realProgram("git"), ["init", "-q", cwd]);
+        execProgramSync(realProgram("git"), ["add", "-A"], { cwd });
         const target = unit({ name: "pddrefutes", source: "src/pddrefutes.ts::inLimit", files: ["src/pddrefutes.ts"] });
-        const prove = () => {
-            const command = ls.commands.prove(target);
-            return execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
-        };
+        const prove = () => runRealCommand(ls.commands.prove(target), cwd);
         const strict = await prove();
         assert.equal(strict.code, 0, strict.out);
         assert.match(strict.out, /^refuted {4}refuteEleven {2}src\/pddrefutes\.test\.ts:6 {2}Lean doesn't prove it with its \/\/@ skip off, as it must$/m);
@@ -3163,10 +3306,10 @@ test("real LemmaScript: the refuted-SPOT check tries a SPOT's script under the o
         "pddlisted.test.proof.lean": "import «pddlisted.test.def»\n\nset_option velvet.semantics.termination \"total\"\n\nset_option synthInstance.maxSize 4096 in\nprove_correct spotListed by\n  velvet_vcgen [spotListed] with (expose_names)\n  decide\n",
     });
     try {
-        execFileSync("lsc", ["gen", "--backend=lean", "src/pddlisted.test.ts"], { cwd, stdio: "ignore", timeout: 300_000 });
-        execFileSync("lake", ["build"], { cwd, stdio: "ignore", timeout: 1_200_000 });
-        execFileSync("git", ["init", "-q", cwd]);
-        execFileSync("git", ["add", "-A"], { cwd });
+        execProgramSync(thisNode, [lscEntry(), "gen", "--backend=lean", "src/pddlisted.test.ts"], { cwd, stdio: "ignore", timeout: 300_000 });
+        await execReal(realProgram("lake"), ["build"], cwd, 1_200_000);
+        execProgramSync(realProgram("git"), ["init", "-q", cwd]);
+        execProgramSync(realProgram("git"), ["add", "-A"], { cwd });
         const account = () => lemmascriptTrust({ files: [join(cwd, "src", "pddlisted.test.ts")], root: cwd, auditProgram: leanAuditProgram });
         const twinHolds = await account();
         assert.match(twinHolds.text, /^NOT REFUTED refuteListed {2}src\/pddlisted\.test\.ts:10 {2}with its \/\/@ skip off, Lean proves it/m, twinHolds.text);
@@ -3188,9 +3331,9 @@ test("real LemmaScript: the refuted-SPOT check tries a SPOT's script under the o
 test("real LemmaScript: the trust gate builds a file's modules before Lean's audit reads them, so a proof broken or left open after a good build is refused, never audited from the .olean files that build left", { skip: real, timeout: 1_800_000 }, async () => {
     const cwd = await fixture(["pddstale.def", "pddstale.proof"], { "pddstale.ts": clamp });
     try {
-        execFileSync("lsc", ["gen", "--backend=lean", "src/pddstale.ts"], { cwd, stdio: "ignore", timeout: 300_000 });
+        execProgramSync(thisNode, [lscEntry(), "gen", "--backend=lean", "src/pddstale.ts"], { cwd, stdio: "ignore", timeout: 300_000 });
         await writeFile(join(cwd, "src", "pddstale.proof.lean"), proof("pddstale", "velvet_vcgen [clamp] with finish"));
-        execFileSync("lake", ["build"], { cwd, stdio: "ignore", timeout: 1_200_000 });
+        await execReal(realProgram("lake"), ["build"], cwd, 1_200_000);
         const account = () => lemmascriptTrust({ files: [join(cwd, "src", "pddstale.ts")], root: cwd, auditProgram: leanAuditProgram });
         const good = await account();
         assert.equal(good.ok, true, good.text);
@@ -3221,7 +3364,7 @@ test("real Lean: a refuted SPOT's attempt that runs out of Lean's limits has fai
             "    | pdd_kit_attempt (pdd_test_blow)", "    | pdd_kit_attempt (omega)", "    | pdd_kit_reach (first | done | fail \"MARKER\")", "",
             "#print axioms provedAfterBlow", ""];
         await writeFile(join(dir, "attempts.lean"), lines.join("\n"));
-        const out = await execFileAsync("lake", ["env", "lean", "--json", join(dir, "attempts.lean")], { cwd: checkout!, timeout: 300_000 }).then(result => result.stdout, (error: { stdout: string }) => error.stdout);
+        const out = await execReal(realProgram("lake"), ["env", "lean", "--json", join(dir, "attempts.lean")], checkout!, 300_000).then(result => result.stdout, (error: { stdout: string }) => error.stdout);
         const messages = out.split("\n").filter(line => line.startsWith("{")).map(line => JSON.parse(line) as { severity: string; pos: { line: number }; data: string });
         assert.deepEqual(messages.filter(message => message.severity === "error").map(message => [message.pos.line, message.data.split("\n")[0]]), [[lines.indexOf("    | pdd_kit_reach (first | done | fail \"MARKER\")") + 1, "MARKER"]], out);
         assert.ok(messages.some(message => message.severity === "information" && message.data.startsWith("'provedAfterBlow' depends on axioms")), out);
@@ -3244,7 +3387,7 @@ test("real Lean: an attempt that uses up the whole heartbeat budget has failed, 
             "set_option maxHeartbeats 50 in"];
         const lines = [...header, ...refuted.lines, "", "set_option maxHeartbeats 50 in", ...proved.lines, "", "#print axioms provedAfterBurn", ""];
         await writeFile(join(dir, "attempts.lean"), lines.join("\n"));
-        const out = await execFileAsync("lake", ["env", "lean", "--json", join(dir, "attempts.lean")], { cwd: checkout!, timeout: 300_000 }).then(result => result.stdout, (error: { stdout: string }) => error.stdout);
+        const out = await execReal(realProgram("lake"), ["env", "lean", "--json", join(dir, "attempts.lean")], checkout!, 300_000).then(result => result.stdout, (error: { stdout: string }) => error.stdout);
         const messages = out.split("\n").filter(line => line.startsWith("{")).map(line => JSON.parse(line) as { severity: string; pos: { line: number }; data: string });
         assert.deepEqual(messages.filter(message => message.severity === "error").map(message => [message.pos.line, message.data.split("\n")[0]]), [[header.length + refuted.marker.line, "MARKER"]], out);
         assert.ok(messages.some(message => message.severity === "information" && message.data.startsWith("'provedAfterBurn' depends on axioms") && !message.data.includes("sorryAx")), out);
@@ -3270,11 +3413,11 @@ test("real LemmaScript: an imported function no checked file proves needs its TR
         "pddspot.test.proof.lean": "import «pddspot.test.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct four by\n  velvet_vcgen [four] with (expose_names; try finish)\n  all_goals (simp only [Pure.four]; have := inc_spec 3; omega)\n",
     });
     try {
-        execFileSync("git", ["init", "-q", cwd]);
-        execFileSync("git", ["add", "-A"], { cwd });
+        execProgramSync(realProgram("git"), ["init", "-q", cwd]);
+        execProgramSync(realProgram("git"), ["add", "-A"], { cwd });
         const prove = (name: string) => {
             const command = ls.commands.prove(unit({ name, source: `src/${name}.ts::${name}`, files: [`src/${name}.ts`] }));
-            return execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+            return runRealCommand(command, cwd);
         };
         const opaque = await prove("pddctr");
         assert.equal(opaque.code, 1, opaque.out);
@@ -3298,7 +3441,7 @@ test("real LemmaScript: an imported function no checked file proves needs its TR
         assert.match(clean.out, /^refuted {4}five {2}src\/pddspot\.test\.ts:12 /m);
         await writeFile(join(cwd, "src", "app.tsx"), "import { five } from \"./pddspot.test\";\nexport const view = () => five();\n");
         await writeFile(join(cwd, "src", "barrel.ts"), "export { five } from \"./pddspot.test\";\n");
-        execFileSync("git", ["add", "-A"], { cwd });
+        execProgramSync(realProgram("git"), ["add", "-A"], { cwd });
         const leaked = await prove("pddspot");
         assert.equal(leaked.code, 1, leaked.out);
         assert.match(leaked.out, /^SKIP {7}src\/app\.tsx imports src\/pddspot\.test\.ts, which holds a refuted SPOT/m);

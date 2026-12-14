@@ -15,7 +15,6 @@
  * - failed: anything else, also installs that exit 0 while the ready check still fails.
  * Only failed fails the step. prove, refute and real-tests need ready; after refused they say so and pass.
  */
-import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, writeFile, appendFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -23,6 +22,15 @@ import { fileURLToPath } from "node:url";
 
 import { checkCommand, shellLine } from "../packages/core/src/backends/knowledge.ts";
 import { registry } from "../packages/core/src/backends/registry.ts";
+import { onPath, pinnedToolHome, toolsHome } from "../packages/core/src/backends/install.ts";
+import { shProgram } from "../packages/core/src/backends/sh.ts";
+import { elanToolchainFolder, leanToolchainPin } from "../packages/core/src/backends/lean-kit/pins.ts";
+import { palcsPin } from "../packages/core/src/backends/pulse-csharp/setup.ts";
+import { palcsSource } from "../packages/core/src/backends/pulse-csharp/sources.ts";
+import { sourceCheckout } from "../packages/core/src/backends/source.ts";
+import { bundledVerus, useVerus, verusTool } from "../packages/core/src/backends/verus/bundle.ts";
+import { pddKitBinDirectory } from "../packages/core/src/session.ts";
+import { programAt, spawnProgram } from "../packages/core/src/program-launch.ts";
 import { lscPin } from "../packages/core/src/backends/lemmascript/lsc.ts";
 import { dotnetSdkHome } from "../packages/core/src/backends/pulse-csharp/dotnet.ts";
 import type { Setup } from "../packages/core/src/backends/types.ts";
@@ -31,7 +39,7 @@ import { printedPath } from "../packages/core/src/workflows/lib/printed-path.ts"
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** What pdd-kit prints when it pins no build of a tool for this machine: the only failure that counts as a refusal. */
-export const refusal = /for this machine \([^)]*\), so nothing was installed|only, so it installs nothing here/;
+export const refusal = /for this machine \([^)]*\), so nothing was installed|only, so it installs nothing here|pdd-kit has no build of it for this platform, [\w-]+: it installs it on |its build for linux-[\w-]+ needs glibc [\d.]+ or later, and this machine has /;
 
 export type State = "ready" | "refused" | "failed";
 export interface Outcome { state: State; reason: string; path: readonly string[] }
@@ -40,7 +48,9 @@ export interface Ran { code: number; out: string }
 /** Runs one shell line in `cwd`, showing its output as it comes, and returns its exit code and output. */
 export function sh(line: string, cwd: string, env: NodeJS.ProcessEnv): Promise<Ran> {
   return new Promise((done, fail) => {
-    const child = spawn("sh", ["-c", line], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    const shell = shProgram(process.platform, env);
+    if (!shell) throw new Error("Install Git for Windows to run the proof commands in sh.");
+    const child = spawnProgram(programAt(shell), ["-c", line], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     const keep = (chunk: Buffer, to: NodeJS.WriteStream) => { to.write(chunk); out = (out + chunk.toString()).slice(-1_000_000); };
     child.stdout.on("data", (chunk: Buffer) => keep(chunk, process.stdout));
@@ -84,8 +94,10 @@ export async function install(
   const pathFile = join(await mkdtemp(join(tmpdir(), "install-matrix-path-")), "github-path");
   await writeFile(pathFile, "");
   const path: string[] = [];
-  const run = async (line: string) => {
-    const ran = await sh(line, project, { ...withPath(env, path), GITHUB_PATH: pathFile });
+  const run = async (line: string, download = false) => {
+    const child: NodeJS.ProcessEnv = { ...withPath(env, path), GITHUB_PATH: pathFile };
+    if (!download) delete child.GH_TOKEN;
+    const ran = await sh(line, project, child);
     for (const folder of (await readFile(pathFile, "utf8")).split(/\r?\n/)) if (folder !== "" && !path.includes(folder)) path.push(folder);
     await writeFile(pathFile, "");
     return ran;
@@ -97,7 +109,7 @@ export async function install(
     // A refusal must come before anything is installed: a folder that any command of this install left counts.
     const had = await toolFolders(env);
     for (const [index, command] of backend.setup.install.entries()) {
-      const ran = await run(shellLine(command));
+      const ran = await run(shellLine(command), true);
       if (ran.code === 0) continue;
       const refused = ran.out.split(/\r?\n/).find(line => refusal.test(line));
       if (refused === undefined) return outcome("failed", `install command ${index + 1} of ${backend.setup.install.length} exited ${ran.code}: ${lastLine(ran.out)}`);
@@ -126,6 +138,7 @@ export function tapResult(tap: string, exitCode: number): { ok: boolean; reason:
 
 /** What the matrix does with one backend once its tools are in: the project it lays out, the units it checks and its real-tool tests. */
 export interface Cell {
+  useTools?(): void;
   /** What pdd-setup's layout step does: the commands it runs first, the files it writes (relative to the project), and the commands it runs then. */
   before?: readonly string[];
   files: Readonly<Record<string, string>>;
@@ -138,11 +151,13 @@ export interface Cell {
    * The backend's tests against the real tools, run by name, the variables that point them at what the install made, and
    * the folders of it they need first on PATH, since their own tools folder is a fresh temporary one.
    */
-  realTests?: { file: string; names: string; env(project: string): Record<string, string>; path?(env: NodeJS.ProcessEnv): string[] };
+  realTests?: { file: string; names: string; env(): Record<string, string>; path?(env: NodeJS.ProcessEnv): string[] };
 }
 
 /** pdd-kit's tool env lines, which put the pinned Verus, the pinned lsc and the pdd-kit command on PATH, as a person's session loads them. */
 const toolEnv = `eval "$('${process.execPath.replaceAll("\\", "/")}' '${join(root, "bin", "pdd-kit.mjs").replaceAll("\\", "/")}' tool env --shell sh)"`;
+
+const leanHome = () => join(toolsHome(), "lean", leanToolchainPin.version);
 
 const verusCrate = (claim: string, ensures: string) => [
   "use vstd::prelude::*;",
@@ -200,6 +215,7 @@ const incCs = (ensures: string) => `using PalLang;\n\npublic static class Counte
 /** One cell for each backend in the registry: a backend without one fails the matrix until it has one. */
 export const cells: Readonly<Record<string, Cell>> = {
   verus: {
+    useTools: () => useVerus(dirname(bundledVerus(join(toolsHome(), verusTool.tool, verusTool.version)))),
     // cargo verus new makes each crate a git repository of its own, which git add can't stage in the project's.
     before: [`${toolEnv} && cargo verus new --lib proved && cargo verus new --lib refuted && rm -rf proved/.git refuted/.git`],
     files: {
@@ -211,6 +227,7 @@ export const cells: Readonly<Record<string, Cell>> = {
   },
   lemmascript: {
     files: {
+      "lean-toolchain": `${lscPin.lean}\n`,
       "package.json": "{ \"name\": \"install-matrix\", \"private\": true }\n",
       "lakefile.lean": [
         "import Lake", "open Lake DSL", "",
@@ -226,14 +243,17 @@ export const cells: Readonly<Record<string, Cell>> = {
       "src/pddwrong.proof.lean": clampProof("pddwrong", "wrong"),
     },
     // lsc as an agent's session runs it: pdd-kit tool env puts the pinned one in pdd-kit's tools folder on PATH.
-    after: ["cp .pdd-kit/vendor/LemmaScript/lean-toolchain lean-toolchain", `${toolEnv} && lsc gen --backend=lean src/pddclamp.ts`],
+    after: ["pdd-kit tool lemmascript install", `${toolEnv} && lsc gen --backend=lean src/pddclamp.ts`],
     proved: ["src/pddclamp.ts"],
     refuted: { files: ["src/pddwrong.ts"], says: /error: src\/pddwrong\.proof\.lean:\d+:\d+: `finish` failed/ },
     realTests: {
       file: "packages/core/test/lemmascript-backend.test.ts",
       names: "^real LemmaScript: ",
-      // elan's lake runs the pinned toolchain, as the ready check names it, since the checkout has no lean-toolchain.
-      env: project => ({ PDD_KIT_REAL_LEMMASCRIPT: "1", PDD_KIT_LEMMASCRIPT_CHECKOUT: join(project, ".pdd-kit", "vendor", "LemmaScript"), ELAN_TOOLCHAIN: lscPin.lean }),
+      path: () => [join(toolsHome(), "lemmascript", lscPin.version, "node_modules", ".bin"), join(leanHome(), "toolchains", elanToolchainFolder(lscPin.lean), "bin")],
+      env: () => ({
+        PDD_KIT_REAL_LEMMASCRIPT: "1", PDD_KIT_LEMMASCRIPT_CHECKOUT: join(toolsHome(), "lemmascript-lake", lscPin.commit, "LemmaScript"),
+        ELAN_HOME: leanHome(), ELAN_TOOLCHAIN: lscPin.lean,
+      }),
     },
   },
   "pulse-c": {
@@ -242,8 +262,8 @@ export const cells: Readonly<Record<string, Cell>> = {
     refuted: { files: ["src/wrong.c"], says: /Failed to prove/ },
     realTests: {
       file: "packages/core/test/pulse-c-backend.test.ts",
-      names: "^real PAL and F\\*: ",
-      env: project => ({ PDD_KIT_REAL_PAL: "1", PDD_KIT_PAL_HOME: join(project, ".pdd-kit", "vendor", "pal") }),
+      names: process.platform === "linux" ? "^real PAL and F\\*: " : "^real PAL and F\\*: setup",
+      env: () => ({ PDD_KIT_REAL_PAL: "1" }),
     },
   },
   "pulse-csharp": {
@@ -253,7 +273,7 @@ export const cells: Readonly<Record<string, Cell>> = {
     realTests: {
       file: "packages/core/test/pulse-csharp-backend.test.ts",
       names: "^real palcs",
-      env: project => ({ PDD_KIT_REAL_PALCS: "1", PDD_KIT_PALCS_HOME: join(project, ".pdd-kit", "vendor", "pal-csharp") }),
+      env: () => ({ PDD_KIT_REAL_PALCS: "1", PDD_KIT_PALCS_HOME: join(toolsHome(), palcsPin.tool, palcsPin.version) }),
       // The pinned .NET SDK the install put in the tools folder, which pdd-kit's own .NET projects build with.
       path: env => [dotnetSdkHome(env)],
     },
@@ -270,6 +290,7 @@ export const cells: Readonly<Record<string, Cell>> = {
 
 /** The cell's layout, as one function of the install's runner: its commands and files, all staged so git ls-files lists them. */
 const layOutFor = (cell: Cell, project: string) => async (run: (line: string) => Promise<Ran>) => {
+  cell.useTools?.();
   const each = async (lines: readonly string[]) => {
     for (const line of lines) {
       const ran = await run(line);
@@ -308,6 +329,7 @@ async function main(args: readonly string[]): Promise<number> {
     console.error(`::error::The install matrix has no cell for the backend ${backend.id}: add one to cells in scripts/install-matrix.ts`);
     return 1;
   }
+  onPath(pddKitBinDirectory);
   const project = resolve(args[at + 1]!);
   const where = `${backend.id} (${process.env.INSTALL_MATRIX_PLATFORM ?? `${process.platform}-${process.arch}`})`;
 
@@ -332,6 +354,7 @@ async function main(args: readonly string[]): Promise<number> {
     console.error(`::error title=${where}::${phase} needs a ready install, and ${installed === null ? "no install ran" : `the install ${installed.state}: ${installed.reason}`}`);
     return 1;
   }
+  cell.useTools?.();
   const env = withPath(process.env, installed.path);
 
   if (phase === "real-tests") {
@@ -340,9 +363,11 @@ async function main(args: readonly string[]): Promise<number> {
       return 0;
     }
     const { file, names, env: vars, path } = cell.realTests;
+    if (backend.id === "pulse-csharp") await pinnedToolHome(sourceCheckout(palcsSource), new AbortController().signal);
     // No --test-force-exit: it ends the file's process before the tests that its top-level awaits register, and
     // node --test then counts the file as one passing test.
-    const ran = await sh(`'${process.execPath.replaceAll("\\", "/")}' --test --test-reporter=tap --test-name-pattern='${names}' '${file}'`, root, { ...withPath(env, path?.(env) ?? []), ...vars(project) });
+    const command = shellLine({ argv: [process.execPath.replaceAll("\\", "/"), "--test", "--test-reporter=tap", `--test-name-pattern=${names}`, file] });
+    const ran = await sh(command, root, { ...withPath(env, path?.(env) ?? []), ...vars() });
     const result = tapResult(ran.out, ran.code);
     await summary(`**${where}** real-tests: ${result.ok ? "PASSED" : "FAILED"}: ${result.reason}`);
     if (!result.ok) console.log(`::error title=${where}::the real-tool tests didn't all run and pass: ${result.reason}`);

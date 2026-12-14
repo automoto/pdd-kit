@@ -5,7 +5,12 @@ import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 
 import { shellLine } from "../../packages/core/src/backends/knowledge.ts";
-import { registry } from "../../packages/core/src/backends/registry.ts";
+import { lemmascriptBootstrap } from "../../packages/core/src/backends/lemmascript/index.ts";
+import { pulseCBootstrap } from "../../packages/core/src/backends/pulse-c/index.ts";
+import { thisNode } from "../../packages/core/src/program-launch.ts";
+import { installTlaTools } from "../../packages/core/src/backends/tla/tlc.ts";
+import { verusBootstrap } from "../../packages/core/src/backends/verus/index.ts";
+import type { CiStep } from "../../packages/core/src/backends/types.ts";
 
 /** The lines a step added to a GitHub Actions file after `offset`, the file's size in bytes before the step ran. */
 export function added(file: string, offset: number): string[] {
@@ -115,15 +120,23 @@ export function runSteps(steps: readonly { name: string; line: string }[], envir
   }
 }
 
-/** Runs a backend's CI install steps, the ones `pdd-kit tool <backend> knowledge` prints for a project's CI. */
+/** This checkout must be able to prove a pin change before its own archives have been published. */
+export const proofBootstrap: Record<string, readonly CiStep[]> = {
+  lemmascript: lemmascriptBootstrap,
+  verus: verusBootstrap,
+  tla: [{ name: "Install the pinned TLA+ tools", run: installTlaTools }],
+  "pulse-c": pulseCBootstrap.map((run, index) => ({ name: `Bootstrap pulse-c (${index + 1})`, run })),
+  "pulse-csharp": [{ name: "Install the pinned C# verifier archives", run: { argv: [thisNode, "bin/pdd-kit.mjs", "tool", "pulse-csharp", "install"] } }],
+};
+
 function main(backendId: string | undefined): number {
-  const backend = registry.find(entry => entry.id === backendId);
-  if (!backend) {
-    console.error(`usage: run-ci-steps.ts <backend>; backends: ${registry.map(entry => entry.id).join(", ")}`);
+  const install = backendId && Object.hasOwn(proofBootstrap, backendId) && proofBootstrap[backendId];
+  if (!install) {
+    console.error(`usage: run-ci-steps.ts <backend>; backends: ${Object.keys(proofBootstrap).join(", ")}`);
     return 2;
   }
   const forward = process.env.GITHUB_PATH && process.env.GITHUB_ENV ? { path: process.env.GITHUB_PATH, env: process.env.GITHUB_ENV } : undefined;
-  return runSteps(backend.ci.install.map(step => ({ name: step.name, line: shellLine(step.run) })), process.env, forward);
+  return runSteps(install.map(step => ({ name: step.name, line: shellLine(step.run) })), process.env, forward);
 }
 
 if (import.meta.main) process.exitCode = main(process.argv[2]);

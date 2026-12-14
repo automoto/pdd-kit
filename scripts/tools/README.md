@@ -3,6 +3,10 @@
 The `tools` workflow (`.github/workflows/tools.yml`) builds and publishes the archives of PDD Kit's tool set: one
 archive per proof tool and platform.
 
+The publisher can prepare a different F\* revision for C# before the installer uses it.
+Run `node scripts/tools/inventory.mjs . --installer` to check the installer’s requirements.
+Omit `--installer` to check the next tool set. Both inventories require the same platforms and aliases.
+
 ## What a run does
 
 A run of the `tools` workflow has three stages:
@@ -54,6 +58,27 @@ gh attestation verify ARCHIVE --repo githubnext/pdd-kit --signer-workflow github
 ```
 
 Replace `ARCHIVE` with the archive's file name.
+
+## Pin a published tool set
+
+Download `tools-manifest.json` and `SHA256SUMS` from the same release of `githubnext/pdd-kit`.
+Check the tag and commit against the release workflow run. Compare both file digests with the GitHub release assets.
+The workflow attests the archives, not the manifest. Verify the archive attestations with the command above.
+Check each archive name and digest against both files.
+
+Generate the pins from the manifest:
+
+```sh
+node scripts/tools/pin-archives.mjs tools-manifest.json SHA256 > verifier-pins.ts &&
+  mv verifier-pins.ts packages/core/src/backends/verifier-pins.ts
+```
+
+Replace `SHA256` with the SHA-256 digest of `tools-manifest.json`.
+Compare the generated pins with the release and the output of `node scripts/tools/inventory.mjs .`.
+Keep the previous pins if any check fails.
+
+The installer downloads each pinned archive with GitHub CLI. It verifies the SHA-256 digest before extraction.
+The proof jobs in this repository use upstream pins to test a tool set before publication.
 
 ## Families
 

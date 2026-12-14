@@ -5,8 +5,10 @@ import { fileURLToPath } from "node:url";
 
 import { lscPackage } from "./backends/lemmascript/lsc-package.ts";
 import { lscPin } from "./backends/lemmascript/pins.ts";
-import { absolutePathFolders, qualified } from "./backends/path-program.ts";
-import { userPinnedVerus } from "./backends/verus/bundle.ts";
+import { absolutePathFolders, programOnPath, qualified } from "./backends/path-program.ts";
+import { archivedRust } from "./backends/verus/account.ts";
+import { userPinnedVerus, verusToolchain } from "./backends/verus/bundle.ts";
+import { verusRust } from "./backends/verus/release.ts";
 import { leavesFolder } from "./leaves-folder.ts";
 import { programAt, resolveProgram, spawnProgramSync } from "./program-launch.ts";
 import { sessionFolders, verusZ3Setting } from "./session-rules.ts";
@@ -204,6 +206,32 @@ export function lscLaunch(env: NodeJS.ProcessEnv, cwd: string, home: string = ho
   return { entry: found.entry };
 }
 
+function sessionVerus(cwd: string, env: NodeJS.ProcessEnv, home: string) {
+  const verus = userPinnedVerus(env, home);
+  if (!verus || !fullPath(verus)) return {};
+  const here = realOrUndefined(cwd) ?? resolve(cwd);
+  const project = checkoutTop(here) ?? here;
+  const bundle = realOrUndefined(verus);
+  if (!bundle || within(project, bundle)) return {};
+  if (env.RUSTUP_HOME || env.RUSTUP_TOOLCHAIN || ["cargo", "rustup", "rustc"].some(name => programOnPath(name, env))) return { verus };
+  const tools = env.PDD_KIT_TOOLS_HOME?.trim() || join(home, ".pdd-kit", "tools");
+  if (!fullPath(tools)) return { verus };
+  const dir = join(tools, "rust", verusRust.version);
+  const followed = followedInstall(tools, ["rust", verusRust.version], [project]);
+  if (!followed || "link" in followed || within(project, followed.install)) return { verus };
+  const rust = archivedRust(dir, verusToolchain);
+  if (!rust) return { verus };
+  for (const folder of [rust.bin, join(rust.env.RUSTUP_HOME, "toolchains", verusToolchain, "bin")]) {
+    const real = realOrUndefined(folder);
+    if (!real || !within(followed.install, real)) return { verus };
+    for (const name of folder === rust.bin ? ["rustup", "cargo", "rustc", "rustdoc"] : ["cargo", "rustc", "rustdoc"]) {
+      const file = realOrUndefined(join(folder, process.platform === "win32" ? `${name}.exe` : name));
+      if (!file || !within(real, file)) return { verus };
+    }
+  }
+  return { verus, rust };
+}
+
 /**
  * The environment an agent session gives its shell: the pinned Verus first when it is installed where only the person
  * writes (pdd-kit's tools folder or `~/.local/verus`; its release bundle holds `verus`, `cargo-verus` and Z3, and the
@@ -214,16 +242,18 @@ export function lscLaunch(env: NodeJS.ProcessEnv, cwd: string, home: string = ho
  * a program from the session's folder.
  */
 export async function sessionEnvironment({ cwd, env = process.env, home = homedir() }: SessionEnvironmentOptions): Promise<SessionEnvironment> {
-  const verus = userPinnedVerus(env, home);
+  const { verus, rust } = sessionVerus(cwd, env, home);
   const hasVerus = verus !== undefined;
   const z3 = hasVerus ? join(verus, process.platform === "win32" ? "z3.exe" : "z3") : "";
   const current = hasVerus ? env.VERUS_Z3_PATH ?? "" : "";
   const z3Path = verusZ3Setting(hasVerus, hasVerus && current === "" && existsSync(z3), current, z3);
   const lsc = pinnedLsc(env, cwd, home);
   const hasLsc = lsc !== undefined && "entry" in lsc;
+  const pathPrepend = sessionFolders(hasVerus, verus ?? "", hasLsc, pinnedLscDirectory, pddKitBinDirectory);
+  if (rust) pathPrepend.splice(1, 0, rust.bin);
   return {
-    pathPrepend: sessionFolders(hasVerus, verus ?? "", hasLsc, pinnedLscDirectory, pddKitBinDirectory),
-    env: { ...z3Path === "" ? {} : { VERUS_Z3_PATH: z3Path }, ...hasLsc ? { [lscHomeVariable]: lsc.home } : {} },
+    pathPrepend,
+    env: { ...rust?.env, ...z3Path === "" ? {} : { VERUS_Z3_PATH: z3Path }, ...hasLsc ? { [lscHomeVariable]: lsc.home } : {} },
     ...lsc !== undefined && "problem" in lsc ? { notes: [`pdd-kit tool env leaves lsc off PATH: ${lsc.problem}`] } : {},
   };
 }

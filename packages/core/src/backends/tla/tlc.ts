@@ -2,11 +2,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { sh } from "../../shell-lines.ts";
 import { runProcess, shellQuote } from "../../workflows/lib/processes.ts";
 import { realPathAsStored } from "../../workflows/lib/repository-paths.ts";
 import type { Command } from "../types.ts";
 import { tlcConfigGapsAwk } from "./config.ts";
-import { tlaJar, tlaJarInShell, tlaToolsPin, verifiedDownload } from "./pins.ts";
+import { javaRuntimePin, tlaJar, tlaJarInShell, tlaToolsPin, verifiedDownload } from "./pins.ts";
 
 const javaOptions = ["-XX:+UseParallelGC"];
 
@@ -29,13 +30,13 @@ export interface TlcRun {
  * the spec) and any other TLC options in `args`. Its states go to a scratch folder that is removed after, so a run leaves
  * nothing in the project. What TLC printed comes back whole, standard error after standard output.
  */
-export async function runTlc(spec: string, options: { cwd: string; signal: AbortSignal; config?: string; args?: readonly string[]; timeoutMs?: number; jar?: string }): Promise<TlcRun> {
+export async function runTlc(spec: string, options: { cwd: string; signal: AbortSignal; config?: string; args?: readonly string[]; timeoutMs?: number; jar?: string; env?: NodeJS.ProcessEnv }): Promise<TlcRun> {
   const made = await mkdtemp(join(resolve(tmpdir()), "pdd-kit-tlc-"));
   try {
     // Absolute and physical, as TLC runs in `cwd`; the folder mkdtemp made is removed whatever happens after.
     const meta = realPathAsStored(made);
     const argv = ["java", ...javaOptions, `-Djava.io.tmpdir=${meta}`, "-cp", options.jar ?? tlaJar(), "tlc2.TLC", "-cleanup", "-metadir", join(meta, "states"), ...options.config === undefined ? [] : ["-config", options.config], ...options.args ?? [], spec];
-    const result = await runProcess(argv, { cwd: options.cwd, signal: options.signal, ...options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs } });
+    const result = await runProcess(argv, { cwd: options.cwd, signal: options.signal, env: options.env, ...options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs } });
     return {
       command: argv.map(shellQuote).join(" "),
       output: [result.stdout, result.stderr, result.error ?? ""].filter(Boolean).join("\n"),
@@ -47,8 +48,9 @@ export async function runTlc(spec: string, options: { cwd: string; signal: Abort
   }
 }
 
-/** Shell lines that stop with what to do when the pinned jar isn't where the backend's install puts it. */
-const jarPresent = [
+const tlcRuntime = [
+  sh`jre="\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/"${javaRuntimePin.tool}/${javaRuntimePin.version}`.text,
+  'if [ -x "$jre/bin/java" ]; then java() { "$jre/bin/java" "$@"; }; fi',
   `jar=${tlaJarInShell}`,
   `[ -f "$jar" ] || { echo "No tla2tools.jar ${tlaToolsPin.version} at $jar: run the TLA+ backend's install command first." >&2; exit 1; }`,
 ];
@@ -84,7 +86,7 @@ export function tlcOverConfigs(configs: string, strict: boolean): Command {
   return {
     argv: ["sh", "-c", [
       "set -u",
-      ...jarPresent,
+      ...tlcRuntime,
       // The scratch folder must exist, and its path is made absolute and physical, with no CDPATH: TLC runs from the
       // configuration's folder. Its removal is armed with the name mktemp gave, before anything else can fail. The template
       // names TMPDIR itself, as macOS's mktemp -d with none ignores it.
@@ -116,7 +118,6 @@ export function tlcOverConfigs(configs: string, strict: boolean): Command {
   };
 }
 
-/** The install pdd-setup and CI run without pdd-kit: the pinned jar into pdd-kit's tools folder, kept only with the pinned SHA-256, unless it is there already. */
 export const installTlaTools: Command = {
   lock: tlaToolsPin,
   argv: ["sh", "-c", [
@@ -136,8 +137,8 @@ const smokeConfig = "INIT Init\nNEXT Next\nINVARIANT Bounded\nCHECK_DEADLOCK FAL
 export const tlaReady: Command = {
   argv: ["sh", "-c", [
     "set -eu",
+    ...tlcRuntime,
     "java -version",
-    ...jarPresent,
     'made=$(mktemp -d "${TMPDIR:-/tmp}/pdd-kit-tlc.XXXXXX")',
     'trap \'rm -rf "$made"\' EXIT',
     'd=$(CDPATH= cd -P -- "$made" && pwd -P)',
