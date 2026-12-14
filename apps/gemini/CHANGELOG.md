@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.0.4-rc.1] - 2026-12-14
+
+### Added
+
+- Type `/pdd-status` to see your plan's checklist. Gemini runs `pdd-kit tool progress show --format checklist` and replies with its output. Add `links` or a number to see what opens part of the chat.
+  ([#662](https://github.com/githubnext/pdd-kit/pull/662))
+
 ## [0.0.1] - 2026-12-13
 
 ### Added

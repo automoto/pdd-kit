@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.0.4-rc.1] - 2026-12-14
+
+### Added
+
+- Type `/pdd-status` to see your plan's checklist in a pane that Esc closes, with no model turn. `/pdd-status links` numbers what opens part of the chat, and `/pdd-status <number>` shows it.
+  ([#662](https://github.com/githubnext/pdd-kit/pull/662))
+
 ## [0.0.1] - 2026-12-13
 
 ### Added

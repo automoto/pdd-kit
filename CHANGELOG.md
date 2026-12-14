@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.0.4-rc.1] - 2026-12-14
+
+PDD Kit 0.0.4-rc.1 installs prebuilt verifiers and shows local proof progress while you work.
+
+**Breaking change:** Fresh verifier downloads require read access to `githubnext/pdd-kit`. Sign in with GitHub CLI. In CI, put PDD Kit on `PATH` and give only the install step a `GITHUB_TOKEN` with read access.
+
+- **Faster setup.** All five backends install pinned archives and reuse valid tools offline. C# projects no longer need to build F* or OCaml. ([#661](https://github.com/githubnext/pdd-kit/pull/661))
+- **C# trust checks.** Loop invariants can use nested calls when neither the proof nor Release evaluates their arguments. Regenerate the gate with `pdd-kit tool pulse-csharp trust-gate`. ([#660](https://github.com/githubnext/pdd-kit/pull/660))
+- **Live progress.** Passing checks record the steps they establish. View the checklist in your agent or run `pdd-kit tool progress watch` in a second terminal. ([#659](https://github.com/githubnext/pdd-kit/pull/659), [#662](https://github.com/githubnext/pdd-kit/pull/662))
+
 ## [0.0.3] - 2026-12-14
 
 PDD Kit 0.0.3 updates the Atomic extension for Atomic 0.12.10.
