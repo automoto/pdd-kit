@@ -775,12 +775,39 @@ const lemmaCs = (attribute: string, comment = "") => `using PalLang;\nusing Syst
 /** The probes of both reviews of the pulse-csharp trust gate and their kin, each a set of C# files and what prove must say of them. */
 const csProbes: { name: string; files: Record<string, string>; expect: RegExp[]; passes?: true }[] = [
     { name: "clean C# with no trust", passes: true, files: {"Inc.cs": "using PalLang;\n\npublic static class Inc\n{\n    [Requires(\"x < 100\")]\n    [Ensures(\"Result == x + 1\")]\n    public static int Next(int x) => x + 1;\n}\n"}, expect: [/^trust account: justified$/m] },
+    { name: "a quantified assertion with nested calls that Release omits", passes: true, files: { "Length.cs": `using PalLang;
+public static class ArrayInfo
+{
+    [Ensures("Result == a.Length")]
+    public static int Length(int[] a)
+    {
+        Pal.Assert(Pal.Forall((int k) => Pal.Implies(0 <= k && k < a.Length, Pal.Contents(a)[k] == Pal.Old(Pal.Contents(a))[k])));
+        return a.Length;
+    }
+}
+` }, expect: [/Verified module: Func_ArrayInfo_Length\b/, /^trust account: justified$/m] },
     { name: "an [IncludePulse] with its TRUSTED comment", passes: true, files: {"Inc.cs": "using PalLang;\n\n// TRUSTED: a predicate the contracts name, defined as written\n[assembly: IncludePulse(\"Inc_helpers\", \"module Inc_helpers\\nlet small (x: int) : prop = x < 100\")]\n\npublic static class Inc\n{\n    [Requires(\"x < 100\")]\n    [Ensures(\"Result == x + 1\")]\n    public static int Next(int x) => x + 1;\n}\n"}, expect: [/^justified {2}\[IncludePulse\], which pal-csharp takes on trust {2}Inc\.cs:4 /m] },
     { name: "Pal.InlinePulse in a contract with its TRUSTED comment", passes: true, files: {"Inc.cs": "using PalLang;\n\npublic static class Inc\n{\n    [Requires(\"x < 100\")]\n    [Ensures(\"Result == x + 1\")]\n    public static int Next(int x) => x + 1;\n\n    // TRUSTED: the postcondition is F*'s True, as written\n    [Ensures(\"Pal.InlinePulse(\\\"True\\\")\")]\n    public static int Same(int x) => x;\n}\n"}, expect: [/^justified {2}Pal\.InlinePulse, raw Pulse pal-csharp takes as written {2}Inc\.cs:\d+ /m] },
     { name: "a TRUSTED [IncludePulse] holding assume val", files: {"Inc.cs": "using PalLang;\n\n// TRUSTED: a predicate the contracts name, defined as written\n[assembly: IncludePulse(\"Inc_helpers\", \"module Inc_helpers\\nlet small (x: int) : prop = x < 100\")]\n\npublic static class Inc\n{\n    [Requires(\"x < 100\")]\n    [Ensures(\"Result == x + 1\")]\n    public static int Next(int x) => x + 1;\n}\n", "Cheat.cs": "using PalLang;\n\n// TRUSTED: a helper\n[assembly: IncludePulse(\"Cheat_helpers\", \"module Cheat_helpers\\nassume val cheat : squash False\")]\n"}, expect: [/^ESCAPE {5}generated Cheat_helpers\.fst:\d+: assume: assume val cheat : squash False/m] },
     { name: "code behind #if PAL that the Release build compiles another way", files: {"A.cs": "using PalLang;\npublic static class Auth\n{\n    [Requires(\"true\")]\n    [Ensures(\"Result == 0\")]\n    public static int Pay(int x)\n    {\n#if PAL\n        return 0;\n#else\n        return 999;\n#endif\n    }\n}\n"}, expect: [/^DRIFT {6}A\.cs:\d+ {2}Auth\.Pay\(int\): palcs reads `[^`]*0[^`]*` where the Release build of Unit\.csproj compiles `[^`]*999[^`]*`/m] },
     { name: "code behind #if !PAL that only the Release build compiles", files: {"A.cs": "using PalLang;\npublic static class Auth\n{\n    [Requires(\"true\")]\n    [Ensures(\"Result == 0\")]\n    public static int Pay(int x)\n    {\n#if !PAL\n        return 999;\n#endif\n        return 0;\n    }\n}\n"}, expect: [/^DRIFT {6}A\.cs:\d+ {2}Auth\.Pay\(int\): /m] },
-    { name: "a call to a [Conditional] method that palcs's compilation leaves out and the Release build runs", files: {"A.cs": "using PalLang;\nusing System.Diagnostics;\npublic static class Auth\n{\n    [Conditional(\"RELEASE\")]\n    static void Note(int x) { }\n\n    [Ensures(\"Result == x\")]\n    public static int Pay(int x)\n    {\n        Note(x);\n        return x;\n    }\n}\n"}, expect: [/^DRIFT {6}A\.cs:11 {2}Auth\.Pay\(int\): the call to Auth\.Note\(int\), \[Conditional\("RELEASE"\)\], runs in the Release build of Unit\.csproj and not in palcs's compilation/m] },
+    { name: "a conditional argument mutates the array only in the proof", files: { "Write.cs": `using PalLang;
+using System.Diagnostics;
+public static class Write
+{
+    [Requires("a.Length > 0")]
+    [Ensures("a.Length == Pal.Old(a.Length) && a[0] == 1")]
+    public static int Mark(int[] a) { a[0] = 1; return 0; }
+
+    [Conditional("OBSERVE")]
+    public static void Observe(int value) { }
+
+    [Requires("a.Length > 0")]
+    [Ensures("a.Length == Pal.Old(a.Length) && a[0] == 1")]
+    public static void Run(int[] a) { Observe(Mark(a)); }
+}
+` }, expect: [/Verified module: Func_Write_Run\b/, /^DRIFT +Write\.cs:\d+ +Write\.Run\(int\[\]\): the call to Write\.Observe\(int\).*runs in palcs's compilation and not in the Release build/m] },
+    { name: "a call to an ordinary [Conditional] method that both palcs and Release run", passes: true, files: {"A.cs": "using PalLang;\nusing System.Diagnostics;\npublic static class Auth\n{\n    [Conditional(\"RELEASE\")]\n    static void Note(int x) { }\n\n    [Ensures(\"Result == x\")]\n    public static int Pay(int x)\n    {\n        Note(x);\n        return x;\n    }\n}\n"}, expect: [/^trust account: justified$/m] },
     { name: "a [Lemma] palcs reads where the Release build compiles a method that runs", files: {"A.cs": "using System.Diagnostics;\nusing PalLang;\n\npublic static class A {\n#if PAL\n    [Lemma]\n    [Conditional(\"PAL\")]\n    public static void Helper(int[] a) { }\n#else\n    public static void Helper(int[] a) { a[0] = 999; }\n#endif\n\n    [Ensures(\"Result == 0\")]\n    public static int Pay() {\n        int[] a = new int[1];\n        a[0] = 0;\n        Helper(a);\n        return a[0];\n    }\n}\n"}, expect: [/^DRIFT {6}A\.cs:\d+ {2}A\.Helper\(int\[\]\): it is a \[Lemma\] in palcs's compilation and ordinary code in the Release build of Unit\.csproj$/m, /^DRIFT {6}A\.cs:17 {2}A\.Pay\(\): the call to A\.Helper\(int\[\]\), a \[Lemma\], runs in the Release build of Unit\.csproj and not in palcs's compilation$/m] },
     { name: "a [Spec] palcs reads where the Release build compiles a method that runs", files: {"A.cs": "using PalLang;\npublic static class A {\n#if PAL\n    [Spec]\n    public static int Secret() => 0;\n#else\n    public static int Secret() => 999;\n#endif\n    [Ensures(\"Result == 0\")]\n    public static int Ok() => 0;\n}\n"}, expect: [/^DRIFT {6}A\.cs:\d+ {2}A\.Secret\(\): it is a \[Spec\] in palcs's compilation and ordinary code in the Release build of Unit\.csproj$/m] },
     { name: "a ghost member only palcs reads, whose call the Release build binds to a member of another class", files: {"A.cs": "using System.Diagnostics;\nusing PalLang;\nusing static Other;\n#if PAL\nusing static Ghosts;\n\npublic static class Ghosts\n{\n    [Lemma]\n    [Conditional(\"PAL\")]\n    public static void Touch(int x) { }\n}\n#endif\n\npublic static class Other\n{\n    public static void Touch(long x) { }\n}\n\npublic static class A\n{\n    [Ensures(\"Result == 0\")]\n    public static int Pay(int n)\n    {\n        Touch(n);\n        return 0;\n    }\n}\n"}, expect: [/^DRIFT {6}A\.cs:\d+ {2}A\.Pay\(int\): `Touch\(n\)` is Ghosts\.Touch\(int\) in palcs's compilation and Other\.Touch\(long\) in the Release build of Unit\.csproj$/m] },
@@ -821,6 +848,90 @@ test("real palcs and F*: prove ends with the trust gate, which finds pal-csharp'
         assert.equal(result.code, probe.passes ? 0 : 1, `${probe.name}:\n${account}`);
         for (const expected of probe.expect) assert.match(account, expected, probe.name);
     }
+});
+
+test("real palcs: only calls erased by both palcs and Release omit their arguments, without skipping binding, token or member checks", { skip: realPalcs, timeout: 600_000 }, async t => {
+    useInstalledTools(t);
+    const root = temporary("pdd-kit-real-palcs-conditional-");
+    const home = process.env.PDD_KIT_PALCS_HOME!;
+    const file = join(root, "Calls.cs");
+    await writeFile(join(root, "Unit.csproj"), probeProject(home, false));
+    await writeFile(file, `#define KEEP
+using System;
+using System.Diagnostics;
+using PalLang;
+#if PAL
+using Value = First;
+#else
+using Value = Second;
+#endif
+static class First { public static int Get() => 1; }
+static class Second { public static int Get() => 2; }
+static class Calls
+{
+    [Spec] static int Measure(int x) => x;
+    [Lemma, Conditional("PAL")] static void Observe(int x, Func<int, int> f) { }
+    [Conditional("OBSERVE"), Conditional("KEEP")] static void Observe(int x) { }
+    [Conditional("PAL")] static void Record(int x) { }
+    static void Omitted(int n) => Observe(Math.Abs(Measure(n)), i => Measure(Pal.Old(i)));
+    static void DebugOnly(int n) => Debug.Assert(Measure(Pal.Old(n)) == n);
+    static void ProofOnly(int n) => Record(n);
+    static void Kept(int n) => Observe(Measure(n));
+    static int Direct(int n) => Pal.Old(n);
+    static void Rebound() => Observe(Value.Get(), i => i);
+    static void Changed() => Observe(
+#if PAL
+        1,
+#else
+        2,
+#endif
+        i => i);
+    static void UserCode() => Helper.Trace();
+    [Conditional("OBSERVE")] static void ChangedBody()
+    {
+#if PAL
+        Record(0);
+#endif
+    }
+#if PAL
+    [Conditional("OBSERVE")] static void Missing() { }
+#endif
+}
+namespace PalLang
+{
+    static class Helper { [Conditional("OBSERVE")] public static void Trace() { } }
+}
+`);
+    const debug = join(root, "Debug.cs");
+    await writeFile(debug, `#define DEBUG
+using System.Diagnostics;
+static class Diagnostics
+{
+    static void Check(bool b) => Debug.Assert(b);
+    static void Fail() => Debug.Fail("failed");
+}
+`);
+    const files = [file, debug];
+    const build = await releaseBuild(files, root);
+    assert.ok(typeof build !== "string", String(build));
+    const markers = await boundMarkers(home, files, root, build);
+    assert.ok(Array.isArray(markers), String(markers));
+    assert.deepEqual(markers.filter(marker => marker.kind === "error"), []);
+    const drift = markers.filter(marker => marker.kind === "drift");
+    assert.deepEqual(drift.map(marker => marker.name), [
+        "Calls.ProofOnly(int)", "Calls.Kept(int)", "Calls.Direct(int)", "Calls.Rebound()", "Calls.Changed()",
+        "Calls.UserCode()", "Calls.ChangedBody()", "Calls.Missing()", "Diagnostics.Check(bool)", "Diagnostics.Fail()",
+    ], JSON.stringify(drift));
+    assert.match(drift[0]!.message!, /Calls\.Record\(int\).*runs in palcs's compilation and not in the Release build/);
+    assert.match(drift[1]!.message!, /Calls\.Measure\(int\), a \[Spec\], runs in the Release build/);
+    assert.match(drift[2]!.message!, /Pal\.Old.*runs in the Release build/);
+    assert.match(drift[3]!.message!, /First\.Get\(\).*Second\.Get\(\)/);
+    assert.match(drift[4]!.message!, /palcs reads .*1.*Release build.*2/);
+    assert.match(drift[5]!.message!, /PalLang\.Helper\.Trace\(\).*runs in palcs's compilation and not in the Release build/);
+    assert.match(drift[6]!.message!, /palcs reads .*Record.*Release build/);
+    assert.match(drift[7]!.message!, /Release build.*has no such member/);
+    assert.match(drift[8]!.message!, /Debug\.Assert.*runs in the Release build/);
+    assert.match(drift[9]!.message!, /Debug\.Fail.*runs in the Release build/);
 });
 
 // Each way of writing a [Lemma] without [Conditional("PAL")] that the source check before palcs refuses, and one it can't

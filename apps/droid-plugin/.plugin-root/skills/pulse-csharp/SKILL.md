@@ -37,11 +37,11 @@ Everything lives in the user's projects, with no folder of its own.
 - **A member's contract** is its `[Requires]` and `[Ensures]`, on the member itself in the user's C#; a plan's stub keeps
   `[Admit]` on the body until it is proven. `[Admit]` and `Pal.Assume` pass the check and never prove, whatever comment
   they have.
-- **The project's spec file, `PalSpecs.cs`,** holds the `[Spec]` functions and `[Lemma]`s several files share and the
-  contracts of the outside calls they make, compiled only with `PAL` defined (its content inside `#if PAL … #endif`), so
-  the stock build never sees it. Refer to its functions only from contract strings or from code inside `#if PAL`: a
-  `Pal.Invariant` that names a `[Spec]`, or a lemma call, still has to compile in the stock build though the call is
-  erased, so wrap those lines in `#if PAL`. Mark every lemma `[Conditional("PAL")]` yourself, whether or not the
+- **The project's spec file, `PalSpecs.cs`,** holds shared specifications and contracts for outside calls. Reserve
+  `#if PAL` for whole ghost declarations that Release never has to bind, such as helpers used only in contract strings.
+  Keep any `[Spec]` or `[Lemma]` named by C# code visible to both compilers, even in an erased call. Don't put
+  `#if PAL` around statements inside an executable member: that changes the code the trust gate compares.
+- **Lemma calls.** Mark every lemma `[Conditional("PAL")]` yourself, whether or not the
   installed pal-csharp's `[Lemma]` declaration carries it (read it in PalLang's source to see): the check and CI fail on
   a `[Lemma]` without it (only `Conditional` itself counts, unqualified or as `System.Diagnostics.Conditional`, not
   through a `using` alias), and on attributes, or the gap before their member, written with a character outside ASCII, a
@@ -62,13 +62,29 @@ Everything lives in the user's projects, with no folder of its own.
   compilation (an alias, a `global using`, a partial class or a Unicode escape is the attribute it names, and a string
   never is), and each `Pal.InlinePulse` palcs's IR shows, a contract's string included.
 - **SPOTs and client proofs** are the project's own tests, beside its test project, as **Specify** shows.
-- **The annotations assembly**: a project that uses the attributes or `Pal.*` references pal-csharp's
-  `src/Pal.Annotations/bin/Debug/net10.0/Pal.Annotations.dll`. pal-csharp is built under `.pdd-kit/vendor/pal-csharp`
+- **The verifier**: pal-csharp is built under `.pdd-kit/vendor/pal-csharp`
   (or where `PDD_KIT_PALCS_HOME` points): `palcs` at `src/Pal.Tool/bin/Debug/net10.0/palcs`, its F* at `tools/fstar/bin/fstar.exe`
   (built from source by pal-csharp's `make tools`, recorded in `tools/fstar/version.txt`) and the checked Pulse library
   under `pulse/_cache`. F\*'s own libraries (ulib and Pulse's) are built with their proofs admitted (`ADMIT=1`), as the
   F\* team builds its releases, so they are trusted as F\* ships them. pal-csharp's Pulse library and every module of
   the unit are checked. Check these facts against the installed pal-csharp.
+
+## Use the same annotations in production and proofs
+
+Run `pdd-kit tool pulse-csharp source --list` to find the exact pal-csharp commit. `palcs` loads its own
+`Pal.Annotations` assembly, not the dependencies your project restores. Use annotations from that same commit in
+both builds. Don't copy individual attribute definitions or substitute stubs.
+
+- **NuGet.** Pin the exact package version in a `PackageReference` on an approved feed. CI recognizes the upstream
+  ID `FStarLang.PalCSharp.Annotations`, but the name alone doesn't establish availability or the source commit.
+  If no matching package is available, pack `src/Pal.Annotations/Pal.Annotations.csproj` from the pinned commit
+  as `Pal.Annotations` for a private feed, or use a project reference instead.
+- **Source.** Add a `ProjectReference` to `src/Pal.Annotations/Pal.Annotations.csproj` in a checkout fixed at that
+  commit. For an existing assembly reference, use that build's `Pal.Annotations.dll`.
+
+Record the source URL, commit and SHA-256 hashes of the assembly and any package. When redistributing the
+annotations, include the Apache-2.0 license, preserve applicable copyright and `NOTICE` text, and include the
+required licenses for bundled dependencies.
 
 ## Commands
 
@@ -105,15 +121,23 @@ gate: `pdd-kit tool pulse-csharp trust` in prove, and in CI the committed `.gith
 `z3cliopt`, a tactic's `set_options`) or option beyond a solver limit in the generated F*, an `[IncludePulse]`'s or
 `[PulseBody]`'s Pulse included; and unless each of those uses carries its own TRUSTED comment, with no TRUSTED comment
 anywhere else. It also fails unless what palcs proved is what the project's Release build compiles, as `dotnet msbuild`
-evaluates it (its symbols, language version, global usings and files): each member that isn't a `[Spec]` or a `[Lemma]`
-has the same tokens, binds each name to the same symbol, gives each expression the same type and runs the same
-`[Conditional]` calls in both, as the C# compiler reads them; so code behind `#if PAL`, `#if !PAL` or another symbol
-fails, and so does a member only the build has, or one only palcs reads that isn't ghost or a trust marker. A ghost
-member (a `[Spec]`, a `[Lemma]`, or a method whose every `[Conditional]` symbol the build leaves undefined) may be absent
-from the build, as `PalSpecs.cs`'s are, but where the build has it, it must be ghost there too, and every call palcs
-reads as ghost the build must erase, by `[Conditional]` on a symbol it leaves undefined. It fails on `[Wrapping]` where that build checks overflow (`CheckForOverflowUnderflow`), since the checked build
+evaluates it (its symbols, language version, global usings and files). Ordinary members must have the same tokens,
+bindings and types in both builds. A `[Spec]` or `[Lemma]` may be absent from Release, but if present it must still be
+ghost. `[Conditional]` affects calls, not method declarations: the gate compares ordinary conditional methods too.
+
+At a call site, C# omits a conditional call and all argument evaluation only if none of its symbols is defined.
+That doesn't make the call ghost in the proof. Check `LowerCallStatement` in `src/Pal.Compiler/Frontend/StmtLowerer.cs`:
+`palcs` can execute an ordinary conditional method and its arguments in the proof even when Release drops them.
+Don't rely on a mutation in such a call. Conversely, if `palcs` drops `Debug.Assert` or `Debug.Fail` but Release
+defines `DEBUG` and keeps the call, the gate reports `DRIFT`.
+
+Keep ghost expressions inside calls that **both** sides omit at runtime, such as `Pal.Assert` or a conditional
+`[Lemma]` with `PAL` undefined in Release. The gate still checks tokens, bindings and types inside the arguments,
+including nested calls and lambdas. Declaring a method in the `PalLang` namespace doesn't make it an intrinsic.
+
+The gate also fails on `[Wrapping]` where Release checks overflow (`CheckForOverflowUnderflow`), since the checked build
 throws where palcs takes the arithmetic to wrap. Prove compares the project above the unit's first file; CI translates
-each project that references Pal.Annotations, its files as MSBuild compiles them with `PAL` defined, compares it with its
+each project that references the annotations, its files as MSBuild compiles them with `PAL` defined, compares it with its
 Release build, file for file too, and fails on a C# file that names PalLang and no such project compiles. Check what the
 installed palcs compiles the files it is given against (`src/Pal.Compiler/Frontend/Loader.cs`, see **Find out what pal-csharp supports**, and a probe file
 that uses a test framework or a NuGet package): where it loads only the .NET framework and pal-csharp's annotations,
@@ -198,6 +222,19 @@ the contract doesn't pin the answer. A SPOT that admits or assumes anything of i
 **Prove.** Annotate the C#: loop invariants (`[Invariant]` or `Pal.Invariant`), measures and lemmas, never a weaker contract. Run palcs,
 then F* one module at a time with `--report_assumes warn`, and read palcs's `diagnostics.json` and F*'s messages. A goal F*
 can't close is stuck, never admitted.
+
+**Induction for a pure property.** Inspect the generated F* and `EmitLemma` in `src/Pal.Compiler/Emit/PulseEmitter.cs`.
+If the emitted body is `()`, a recursive call in the C# lemma hasn't supplied an induction step. If the project
+requires a C#-only proof, report the open goal. If it permits a reviewed F* proof:
+
+1. Define the recursive specification in C# with `[Spec(Recursive = true)]`, its bounds and `[Decreases]` measure.
+   State the general theorem with `[Requires]` and `[Ensures]` on a `void` `[Lemma]` marked `[Conditional("PAL")]`.
+2. Give that lemma an empty C# body and a `[PulseBody]` containing a local F* `let rec` lemma. Prove the base case,
+   use the induction hypothesis on a strictly smaller argument, and give the helper a `decreases` measure. Apply it
+   to the symbolic inputs via `$(name)`, not just to concrete examples.
+3. Put a separate `// TRUSTED: <why>` above `[PulseBody]`. F* checks the supplied proof, not the C# lemma body.
+   Review the generated definitions, parameter bindings, bounds and theorem against the intended contract. Run prove,
+   check the trust account and confirm F* rejects a false variant in a scratch copy.
 
 **Attack**, as a verifier or an adversary:
 1. Run `check` yourself and read `diagnostics.json` and F*'s lines. A `Verified module` line for every module palcs wrote, `TranslationErrors` included, is the evidence.

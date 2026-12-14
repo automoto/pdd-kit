@@ -156,6 +156,15 @@ test("an evaluation that compiles nothing outside obj and bin fails, for the Rel
   assert.match(String(files), /references pal-csharp's annotations, with no Compile item outside obj and bin$/);
 });
 
+test("CI discovers the exact upstream NuGet ID and still recognizes private Pal.Annotations packages", { skip: skipOnWindows }, async t => {
+  const { root, bin } = await standIn(t);
+  const files = (id: string) => withStandIn(bin, { Items: { Compile: [{ Identity: "Unit.cs" }], PackageReference: [{ Identity: id }] } }, () => csharpProjectFiles("Unit.csproj", root));
+  for (const id of ["FStarLang.PalCSharp.Annotations", "fstarlang.palcsharp.annotations", "Pal.Annotations", "Private.Pal.Annotations"]) {
+    assert.deepEqual(await files(id), [join(root, "Unit.cs")], id);
+  }
+  assert.deepEqual(await files("FStarLang.PalCSharp.Annotations.Tests"), []);
+});
+
 test("CI's file list evaluates a nested project from its own folder, where its own global.json applies", { skip: skipOnWindows }, async t => {
   const { root, bin } = await standIn(t);
   const project = join(root, "src", "Unit");

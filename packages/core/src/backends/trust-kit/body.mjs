@@ -21843,8 +21843,8 @@ const palcsBin = (home) => join(home, "src", "Pal.Tool", "bin", "Debug", "net10.
  * compiles, PDD_KIT_BUILD_LANGVERSION, PDD_KIT_BUILD_USINGS, its global usings, and PDD_KIT_BUILD_NAME, what to call it),
  * it compiles the same files as the build does and prints a `drift` line for each member that isn't a [Spec] or a
  * [Lemma] and reads otherwise there: other tokens, a name bound to another symbol or an expression of another type, or
- * a call ghost in one (PalLang's, a [Spec], a [Lemma], or erased by [Conditional]) and not erased in the other, the C#
- * compiler's own reading of both; a member ghost in one and not the other; a member only the build has; one only palcs's
+ * a call palcs treats as ghost that Release runs, or one palcs translates as executable that Release omits;
+ * a member ghost in one and not the other; a member only the build has; one only palcs's
  * compilation has that isn't ghost or a trust marker; a [Lemma] the build keeps, with no [Conditional] or one on a symbol
  * it defines, and any [Lemma] on a local function or a lambda; and an error the build has. A ghost member may be absent
  * from the build: what would call it there binds to nothing or to another member, which the bindings compared find.
@@ -21854,8 +21854,10 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
+using Pal.Compiler.Frontend;
 
-var compilation = Pal.Compiler.Frontend.Loader.Create(args);
+var compilation = Loader.Create(args);
+var known = WellKnown.For(compilation);
 void Print(string kind, Location location, string name, string? message = null)
 {
     var span = location.GetLineSpan();
@@ -22011,7 +22013,7 @@ foreach (var tree in compilation.SyntaxTrees.Where(t => given.Contains(Path.GetF
             {
                 if (at is not AnonymousFunctionExpressionSyntax || at.Parent is not ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax call }) continue;
                 var target = model.GetSymbolInfo(call).Symbol as IMethodSymbol;
-                if (target is null || target.ContainingNamespace?.ToDisplayString() == "PalLang" || target.OriginalDefinition.DeclaringSyntaxReferences.IsEmpty) lifted = false;
+                if (target is null || known.IsPalIntrinsic(target) || target.OriginalDefinition.DeclaringSyntaxReferences.IsEmpty) lifted = false;
             }
             PrintMember(lambda.GetFirstToken(), $"a lambda in {symbol.ToDisplayString()}", "", lifted ? null : "passed to PalLang or to a method another assembly declares, so no function of its own");
         }
@@ -22104,7 +22106,8 @@ if (usings.Trim().Length > 0) build = build.AddSyntaxTrees(CSharpSyntaxTree.Pars
 foreach (var error in build.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error)) Print("drift", error.Location, "", $"{buildName} doesn't compile it as palcs's compilation does: {error.GetMessage()}");
 
 bool HasPalAttribute(ISymbol? symbol, params string[] names) => symbol is not null && symbol.GetAttributes().Any(a => a.AttributeClass?.ContainingNamespace?.ToDisplayString() == "PalLang" && names.Contains(a.AttributeClass.Name));
-bool Ghost(ISymbol? symbol) => HasPalAttribute(symbol, "SpecAttribute", "LemmaAttribute");
+var buildKnown = WellKnown.For(build);
+bool Ghost(ISymbol? symbol, WellKnown symbols) => symbol is not null && (Declarations.Has(symbol, symbols.SpecAttribute) || Declarations.Has(symbol, symbols.LemmaAttribute));
 var releaseSymbols = new HashSet<string>(options.PreprocessorSymbolNames);
 // The [Conditional] symbols the compiler reads on a method: an attribute named System.Diagnostics.ConditionalAttribute
 // that the compiler takes for the conditional, by its constructor taking one string (Roslyn's
@@ -22113,14 +22116,6 @@ var releaseSymbols = new HashSet<string>(options.PreprocessorSymbolNames);
 List<string> Conditions(ISymbol? symbol) => symbol is IMethodSymbol method
     ? (method.ReducedFrom ?? method).OriginalDefinition.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute" && a.AttributeConstructor is { Parameters.Length: 1 } constructor && constructor.Parameters[0].Type.SpecialType == SpecialType.System_String).Select(a => a.ConstructorArguments.FirstOrDefault().Value as string).OfType<string>().ToList()
     : [];
-// Ghost: a [Spec] or a [Lemma], or a method whose every [Conditional] symbol the Release build leaves undefined, so it
-// never runs there; the same rule on both sides, read against the Release build's symbols.
-bool GhostMember(ISymbol? symbol, SyntaxTree? release)
-{
-    if (Ghost(symbol)) return true;
-    var conditions = Conditions(symbol);
-    return conditions.Count > 0 && conditions.All(c => release is null ? !releaseSymbols.Contains(c) : !Defined(release, c));
-}
 string Why(ISymbol? symbol) => symbol is null ? "absent"
     : HasPalAttribute(symbol, "LemmaAttribute") ? "a [Lemma]" : HasPalAttribute(symbol, "SpecAttribute") ? "a [Spec]"
     : Conditions(symbol).Count > 0 ? $"{string.Join(", ", Conditions(symbol).Select(c => $"[Conditional(\\"{c}\\")]"))}"
@@ -22183,6 +22178,7 @@ void Bound(MemberDeclarationSyntax pal, SemanticModel palModel, MemberDeclaratio
 {
     var palNodes = Nodes(pal);
     var builtNodes = Nodes(built);
+    var erasedArguments = new HashSet<SyntaxNode>();
     for (var index = 0; index < palNodes.Count && index < builtNodes.Count; index++)
     {
         var (p, b) = (palNodes[index], builtNodes[index]);
@@ -22194,17 +22190,17 @@ void Bound(MemberDeclarationSyntax pal, SemanticModel palModel, MemberDeclaratio
             var (pt, bt) = (palModel.GetTypeInfo(p), buildModel.GetTypeInfo(b));
             if (Id(pt.Type) != Id(bt.Type) || Id(pt.ConvertedType) != Id(bt.ConvertedType)) { Print("drift", p.GetLocation(), name, $"\`{p}\` is a {Shown(pt.ConvertedType)} in palcs's compilation and a {Shown(bt.ConvertedType)} in {buildName}"); return; }
         }
-        if (p is InvocationExpressionSyntax && ps is IMethodSymbol method)
+        if (b is InvocationExpressionSyntax call && ps is IMethodSymbol method && !call.Ancestors().Any(erasedArguments.Contains))
         {
-            // A call is ghost in palcs's reading when its target is PalLang's, a [Spec], a [Lemma], or erased there by
-            // [Conditional]; the Release build must erase it too, by [Conditional] on a symbol it leaves undefined (a
-            // target it doesn't have counts as erased), and must not erase a call palcs reads as running.
             var target = (method.ReducedFrom ?? method).OriginalDefinition;
-            var conditions = Conditions(target);
-            var ghost = target.ContainingNamespace?.ToDisplayString() == "PalLang" || Ghost(target) || (conditions.Count > 0 && !conditions.Any(c => Defined(p.SyntaxTree, c)));
+            var intrinsic = known.IsPalIntrinsic(method);
+            var debug = method is { Name: "Assert" or "Fail", IsStatic: true } && method.ContainingType.ToDisplayString() == "System.Diagnostics.Debug";
+            var operation = method.ReturnsVoid && (known.RegionOpName(method) is not null || known.SpecOpName(method) is not null);
+            var ghost = intrinsic || debug || operation || Ghost(target, known);
             var released = Conditions(bs);
-            var erased = bs is null || (released.Count > 0 && !released.Any(c => Defined(b.SyntaxTree, c)));
-            var shown = target.ContainingNamespace?.ToDisplayString() == "PalLang" ? "PalLang's" : Why(target);
+            var erased = released.Count > 0 && !released.Any(c => Defined(b.SyntaxTree, c));
+            if (ghost && erased) erasedArguments.Add(call.ArgumentList);
+            var shown = intrinsic ? "PalLang's" : Why(target);
             if (ghost && !erased) Print("drift", p.GetLocation(), name, $"the call to {target.ToDisplayString()}, {shown}, runs in {buildName} and not in palcs's compilation");
             else if (!ghost && erased) Print("drift", p.GetLocation(), name, $"the call to {target.ToDisplayString()}, {shown}, runs in palcs's compilation and not in {buildName}");
         }
@@ -22224,7 +22220,7 @@ foreach (var (palTree, buildTree) in pairs)
         if (HasPalAttribute(symbol, "LemmaAttribute") && (lemmaConditions.Count == 0 || lemmaConditions.Any(c => releaseSymbols.Contains(c) || Defined(buildTree!, c)))) Print("drift", node.GetLocation(), Named(node, symbol), $"it is a [Lemma] that {buildName} keeps: it has no [Conditional], or one names a symbol that build defines, so calls to it run there");
         if (!palMembers.TryGetValue(key, out var pal)) { Print("drift", node.GetLocation(), Named(node, symbol), $"{buildName} compiles it, and palcs's compilation has no such member"); continue; }
         // A member ghost in one and not the other runs where the proof took it for ghost, or the reverse.
-        var (palGhost, builtGhost) = (GhostMember(pal.Symbol, buildTree), GhostMember(symbol, buildTree));
+        var (palGhost, builtGhost) = (Ghost(pal.Symbol, known), Ghost(symbol, buildKnown));
         if (palGhost != builtGhost) { Print("drift", node.GetLocation(), Named(pal.Node, pal.Symbol), $"it is {Why(pal.Symbol)} in palcs's compilation and {(builtGhost ? Why(symbol) : "ordinary code")} in {buildName}"); continue; }
         if (palGhost) continue;
         var (palTokens, builtTokens) = (Tokens(pal.Node), Tokens(node));
@@ -22243,7 +22239,7 @@ foreach (var (palTree, buildTree) in pairs)
     {
         // A ghost member may be absent from the build: what would run it there names nothing, or names another member,
         // which the bindings compared above find.
-        if (buildMembers.ContainsKey(key) || node is BaseTypeDeclarationSyntax || GhostMember(symbol, buildTree) || HasPalAttribute(symbol, trustMarkers)) continue;
+        if (buildMembers.ContainsKey(key) || node is BaseTypeDeclarationSyntax || Ghost(symbol, known) || HasPalAttribute(symbol, trustMarkers)) continue;
         Print("drift", node.GetLocation(), Named(node, symbol), buildTree is null ? $"palcs's compilation has it, and {buildName} doesn't compile its file" : $"palcs's compilation has it, and {buildName} has no such member");
     }
 }
@@ -22584,7 +22580,8 @@ async function palcsTrust(options) {
 /**
  * The C# files the project `csproj` compiles with PAL defined, as MSBuild itself evaluates its Compile items, when the
  * project references pal-csharp's annotations (a Reference, ProjectReference or PackageReference naming
- * Pal.Annotations); none when it doesn't. CI translates each such project's files with palcs, as one compilation.
+ * Pal.Annotations, or the FStarLang.PalCSharp.Annotations package); none when it doesn't. CI translates each such
+ * project's files with palcs, as one compilation.
  */
 async function csharpProjectFiles(csproj, cwd) {
     let dotnet;
@@ -22602,7 +22599,8 @@ async function csharpProjectFiles(csproj, cwd) {
     try {
         const items = JSON.parse(evaluated.stdout).Items ?? {};
         const references = [...items.Reference ?? [], ...items.ProjectReference ?? [], ...items.PackageReference ?? []];
-        if (!references.some(item => /Pal\.Annotations/i.test(`${item.Identity ?? ""} ${item.HintPath ?? ""}`)))
+        const upstream = items.PackageReference?.some(item => item.Identity?.toLowerCase() === "fstarlang.palcsharp.annotations");
+        if (!upstream && !references.some(item => /Pal\.Annotations/i.test(`${item.Identity ?? ""} ${item.HintPath ?? ""}`)))
             return [];
         const compiled = (items.Compile ?? []).map(item => item.FullPath ?? resolve(dirname(project), item.Identity ?? "")).filter(file => !file.split(sep).some(part => part === "obj" || part === "bin"));
         if (!compiled.length)
