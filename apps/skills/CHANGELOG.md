@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.0.4] - 2026-12-14
+
+### Changed
+
+- The C# skill explains how to match your project's annotations to the verifier, distinguish proof-only calls from ordinary conditional methods, and review a `[PulseBody]` induction proof.
+  ([#658](https://github.com/githubnext/pdd-kit/issues/658))
+- `pdd-setup`, `pdd-prove` and `pdd-ship` say that the ready check, the trust account and the trust gate check record their own steps when they pass, so a skipped `record` no longer leaves the status line behind. `pdd-prove` explains the scope of Verus `--files` and the required TLC configuration checks. ([#535](https://github.com/githubnext/pdd-kit/issues/535))
+- Setup and shipping instructions now use `pdd-kit tool BACKEND install` for local proofs and CI, and explain how to use the installed tools without building them from source. ([#658](https://github.com/githubnext/pdd-kit/issues/658))
+
 ## [0.0.4-rc.1] - 2026-12-14
 
 ### Changed

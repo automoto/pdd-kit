@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.0.4] - 2026-12-14
+
+### Added
+
+- Press `Ctrl+O` and choose **PDD Kit: pdd-status** to see your plan's checklist in a dialog. It runs no model turn.
+  ([#662](https://github.com/githubnext/pdd-kit/pull/662))
+
 ## [0.0.4-rc.1] - 2026-12-14
 
 ### Added

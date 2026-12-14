@@ -2,6 +2,38 @@
 
 ## [Unreleased]
 
+## [0.0.4] - 2026-12-14
+
+### Breaking Changes
+
+- Fresh verifier installations require read access to `githubnext/pdd-kit`. Sign in with GitHub CLI before you run `pdd-kit tool BACKEND install`. Replace `BACKEND` with the backend name. In CI, put PDD Kit on `PATH` and supply `GITHUB_TOKEN` only to the install step. PDD Kit checks each archive and reuses valid installations offline. ([#658](https://github.com/githubnext/pdd-kit/issues/658))
+
+### Added
+
+- C# project discovery recognizes the `FStarLang.PalCSharp.Annotations` NuGet package.
+  ([#658](https://github.com/githubnext/pdd-kit/issues/658))
+- The progress record keeps up when your agent forgets a step. A passing `pdd-kit tool plan check`, `trust` (`tlc` for TLA+), `trust-gate --check` or `ready` records the step it proves, such as `proved`. Each step must still follow the one before it and have its evidence, and a project with no progress record sees no change. ([#535](https://github.com/githubnext/pdd-kit/issues/535))
+- `pdd-kit tool progress watch` opens the `/pdd-status` panel full-screen in its own
+  terminal, live, to keep beside any agent in a split pane or a second tab. Use the arrows,
+  Enter and Page Up/Down to move and open a step's chat; press `q` or Esc to quit.
+  ([#662](https://github.com/githubnext/pdd-kit/pull/662))
+- `pdd-kit tool progress show --format json --links` lists each row that opens, with the
+  number `pdd-kit tool progress open` takes for it.
+  ([#662](https://github.com/githubnext/pdd-kit/pull/662))
+
+### Changed
+
+- The C# verifier uses the prebuilt F* nightly and the matching Pulse library. Run `pdd-kit tool pulse-csharp install` to refresh cached archives. Regenerate the CI gate with `pdd-kit tool pulse-csharp trust-gate`. ([#663](https://github.com/githubnext/pdd-kit/pull/663))
+
+- While a plan's contracts are written, the status line reads "Writing and checking the contracts". Writing and checking share one milestone, so the line stays true when the agent checks them without recording `plan.check`. ([#535](https://github.com/githubnext/pdd-kit/issues/535))
+
+### Fixed
+
+- The C# trust gate now rejects proofs that rely on conditional calls or argument side effects that Release omits. It checks nested calls unless both `palcs` and Release omit runtime evaluation, and still checks bindings. Regenerate your CI gate with `pdd-kit tool pulse-csharp trust-gate`.
+  ([#658](https://github.com/githubnext/pdd-kit/issues/658))
+- Progress requires matching file fingerprints before and after a proof. Each backend must cover a file of the plan, and the checks together must cover all linked files. A failed check of multiple plans records no steps. Verus respects `--files` and crate boundaries. Every TLC configuration in a model folder must pass with its own module. Run the checks again to replace older proof receipts. ([#535](https://github.com/githubnext/pdd-kit/issues/535))
+- `pdd-kit tool progress record SLUG ship.done` is recorded once each backend's trust gate is current. Before, it was always refused, saying the trust gate was missing. ([#535](https://github.com/githubnext/pdd-kit/issues/535))
+
 ## [0.0.4-rc.1] - 2026-12-14
 
 ### Breaking Changes

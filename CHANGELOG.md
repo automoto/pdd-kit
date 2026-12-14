@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.0.4] - 2026-12-14
+
+PDD Kit 0.0.4 installs prebuilt proof tools and lets you follow verification from your agent or a second terminal.
+
+**Breaking change:** Sign in with GitHub CLI before the first download. Your account needs read access to `githubnext/pdd-kit`. In CI, put PDD Kit on `PATH` and give only the install step a `GITHUB_TOKEN` with read access.
+
+- **Faster setup.** All five backends reuse pinned archives. C# installations use the upstream F* nightly without compiling F* or OCaml. ([#661](https://github.com/githubnext/pdd-kit/pull/661), [#663](https://github.com/githubnext/pdd-kit/pull/663), [#666](https://github.com/githubnext/pdd-kit/pull/666))
+- **C# loop invariants.** The trust gate checks nested calls only when the proof or Release evaluates them. Regenerate the gate with `pdd-kit tool pulse-csharp trust-gate`. ([#660](https://github.com/githubnext/pdd-kit/pull/660))
+- **Live progress.** Passing checks record the steps they establish. View the checklist in your agent or run `pdd-kit tool progress watch` in another terminal. ([#659](https://github.com/githubnext/pdd-kit/pull/659), [#662](https://github.com/githubnext/pdd-kit/pull/662))
+
 ## [0.0.4-rc.1] - 2026-12-14
 
 PDD Kit 0.0.4-rc.1 installs prebuilt verifiers and shows local proof progress while you work.
