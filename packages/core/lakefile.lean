@@ -374,6 +374,10 @@ lean_lib ReplayRules where
   srcDir := "src/backends/tla"
   roots := #[`«replay-rules.types», `«replay-rules.def», `«replay-rules.proof», `«replay-rules.test.types», `«replay-rules.test.def», `«replay-rules.test.proof»]
 
+lean_lib ReviewMessage where
+  srcDir := "src/progress"
+  roots := #[`«review-message.types», `«review-message.def», `«review-message.proof», `«review-message.test.types», `«review-message.test.def», `«review-message.test.proof»]
+
 -- src/backends/route-rules.ts and its tests
 lean_lib RouteRules where
   srcDir := "src/backends"

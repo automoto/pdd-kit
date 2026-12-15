@@ -439,8 +439,9 @@ test("show --format json carries the line, the checklist, who the run waits on a
   await seed(root, planAt("refunds", "plan.intent-review"));
   const shown = JSON.parse((await progress(root, "show", "--format", "json")).out) as { line: string; waitingOn: string; checklist: string[] };
   assert.equal(shown.waitingOn, "you");
-  assert.equal(shown.line, "⊢ PDD refunds ▓▓▓▓▓░░░░░░░ 44% · Waiting for you: does the plan say what you meant?");
+  assert.equal(shown.line, "⊢ PDD refunds ▓▓▓▓▓░░░░░░░ 44% · Clarifying your intent");
   assert.equal(shown.checklist[0], "refunds · 44% done");
+  assert.ok(shown.checklist.includes("Now:  Clarifying your intent"));
 });
 
 test("show's checklist ends by saying it is what pdd-kit recorded on this machine, and that CI's trust gate decides", native, async t => {

@@ -1,5 +1,6 @@
 import { printedText } from "../workflows/lib/printed-path.ts";
 import { finishesMilestone, milestoneOf, milestones, stages, tryCaps, waitingOn, type PlanStep, type WaitingOn } from "./progress-rules.ts";
+import { reviewMessage } from "./review-message.ts";
 import type { ChatPlace } from "./chat-place.ts";
 import type { Decision } from "./decisions.ts";
 import type { HistoryEntry, PlanProgress, ProgressRecord, SetupProgress } from "./progress-record.ts";
@@ -73,8 +74,8 @@ function planWords(plan: PlanProgress, step: PlanStep): { now: string; next?: st
     case "plan.check": return { now: "Checking the contracts", next: "reviewers check them" };
     case "plan.review": return { now: `Reviewers are checking the contracts (${tries(plan, "review")})`, next: "write the plan" };
     case "plan.write": return { now: "Writing the plan for you to read", next: "you check it says what you meant" };
-    case "plan.intent-review": return { now: "Waiting for you: does the plan say what you meant?" };
-    case "plan.ready": return { now: `Waiting for you: approve the plan to start proving (.pdd-kit/plans/${plan.slug}/plan.md)` };
+    case "plan.intent-review":
+    case "plan.ready": return { now: reviewMessage(step, plan.slug) };
     case "approved": return { now: "You approved the plan", next: "write the code and its proof" };
     case "prove.implement": return { now: "Writing the code and its proof", next: "security testing" };
     case "prove.attack": return { now: `Security testing (${tries(plan, "attack")})`, next: "fix what it finds, or finish" };

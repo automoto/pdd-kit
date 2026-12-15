@@ -165,7 +165,7 @@ describe("PDD Kit for Pi", () => {
     await inScratchHome(["/usr/bin"], async () => {
       await extension.fire("session_start", { cwd: project, hasUI: true, ui: { setStatus: (key: string, text: string | undefined) => status.set(key, text), theme } });
     });
-    assert.equal(status.get("pdd-kit"), "⊢ PDD refunds ▓▓▓▓▓░░░░░░░ 44% · <b><warning>Waiting for you: does the plan say what you meant?</warning></b>");
+    assert.equal(status.get("pdd-kit"), "⊢ PDD refunds ▓▓▓▓▓░░░░░░░ 44% · <b><warning>Clarifying your intent</warning></b>");
     await extension.fire("session_shutdown", {});
     let rendered: () => void = () => {};
     const ready = new Promise<void>(done => void (rendered = done));
@@ -174,7 +174,7 @@ describe("PDD Kit for Pi", () => {
     const ui = { custom: (factory: any) => (result = new Promise(done => { panel = factory({ requestRender: () => rendered() }, theme, {}, done); })) };
     const opened = extension.commands.get("pdd-status").handler("", { cwd: project, hasUI: true, ui });
     await ready;
-    assert.ok(panel.render(80).some((line: string) => line.includes("<b><warning>Waiting for you: does the plan say what you meant?</warning></b>")));
+    assert.ok(panel.render(80).some((line: string) => line.includes("<b><warning>Clarifying your intent</warning></b>")));
     assert.equal(panel.handleInput("x"), false, "only Esc and q close it");
     assert.equal(panel.handleInput("q"), true);
     await opened;
