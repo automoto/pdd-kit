@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.0.5] - 2026-12-15
+
+### Changed
+
+- During plan questions, the status line and `/pdd-status` say “Clarifying your intent”. The separate approval prompt still names the plan.
+  ([#672](https://github.com/githubnext/pdd-kit/issues/672))
+
 ## [0.0.4] - 2026-12-14
 
 ### Breaking Changes
