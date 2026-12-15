@@ -14,6 +14,7 @@ which sets up PDD Kit for each coding agent on this machine. Run from a checkout
 To remove PDD Kit, run: pdd-kit uninstall
 
 It installs the latest stable release, or the newest prerelease while there is no stable release.
+Use -Verbose to see installation paths, commands and checks for each agent.
 
 .PARAMETER Version
 Installs this exact tag, such as 0.0.1, instead of the latest.
@@ -77,8 +78,25 @@ class InstallStop : System.Exception {
 }
 function Fail([string] $Text, [int] $Code = 1) { throw [InstallStop]::new($Text, $Code) }
 
+$ShowDetails = $VerbosePreference -eq 'Continue'
 function Say([string] $Text) { Write-Host $Text }
+function Detail([string] $Text) { if ($DryRun -or $ShowDetails) { Say $Text } }
 function Warn([string] $Text) { Write-Warning $Text }
+
+function Invoke-Check([string] $Program, [string[]] $Arguments) {
+  $ErrorActionPreference = 'Continue'
+  if ($ShowDetails) {
+    Say "  $Program $Arguments"
+    $null | & $Program @Arguments | Out-Host
+    return $LASTEXITCODE -eq 0
+  }
+  $output = $null | & $Program @Arguments 2>&1
+  $ok = $LASTEXITCODE -eq 0
+  foreach ($line in $output) {
+    if (-not $ok -or $line -match 'warn|error|loads, but|^PDD_KIT_SKIP_NATIVE_BUILD ') { [Console]::Error.WriteLine([string]$line) }
+  }
+  return $ok
+}
 
 $AgentList = (@($Agents | ForEach-Object { $_ -split ',' } | Where-Object { $_ -ne '' }) -join ',')
 
@@ -103,11 +121,7 @@ function Find-AbsoluteCommand([string] $Name) {
   return $null
 }
 
-# The node.exe and the gh the installer runs, which Assert-Node and Test-GhSignedIn find, why ast_grep is unavailable
-# when a checkout's native module didn't build, and the warning that Get-Release couldn't check a release file's build
-# provenance. The functions change this one table, never a variable of their own: run as a script block (& ([scriptblock]::Create(...))), a function's $script:
-# scope is the caller's, not the installer's.
-$Programs = @{ Node = $null; Gh = $null; AstGrepMissing = $null; ProvenanceUnchecked = $null }
+$Programs = @{ Node = $null; Gh = $null }
 
 function Assert-Node {
   $Programs.Node = Find-AbsoluteCommand 'node.exe'
@@ -319,11 +333,13 @@ function Assert-Sum([string] $Tag, [string] $Name, [string] $Into) {
 # has no build for this machine, $Platform, and nothing more is downloaded.
 function Get-Release([string] $Tag, [string] $File, [string] $Into, [string] $Platform) {
   $ErrorActionPreference = 'Continue'
+  if (-not $ShowDetails) { $ProgressPreference = 'SilentlyContinue' }
   $signedIn = Test-GhSignedIn
   foreach ($name in @('SHA256SUMS', $File)) {
     if ($signedIn) {
-      $null | & $Programs.Gh release download $Tag -R $Repo -p $name -D $Into --clobber | Out-Host
-      if ($LASTEXITCODE -ne 0) { Fail "Could not download $name from release $Tag of $Repo." }
+      if (-not (Invoke-Check $Programs.Gh @('release', 'download', $Tag, '-R', $Repo, '-p', $name, '-D', $Into, '--clobber'))) {
+        Fail "Could not download $name from release $Tag of $Repo."
+      }
     } else {
       try {
         Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/$Repo/releases/download/$Tag/$name" -OutFile (Join-Path $Into $name) -ErrorAction Stop
@@ -352,8 +368,7 @@ function Get-Release([string] $Tag, [string] $File, [string] $Into, [string] $Pl
       # refuses the file.
       $null | & $Programs.Gh auth token --hostname github.com *> $null
       if ($LASTEXITCODE -eq 0) {
-        $null | & $Programs.Gh @verify *> $null
-        if ($LASTEXITCODE -ne 0) { Fail "$File has no build provenance from $Repo that gh can verify. Nothing was installed." }
+        if (-not (Invoke-Check $Programs.Gh $verify)) { Fail "$File has no build provenance from $Repo that gh can verify. Nothing was installed." }
         return
       }
       # Without a sign-in, gh can't ask GitHub's API for the attestation, but it checks the release's own bundle: its
@@ -367,15 +382,15 @@ function Get-Release([string] $Tag, [string] $File, [string] $Into, [string] $Pl
           Fail "Could not download $bundle, the attestation bundle that release $Tag's SHA256SUMS lists. Nothing was installed."
         }
         Assert-Sum $Tag $bundle $Into
-        $null | & $Programs.Gh @verify --bundle (Join-Path $Into $bundle) *> $null
-        if ($LASTEXITCODE -ne 0) { Fail "$File has no build provenance from $Repo that gh can verify with release $Tag's attestation bundle. Nothing was installed." }
+        if (-not (Invoke-Check $Programs.Gh ($verify + @('--bundle', (Join-Path $Into $bundle))))) {
+          Fail "$File has no build provenance from $Repo that gh can verify with release $Tag's attestation bundle. Nothing was installed."
+        }
         return
       }
       $why = "gh isn't signed in, and release $Tag has no attestation bundle"
     }
   }
-  $Programs.ProvenanceUnchecked = "$File's build provenance wasn't checked, because $why; it was checked only against its SHA-256 in release $Tag's SHA256SUMS. To check its build provenance with gh 2.52 or later, signed in to github.com, run: `$env:GH_HOST = 'github.com'; gh release download $Tag -R $Repo -p $File; gh attestation verify $File -R $Repo --cert-identity $identity"
-  Warn $Programs.ProvenanceUnchecked
+  Warn "$File's build provenance wasn't checked, because $why; it was checked only against its SHA-256 in release $Tag's SHA256SUMS. To check its build provenance with gh 2.52 or later, signed in to github.com, run: `$env:GH_HOST = 'github.com'; gh release download $Tag -R $Repo -p $File; gh attestation verify $File -R $Repo --cert-identity $identity"
 }
 
 # Runs installed-copy.ts of the PDD Kit in $From on the copy $Copy. `record` lists everything in a copy this installer
@@ -449,9 +464,7 @@ function Set-App([string] $New, [scriptblock] $Ready) {
 }
 
 function Invoke-Npm([string] $Prefix, [string[]] $Arguments) {
-  $ErrorActionPreference = 'Continue'
-  $null | & (Find-AbsoluteCommand 'npm') --prefix $Prefix @Arguments | Out-Host
-  return $LASTEXITCODE -eq 0
+  return Invoke-Check (Find-AbsoluteCommand 'npm') (@('--prefix', $Prefix) + $Arguments)
 }
 
 # Installs release $Tag: unpacks it next to the installed copy, puts it in place, installs its dependencies there and
@@ -459,7 +472,7 @@ function Invoke-Npm([string] $Prefix, [string[]] $Arguments) {
 function Install-Release([string] $Tag, [string] $Platform) {
   $file = "pdd-kit-$($Tag.TrimStart('v'))-$Platform.zip"
   Assert-DataDir
-  Say "Installing PDD Kit $Tag ($Platform) in $ManagedApp"
+  Detail "Installing PDD Kit $Tag ($Platform) in $ManagedApp"
   if ($DryRun) {
     Say "  would download $file and SHA256SUMS from release $Tag of $Repo, check the file's SHA-256, and unpack it"
     return
@@ -498,13 +511,12 @@ function Build-Checkout([string] $Checkout) {
   $lock = Join-Path $Checkout 'package-lock.json'
   $marker = Join-Path $Checkout 'node_modules\.package-lock.json'
   if (-not (Test-Path -LiteralPath $marker) -or ((Get-Item -Force -LiteralPath $lock).LastWriteTimeUtc -gt (Get-Item -Force -LiteralPath $marker).LastWriteTimeUtc)) {
-    Say "Installing dependencies in $Checkout"
+    Detail "Installing dependencies in $Checkout"
     if (-not (Invoke-Npm $Checkout @('ci', '--no-audit', '--no-fund', '--no-update-notifier', '--loglevel=error'))) { Fail "Installing PDD Kit's dependencies failed; the output above says why." }
   }
-  Say 'Checking the native module that ast_grep uses'
+  Detail 'Checking the native module that ast_grep uses'
   if (-not (Invoke-Npm $Checkout @('run', '--loglevel=error', 'ensure', '--workspace', '@githubnext/pdd-kit-natives'))) {
-    $Programs.AstGrepMissing = "ast_grep is unavailable: the native module in $Checkout didn't build. Building it needs Rust and the Visual Studio C++ build tools; $(Join-Path $Checkout 'CONTRIBUTING.md') says how to install them. Then run this again."
-    Warn $Programs.AstGrepMissing
+    Warn "ast_grep is unavailable: the native module in $Checkout didn't build. Building it needs Rust and the Visual Studio C++ build tools; $(Join-Path $Checkout 'CONTRIBUTING.md') says how to install them. Then run this again."
   }
 }
 
@@ -531,7 +543,7 @@ function Install-Command([string] $App) {
       Fail "$($own[0]) exists and this installer did not write it. Move it away, then run this again."
     }
   }
-  Say "Installing the pdd-kit command in $CommandPath"
+  Detail "Installing the pdd-kit command in $CommandPath"
   if (-not $DryRun) {
     New-Item -ItemType Directory -Force -Path $BinDir -ErrorAction Stop | Out-Null
     $command = ConvertTo-Json -InputObject (Join-Path $App 'bin\pdd-kit.mjs') -Compress
@@ -585,11 +597,12 @@ function Test-BinDirEntry([string] $Entry) {
 function Add-BinDirToPath {
   $path = Get-UserPath
   if (@($path.Text -split ';' | Where-Object { Test-BinDirEntry $_ }).Count -gt 0) { return }
-  Say "Adding $BinDir to your PATH"
+  Detail "Adding $BinDir to your PATH"
   if ($DryRun) { return }
   Set-UserPath $(if ($path.Text) { "$BinDir;$($path.Text)" } else { $BinDir }) $path.Kind
   New-Item -ItemType File -Force -Path $PathMark -ErrorAction Stop | Out-Null
   $env:Path = "$BinDir;$env:Path"
+  Say 'Open a new terminal to use pdd-kit.'
 }
 
 function Install-PddKit {
@@ -597,7 +610,7 @@ function Install-PddKit {
   $checkout = Get-CheckoutRoot
   if ($checkout) {
     $app = $checkout
-    Say "Installing PDD Kit from the checkout $checkout"
+    Detail "Installing PDD Kit from the checkout $checkout"
     Build-Checkout $checkout
   } else {
     $app = $ManagedApp
@@ -612,7 +625,6 @@ function Install-PddKit {
 
   $setupCode = 0
   if (-not $Minimal) {
-    Say ''
     $setup = @('setup')
     if ($AgentList) { $setup += @('--agents', $AgentList) }
     if ($DryRun) { $setup += '--dry-run' }
@@ -620,22 +632,19 @@ function Install-PddKit {
     if ($DryRun -and -not (Test-Path -LiteralPath $command)) {
       Say "  would run: pdd-kit $($setup -join ' ')"
     } else {
-      $null | & $Programs.Node $command @setup | Out-Host
-      $setupCode = $LASTEXITCODE
+      $installBefore = $env:PDD_KIT_INSTALL
+      try {
+        $env:PDD_KIT_INSTALL = if ($ShowDetails) { 'verbose' } else { '1' }
+        $null | & $Programs.Node $command @setup | Out-Host
+        $setupCode = $LASTEXITCODE
+      } finally {
+        $env:PDD_KIT_INSTALL = $installBefore
+      }
     }
   }
 
-  Say ''
-  if ($DryRun) {
-    Say 'Dry run: nothing changed.'
-    return 0
-  }
-  Say "PDD Kit is installed in $app; the pdd-kit command is $CommandPath. Open a new terminal to use it."
-  if ($Minimal) { Say 'To set up your coding agents, run: pdd-kit setup' }
-  Say 'To remove PDD Kit, run: pdd-kit uninstall'
-  # Said again last, where a person looks once the output stops.
-  if ($Programs.AstGrepMissing) { Warn $Programs.AstGrepMissing }
-  if ($Programs.ProvenanceUnchecked) { Warn $Programs.ProvenanceUnchecked }
+  if ($DryRun) { Say 'Dry run: nothing changed.' }
+  elseif ($Minimal) { Say 'PDD Kit installed. To set up your coding agents, run: pdd-kit setup' }
   return $setupCode
 }
 

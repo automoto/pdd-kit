@@ -20,6 +20,11 @@ knowledge:
     contents: npm run build:native
   - name: plan
     contents: node bin/pdd-kit.mjs tool plan check .pdd-kit/plans/pdd-kit/plan.md
+  - name: lemmascript
+    contents: |
+      pdd-kit tool lemmascript install
+      pdd-kit tool lemmascript trust packages/setup/src/install-summary.ts packages/setup/src/install-summary.test.ts
+      For isolated mutation runs, restore the package's local .lake/package-overrides.json in each copy before lake build.
   - name: changelog
     contents: |
       npm run changelog:check

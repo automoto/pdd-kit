@@ -115,7 +115,7 @@ If a check fails, do not use the archive. On macOS or Linux, a failed SHA-256 ch
 
 ## Check your agent's integration
 
-For each agent that it configured, setup printed a check command. The following table shows that command and what its output contains. An MCP server is a program that gives an agent more tools. The `pdd-kit` server serves `ast_grep`, and the `pldb` server searches research papers:
+Use the command for each agent the installer set up. The following table shows the commands and what their output contains. An MCP server is a program that gives an agent more tools. The `pdd-kit` server serves `ast_grep`, and the `pldb` server searches research papers:
 
 | Agent | Run | The output shows |
 | --- | --- | --- |

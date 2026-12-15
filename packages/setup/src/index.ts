@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 import { agents, type Agent, type Outcome } from "./agents.ts";
+import { installSummary } from "./install-summary.ts";
 import { AgentProgram, machineFor, readState, writeState } from "./machine.ts";
 import { findProgram } from "./programs.ts";
 import { offerStatusLine, type StatusLineChoice } from "./status-line.ts";
@@ -79,18 +81,19 @@ function table(rows: readonly (readonly string[])[]): string {
 }
 
 /** Whether the native module ast_grep needs loads from PDD Kit's folder `app`; when it doesn't, the loader's own account of why and what to do. */
-async function astGrepLine(app: string): Promise<string> {
+async function astGrepLine(app: string, compact: boolean): Promise<string> {
   const natives = join(app, "packages", "natives");
   const { nativeModuleProblem } = (await import(pathToFileURL(join(natives, "binding.mjs")).href)) as { nativeModuleProblem(directory: string): string | undefined };
   const problem = nativeModuleProblem(natives);
-  return problem === undefined ? "ast_grep: PDD Kit's native module loads." : `ast_grep is unavailable: ${problem.replaceAll("\n", "\n  ")}`;
+  if (problem !== undefined) return `ast_grep is unavailable: ${problem.replaceAll("\n", "\n  ")}`;
+  return compact ? "" : "ast_grep: PDD Kit's native module loads.";
 }
 
 /**
  * An agent's row once setup offered its status line: what install did, then what became of the status line; unasked
  * when setup had no terminal to ask in.
  */
-async function withStatusLine(installed: string, ...offer: Parameters<typeof offerStatusLine>): Promise<{ outcome: Outcome; unasked?: true }> {
+async function withStatusLine(installed: string, ...offer: Parameters<typeof offerStatusLine>): Promise<{ outcome: Outcome; unasked?: true; notice?: string }> {
   let offered;
   try {
     offered = await offerStatusLine(...offer);
@@ -98,13 +101,20 @@ async function withStatusLine(installed: string, ...offer: Parameters<typeof off
     offered = { ok: false, why: (error as Error).message } as const;
   }
   if (!offered.ok) return { outcome: { ok: false, why: `${installed}, but the status line wasn't added: ${offered.why}` } };
-  return offered.done === undefined ? { outcome: { ok: true, done: installed }, unasked: true } : { outcome: { ok: true, done: `${installed}; ${offered.done}` } };
+  if (offered.done === undefined) return { outcome: { ok: true, done: installed }, unasked: true };
+  return { outcome: { ok: true, done: `${installed}; ${offered.done}` }, ...(offered.notice && { notice: offered.done }) };
 }
 
-/**
- * Runs `pdd-kit setup` with `args`; resolves with the exit code. Every agent setup knows gets a row: what setup did, or
- * why it didn't. The agents named with --agents are the only ones it touches.
- */
+function nextSteps(configured: Agent[]): string {
+  const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
+  const actions = configured.map(agent => {
+    if (agent.installerAction) return agent.installerAction;
+    const instruction = agent.afterwards ?? `Restart ${agent.label}.`;
+    return instruction.charAt(0).toLowerCase() + instruction.slice(1).replace(/\.$/, "");
+  });
+  return installSummary(version, listed(configured.map(agent => agent.label)), actions);
+}
+
 export async function runSetup(args: readonly string[], io: SetupIo, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Promise<number> {
   const request = parse(args);
   if ("help" in request) {
@@ -115,25 +125,38 @@ export async function runSetup(args: readonly string[], io: SetupIo, env: NodeJS
     io.err(`${request.problem}\nRun pdd-kit setup --help for its options.\n`);
     return 2;
   }
-  const machine = machineFor({ env, platform, dryRun: request.dryRun, say: line => io.out(`${line}\n`) });
+  const installer = !request.dryRun && (env.PDD_KIT_INSTALL === "1" || env.PDD_KIT_INSTALL === "verbose");
+  const compact = installer && env.PDD_KIT_INSTALL !== "verbose";
+  const machine = machineFor({
+    env, platform, dryRun: request.dryRun,
+    say(line, kind) {
+      if (!compact) io.out(`${line}\n`);
+      else if (kind === "notice") io.err(`${line.trimStart()}\n`);
+    },
+  });
   const state = readState(machine);
   const rows: string[][] = [["Agent", "Result", "Check"]];
-  const afterwards: string[] = [];
+  const configured: Agent[] = [];
   const unasked: string[] = [];
   let failures = 0;
   for (const agent of agents) {
     const named = request.selected?.includes(agent) ?? false;
     if (request.selected !== undefined && !named) continue;
     if (agent.platforms !== undefined && !agent.platforms.includes(platform)) {
-      if (named) rows.push([agent.label, `not set up on ${platform}`, ""]);
+      if (named) {
+        rows.push([agent.label, `not set up on ${platform}`, ""]);
+        if (compact) io.err(`${agent.label}: not set up on ${platform}.\n`);
+      }
       continue;
     }
     const file = findProgram(agent.program, env, platform);
     if (file === undefined) {
-      rows.push([agent.label, `not found: no ${agent.program} in an absolute PATH folder`, ""]);
+      const reason = `not found: no ${agent.program} in an absolute PATH folder`;
+      rows.push([agent.label, reason, ""]);
+      if (compact && named) io.err(`${agent.label}: ${reason}.\n`);
       continue;
     }
-    io.out(`Setting up PDD Kit for ${agent.label}\n`);
+    if (!compact) io.out(`Setting up PDD Kit for ${agent.label}\n`);
     let outcome: Outcome;
     try {
       outcome = agent.install(new AgentProgram(machine, file, agent.program), machine, state);
@@ -144,20 +167,31 @@ export async function runSetup(args: readonly string[], io: SetupIo, env: NodeJS
       const offered = await withStatusLine(outcome.done, { ...agent, statusLine: agent.statusLine }, machine, state, request.statusLine, io.ask);
       outcome = offered.outcome;
       if (offered.unasked) unasked.push(agent.label);
+      if (compact && offered.notice) io.err(`${agent.label}: ${offered.notice}\n`);
     }
     if (outcome.ok) {
       rows.push([agent.label, outcome.done, agent.check]);
-      if (agent.afterwards) afterwards.push(`${agent.label}: ${agent.afterwards}`);
+      configured.push(agent);
     } else {
       failures++;
       rows.push([agent.label, `failed: ${outcome.why}`, ""]);
+      if (compact) io.err(`${agent.label} setup failed: ${outcome.why}\n`);
     }
   }
   writeState(machine, state);
-  io.out(`\n${table(rows)}\n`);
-  if (machine.dryRun) io.out("\nDry run: nothing changed.\n");
-  else if (afterwards.length) io.out(`\nWhat's left:\n${afterwards.map(line => `  ${line}`).join("\n")}\n`);
-  if (unasked.length) io.out(`\nTo show verification progress in the status line of ${listed(unasked)}, run pdd-kit setup in a terminal, or pdd-kit setup --status-line yes.\n`);
-  io.out(`\n${await astGrepLine(machine.app)}\n`);
+  if (!compact) {
+    io.out(`\n${table(rows)}\n`);
+    const afterwards = configured.flatMap(agent => agent.afterwards ? [`  ${agent.label}: ${agent.afterwards}`] : []);
+    if (machine.dryRun) io.out("\nDry run: nothing changed.\n");
+    else if (!installer && afterwards.length) io.out(`\nWhat's left:\n${afterwards.join("\n")}\n`);
+    if (unasked.length) io.out(`\nTo show verification progress in the status line of ${listed(unasked)}, run pdd-kit setup in a terminal, or pdd-kit setup --status-line yes.\n`);
+  }
+  const native = await astGrepLine(machine.app, compact);
+  if (compact && native) io.err(`${native}\n`);
+  else if (native) io.out(`\n${native}\n`);
+  if (installer) {
+    if (failures && !configured.length) io.err("Fix the errors above, then run pdd-kit setup.\n");
+    else io.out((compact ? "" : "\n") + nextSteps(configured));
+  }
   return failures ? 1 : 0;
 }

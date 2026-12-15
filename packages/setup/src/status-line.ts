@@ -33,7 +33,7 @@ export interface StatusLineAgent {
 export type StatusLineChoice = "yes" | "no" | undefined;
 
 /** What became of a status line: done, with what changed (undefined when setup couldn't ask), or failed, with why. */
-type Offered = { ok: true; done: string | undefined } | { ok: false; why: string };
+type Offered = { ok: true; done: string | undefined; notice?: true } | { ok: false; why: string };
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -172,7 +172,7 @@ export async function offerStatusLine(
   const record = state.statusLine?.[agent.id];
   let edit = editFor(agent, machine, file, record);
   if ("set" in edit) return { ok: true, done: "status line already set" };
-  if ("keep" in edit) return { ok: true, done: edit.keep };
+  if ("keep" in edit) return { ok: true, notice: true, done: edit.keep };
   // The person agreed when setup first wrote it: renewing setup's own setting for this pdd-kit asks nothing again.
   if (!("problem" in edit) && edit.renews !== undefined && choice !== "no") return renewStatusLine(agent, machine, state, file, edit, edit.renews);
   if (choice === "no" || (choice === undefined && record !== undefined && "declined" in record)) return { ok: true, done: "no status line, as you chose" };
@@ -181,11 +181,11 @@ export async function offerStatusLine(
   // Setup keeps one record and one saved command for each agent, so it adds no status line that would replace either:
   // checked before it asks, so a no can't replace a record uninstall still needs.
   if (record !== undefined && "settings" in record && realPath(record.settings) !== realPath(file)) {
-    return { ok: true, done: `kept your status line: setup already manages ${printedPath(record.settings)} for ${agent.label}` };
+    return { ok: true, notice: true, done: `kept your status line: setup already manages ${printedPath(record.settings)} for ${agent.label}` };
   }
   const saved = originalFile(machine, agent);
   const keepSaved = `kept your status line: setup won't reuse or replace the saved command in ${printedPath(saved)}`;
-  if (present(saved)) return { ok: true, done: keepSaved };
+  if (present(saved)) return { ok: true, notice: true, done: keepSaved };
   if (machine.dryRun) {
     if (edit.kept) machine.say(`  would save your status line's command in ${printedPath(saved)}, for PDD Kit's status line to run first`);
     machine.say(`  ${choice === "yes" ? "would set" : "after a yes, would set"} statusLine in ${printedPath(file)} to ${JSON.stringify(edit.setting)}`);
@@ -203,11 +203,11 @@ export async function offerStatusLine(
       else state.statusLine = latest;
     }
     if (owner !== canonical(state.statusLine?.[agent.id]) || (record !== undefined && "settings" in record && profilePath(record.settings) !== location)) {
-      return { ok: true, done: `kept your status line: setup's record for ${agent.label} changed while setup asked` };
+      return { ok: true, notice: true, done: `kept your status line: setup's record for ${agent.label} changed while setup asked` };
     }
-    if (present(saved)) return { ok: true, done: keepSaved };
+    if (present(saved)) return { ok: true, notice: true, done: keepSaved };
     if (file !== agent.statusLine.settings(machine) || location !== profilePath(file)) {
-      return { ok: true, done: `kept your status line: the settings file for ${agent.label} changed while setup asked` };
+      return { ok: true, notice: true, done: `kept your status line: the settings file for ${agent.label} changed while setup asked` };
     }
     if (!/^y(es)?$/i.test(answer.trim())) {
       // A no is remembered only in place of no record: a record of what setup changed stays for uninstall.
@@ -220,10 +220,10 @@ export async function offerStatusLine(
     const offered = edit;
     edit = editFor(agent, machine, file);
     if ("set" in edit) return { ok: true, done: "status line already set" };
-    if ("keep" in edit) return { ok: true, done: edit.keep };
+    if ("keep" in edit) return { ok: true, notice: true, done: edit.keep };
     if ("problem" in edit) return { ok: false, why: edit.problem };
     if (!same(offered.before, edit.before)) {
-      return { ok: true, done: `kept your status line: statusLine in ${printedPath(file)} changed while setup asked` };
+      return { ok: true, notice: true, done: `kept your status line: statusLine in ${printedPath(file)} changed while setup asked` };
     }
   }
   if (edit.kept) {
@@ -258,11 +258,11 @@ type Recorded = Exclude<StatusLineRecord, { declined: true }>;
 function renewStatusLine(agent: StatusLineAgent, machine: Machine, state: SetupState, file: string, edit: Extract<Edit, { path: string }>, earlier: Recorded): Offered {
   const saved = originalFile(machine, agent);
   if (earlier.original === undefined && present(saved)) {
-    return { ok: true, done: `kept your status line: setup won't reuse or replace the saved command in ${printedPath(saved)}` };
+    return { ok: true, notice: true, done: `kept your status line: setup won't reuse or replace the saved command in ${printedPath(saved)}` };
   }
   if (earlier.original !== undefined) {
     const bytes = readRegularFile(saved);
-    if (bytes === undefined || sha256(bytes) !== earlier.original) return { ok: true, done: `kept your status line: the saved command in ${printedPath(saved)} changed since setup wrote it` };
+    if (bytes === undefined || sha256(bytes) !== earlier.original) return { ok: true, notice: true, done: `kept your status line: the saved command in ${printedPath(saved)} changed since setup wrote it` };
   }
   if (machine.dryRun) {
     machine.say(`  would update statusLine in ${printedPath(file)} to ${JSON.stringify(edit.setting)}, for this pdd-kit`);

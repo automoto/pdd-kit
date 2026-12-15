@@ -66,7 +66,7 @@ export interface Machine {
   /** PDD Kit's data folder: proof toolchains, and setup's own record. */
   readonly dataHome: string;
   readonly dryRun: boolean;
-  say(line: string): void;
+  say(line: string, kind?: "notice"): void;
   /**
    * Saves setup's record now, for a step that must be on disk before the next command runs. Uninstall sets it to save only
    * while the record is the one it listed, and to throw when it can't; unset, the record is written as writeState writes
@@ -78,7 +78,7 @@ export interface Machine {
 /** PDD Kit's folder: this package sits at packages/setup in it. */
 export const pddKitFolder = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 
-export function machineFor(options: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; dryRun: boolean; say(line: string): void; app?: string }): Machine {
+export function machineFor(options: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; dryRun: boolean; say: Machine["say"]; app?: string }): Machine {
   const { platform } = options;
   // Gemini CLI reads a relative GEMINI_CLI_HOME against the folder it runs in, and setup runs it in another folder, so
   // setup resolves it once and uses that one profile for its checks and for every Gemini CLI call.
@@ -159,7 +159,7 @@ export class AgentProgram {
     const ran = runProgram(this.file, args, { cwd: options.cwd, env: this.machine.env, platform: this.machine.platform });
     const output = `${ran.stdout}${ran.stderr}`;
     if (ran.status === 0 || options.nothingThere?.test(output)) return true;
-    for (const line of output.trim().split(/\r?\n/).filter(Boolean)) this.machine.say(`    ${printedTail(line)}`);
+    for (const line of output.trim().split(/\r?\n/).filter(Boolean)) this.machine.say(`    ${printedTail(line)}`, "notice");
     return false;
   }
 }

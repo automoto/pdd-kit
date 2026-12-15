@@ -32,9 +32,13 @@ for arg in "$@"; do
   previous="$arg"
 done
 case " $* " in
-  *" ci "*) mkdir -p "$prefix/node_modules" && echo '{}' > "$prefix/node_modules/.package-lock.json"
+  *" ci "*) echo 'added 12 packages in 1s'
+    [ -z "$NPM_WARNING" ] || echo "npm warn $NPM_WARNING" >&2
+    mkdir -p "$prefix/node_modules" && echo '{}' > "$prefix/node_modules/.package-lock.json"
     [ -z "$LINK_DATA_TO" ] || { mv "$HOME/.pdd-kit" "$LINK_DATA_TO" && ln -s "$LINK_DATA_TO" "$HOME/.pdd-kit"; } ;;
-  *" ensure "*) [ -z "$NATIVE_FAILS" ] || exit 1 ;;
+  *" ensure "*) [ -z "$NATIVE_FAILS" ] || { echo 'Load errors: ERR_DLOPEN_FAILED' >&2; exit 1; }
+    if [ -n "$STALE_BUILD" ]; then echo "PDD Kit's native module loads, but it is older than its Rust sources. Rebuild it." >&2
+    else echo "PDD Kit's native module loads." >&2; fi ;;
 esac`;
 
 /**
@@ -64,16 +68,19 @@ case "$1 $2" in
   "release download")
     tag="$3"; shift 3; into=""; files=""
     while [ $# -gt 0 ]; do case "$1" in -p) files="$files $2"; shift 2 ;; -D) into="$2"; shift 2 ;; *) shift ;; esac; done
-    for file in $files; do cp "$RELEASES/$tag/$file" "$into/" || exit 1; done ;;
+    for file in $files; do cp "$RELEASES/$tag/$file" "$into/" || exit 1; done
+    echo 'Downloaded release asset' ;;
   "attestation verify")
     if [ "$3" = --help ]; then
       [ -z "$GH_OLD" ] || exit 1
       echo "      --bundle string"; [ -n "$GH_NO_SIGNER" ] || echo "      --cert-identity string"
     else
+      echo 'Loaded digest' >&2
+      [ -z "$GH_WARNING" ] || echo "Warning: $GH_WARNING" >&2
       bundle=""; identity=""; previous=""
       for arg in "$@"; do [ "$previous" = --bundle ] && bundle="$arg"; [ "$previous" = --cert-identity ] && identity="$arg"; previous="$arg"; done
       # A bundle passes only when its release workflow ran at the tag --cert-identity names.
-      if [ -n "$bundle" ]; then grep -q "\\"attested\\": \\"\${identity##*@refs/tags/}\\"" "$bundle" || exit 1; else [ -z "$ATTESTATION_FAILS" ] || exit 1; fi
+      if [ -n "$bundle" ]; then grep -q "\\"attested\\": \\"\${identity##*@refs/tags/}\\"" "$bundle" || exit 1; else [ -z "$ATTESTATION_FAILS" ] || { echo 'No matching certificate'; exit 1; }; fi
     fi ;;
 esac`;
 
@@ -101,12 +108,19 @@ function fakePddKit(dir: string, version: string) {
   mkdirSync(join(dir, "bin"), { recursive: true });
   mkdirSync(join(dir, "packages", "natives"), { recursive: true });
   mkdirSync(join(dir, "scripts"), { recursive: true });
-  writeFileSync(join(dir, "package.json"), `{\n  "name": "@githubnext/pdd-kit",\n  "version": "${version}"\n}\n`);
+  writeFileSync(join(dir, "package.json"), `{\n  "name": "@githubnext/pdd-kit",\n  "version": "${version}",\n  "type": "module"\n}\n`);
   writeFileSync(join(dir, "package-lock.json"), "{}\n");
   writeFileSync(join(dir, "packages", "natives", "package.json"), "{}\n");
   writeFileSync(
     join(dir, "bin", "pdd-kit.mjs"),
-    `import { appendFileSync } from "node:fs";\nappendFileSync(process.env.CALLS, ["pdd-kit ${version}", ...process.argv.slice(2)].join(" ") + "\\n");\nconsole.log("pdd-kit ${version}", ...process.argv.slice(2));\n`,
+    `import { appendFileSync } from "node:fs";
+appendFileSync(process.env.CALLS, ["pdd-kit ${version}", ...process.argv.slice(2)].join(" ") + "\\n");
+console.log("pdd-kit ${version}", ...process.argv.slice(2));
+if (process.argv[2] === "setup") {
+  if (process.env.SETUP_FAILS) { console.error("Could not set up Claude Code."); process.exit(2); }
+  console.log("setup mode:", process.env.PDD_KIT_INSTALL);
+}
+`,
   );
   cpSync(installer, join(dir, "scripts", "install.sh"));
   for (const file of ["installed-copy.ts", "copy-plan.ts"]) cpSync(join(repo, "packages", "setup", "src", file), join(dir, "packages", "setup", "src", file));
@@ -187,6 +201,7 @@ function world({ gh = true, latest = "v0.3.0", previous = "v0.2.0" } = {}) {
     releases,
     app: join(home, ".pdd-kit", "app"),
     command: join(home, ".local", "bin", "pdd-kit"),
+    path: env().PATH,
     calls: () => (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : []),
     /** install.sh piped to bash, as the one-line install runs it. */
     pipe: (args: string[] = [], extra: Record<string, string> = {}, cwd = root) =>
@@ -215,7 +230,7 @@ function pddKit(w: World, ...args: string[]) {
 
 test("installs the latest release for this machine, puts the command in ~/.local/bin, and runs pdd-kit setup", { skip }, () => {
   const w = world();
-  const { status, out } = w.pipe();
+  const { status, out } = w.inOrder([], { PATH: `${dirname(w.command)}:${w.path}` });
   assert.equal(status, 0, out);
   const record = JSON.parse(readFileSync(join(w.app, ".pdd-kit-installer"), "utf8")) as { files: Record<string, string> };
   assert.equal(record.files["bin/pdd-kit.mjs"], `sha256:${sha256(join(w.app, "bin", "pdd-kit.mjs"))}`);
@@ -228,7 +243,21 @@ test("installs the latest release for this machine, puts the command in ~/.local
   assert.ok(calls.some(call => call.startsWith("gh attestation verify ") && call.endsWith("pdd-kit-0.3.0-linux-x64.tar.gz -R githubnext/pdd-kit --cert-identity https://github.com/githubnext/pdd-kit/.github/workflows/release.yml@refs/tags/v0.3.0")), calls.join("\n"));
   assert.ok(calls.some(call => / ci --omit=dev --ignore-scripts /.test(call)), calls.join("\n"));
   assert.ok(calls.includes("pdd-kit 0.3.0 setup"), calls.join("\n"));
-  assert.match(out, /To remove PDD Kit, run: pdd-kit uninstall/);
+  assert.ok(calls.some(call => call.includes(" ensure --workspace @githubnext/pdd-kit-natives")), calls.join("\n"));
+  assert.equal(out, "pdd-kit 0.3.0 setup\nsetup mode: 1\n");
+});
+
+test("--verbose shows the install and checks, with PATH advice before setup's final output", { skip }, () => {
+  const w = world();
+  const { status, out } = w.inOrder(["--verbose", "--agents", "claude"]);
+  assert.equal(status, 0, out);
+  assert.ok(out.includes(`Installing the pdd-kit command in ${w.command}`), out);
+  assert.match(out, /Downloaded release asset/);
+  assert.match(out, /Loaded digest/);
+  assert.match(out, /added 12 packages/);
+  assert.match(out, /PDD Kit's native module loads\./);
+  assert.doesNotMatch(out, /fake-token|uninstall/);
+  assert.match(out, /Then open a new terminal\.\npdd-kit 0\.3\.0 setup --agents claude\nsetup mode: verbose\n$/);
 });
 
 test("records the new copy also when its path goes through a link, as macOS's temporary folder does", { skip }, () => {
@@ -317,10 +346,10 @@ test("takes only a release tag from --version and from the release lookup", { sk
 
 test("--minimal installs PDD Kit and the command, and sets up no agent", { skip }, () => {
   const w = world();
-  const { status, out } = w.pipe(["--minimal"]);
+  const { status, out } = w.inOrder(["--minimal"], { PATH: `${dirname(w.command)}:${w.path}` });
   assert.equal(status, 0, out);
   assert.ok(!w.calls().some(call => call.includes(" setup")), w.calls().join("\n"));
-  assert.match(out, /To set up your coding agents, run: pdd-kit setup/);
+  assert.equal(out, "PDD Kit installed. To set up your coding agents, run: pdd-kit setup\n");
   assert.equal(w.pipe(["--minimal", "--agents", "claude"]).status, 2);
 });
 
@@ -336,7 +365,9 @@ test("--dry-run downloads and changes nothing", { skip }, () => {
   const { status, out } = w.pipe(["--dry-run"]);
   assert.equal(status, 0, out);
   assert.match(out, /would download pdd-kit-0\.3\.0-linux-x64\.tar\.gz and SHA256SUMS from release v0\.3\.0/);
+  assert.match(out, /would run: pdd-kit setup --dry-run/);
   assert.match(out, /Dry run: nothing changed/);
+  assert.doesNotMatch(out, /PDD Kit installed/);
   assert.ok(!existsSync(w.app) && !existsSync(w.command));
   assert.ok(!w.calls().some(call => call.startsWith("gh release download")));
 });
@@ -352,7 +383,7 @@ test("refuses a release file whose SHA-256 doesn't match SHA256SUMS, and keeps t
   assert.deepEqual(readdir(dirname(w.app)).filter(name => name.startsWith("app.")), []);
 });
 
-test("without a gh that can check build provenance it installs the release, and says at once and again last that the provenance wasn't checked, and how to check it", { skip }, () => {
+test("without a gh that can check build provenance, explains how to check it before setup's summary", { skip }, () => {
   const cases: [string, World, Record<string, string>, string][] = [
     ["no gh", world({ gh: false }), {}, "gh, the GitHub CLI, isn't on PATH"],
     ["an old gh", world(), { GH_OLD: "1" }, "this gh can't check it (gh attestation verify --cert-identity needs gh 2.52 or later)"],
@@ -369,8 +400,8 @@ test("without a gh that can check build provenance it installs the release, and 
     const { status, out } = w.inOrder([], extra);
     assert.equal(status, 0, `${name}: ${out}`);
     const warning = `warning: pdd-kit-0.3.0-linux-x64.tar.gz's build provenance wasn't checked, because ${why}; it was checked only against its SHA-256 in release v0.3.0's SHA256SUMS. To check its build provenance with gh 2.52 or later, signed in to github.com, run: GH_HOST=github.com gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-linux-x64.tar.gz && GH_HOST=github.com gh attestation verify pdd-kit-0.3.0-linux-x64.tar.gz -R githubnext/pdd-kit --cert-identity https://github.com/githubnext/pdd-kit/.github/workflows/release.yml@refs/tags/v0.3.0`;
-    assert.equal(out.split(warning).length - 1, 2, `${name}: the warning is said twice:\n${out}`);
-    assert.ok(out.trimEnd().endsWith(warning), `${name}: the warning is said last:\n${out}`);
+    assert.equal(out.split(warning).length - 1, 1, `${name}: ${out}`);
+    assert.ok(out.endsWith("pdd-kit 0.3.0 setup\nsetup mode: 1\n"), `${name}: ${out}`);
     assert.ok(!w.calls().some(call => /^gh attestation verify .*\.tar\.gz /.test(call)), `${name}: ${w.calls().join("\n")}`);
     assert.equal(pddKit(w, "--version"), "pdd-kit 0.3.0 --version");
   }
@@ -469,6 +500,7 @@ test("refuses a release file gh can't verify the build provenance of", { skip },
   const w = world();
   const { status, out } = w.pipe([], { ATTESTATION_FAILS: "1" });
   assert.equal(status, 1);
+  assert.match(out, /No matching certificate/);
   assert.match(out, /has no build provenance from githubnext\/pdd-kit that gh can verify/);
   assert.ok(!existsSync(w.app));
 });
@@ -478,6 +510,7 @@ test("keeps the installed PDD Kit when the new release's native module doesn't l
   assert.equal(w.pipe(["--version", "v0.2.0"]).status, 0);
   const { status, out } = w.pipe([], { NATIVE_FAILS: "1" });
   assert.equal(status, 1);
+  assert.match(out, /Load errors: ERR_DLOPEN_FAILED/);
   assert.match(out, /PDD Kit v0\.3\.0 wasn't installed: its native module for linux-x64 doesn't load on this machine, as the message above says\. Nothing was replaced\./);
   assert.doesNotMatch(out, /Rust|rustup|C compiler/);
   assert.equal(pddKit(w, "--version"), "pdd-kit 0.2.0 --version");
@@ -486,7 +519,7 @@ test("keeps the installed PDD Kit when the new release's native module doesn't l
 test("picks the build by the processor of the node that runs PDD Kit, not by uname, as in a Rosetta terminal with an ARM64 node", { skip }, () => {
   const w = world();
   // uname -m says x86_64, as a terminal that Rosetta runs says on an ARM64 Mac, while node runs on ARM64.
-  const { status, out } = w.pipe([], { FAKE_OS: "Darwin", FAKE_ARCH: "x86_64", ...w.nodeArch("arm64") });
+  const { status, out } = w.pipe(["--verbose"], { FAKE_OS: "Darwin", FAKE_ARCH: "x86_64", ...w.nodeArch("arm64") });
   assert.equal(status, 1, out);
   assert.match(out, /Installing PDD Kit v0\.3\.0 \(darwin-arm64\)/);
   assert.match(out, /Release v0\.3\.0 has no build for this machine \(darwin-arm64\)/);
@@ -524,7 +557,7 @@ test("on every macOS and Linux machine a release is built for, asks for the arch
 test("installs the musl release on Linux with musl, such as Alpine, for its processor", { skip }, () => {
   for (const [arch, platform] of [["x64", "linux-x64-musl"], ["arm64", "linux-arm64-musl"]] as const) {
     const musl = world();
-    const { status, out } = musl.pipe([], { FAKE_MUSL: "1", ...musl.nodeArch(arch) });
+    const { status, out } = musl.pipe(["--verbose"], { FAKE_MUSL: "1", ...musl.nodeArch(arch) });
     assert.equal(status, 0, out);
     assert.match(out, new RegExp(`Installing PDD Kit v0\\.3\\.0 \\(${platform}\\)`));
     assert.ok(musl.calls().some(call => call.startsWith(`gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-${platform}.tar.gz `)), musl.calls().join("\n"));
@@ -536,7 +569,7 @@ test("installs the newest prerelease while there is no stable release, and says 
   const w = world();
   const { status, out } = w.pipe([], { LATEST: "", RELEASE_LIST: releaseList(["v0.3.0", true], ["v0.2.0", true]) });
   assert.equal(status, 0, out);
-  assert.match(out, /githubnext\/pdd-kit has no stable release yet, so this installs its newest prerelease, v0\.3\.0\.\nInstalling PDD Kit v0\.3\.0 \(linux-x64\)/);
+  assert.match(out, /githubnext\/pdd-kit has no stable release yet, so this installs its newest prerelease, v0\.3\.0\./);
   assert.doesNotMatch(out, /Not Found/);
   assert.equal(pddKit(w, "--version"), "pdd-kit 0.3.0 --version");
   assert.ok(!w.calls().some(call => / clone /.test(call)), w.calls().join("\n"));
@@ -605,16 +638,34 @@ test("says a release that has no build for this machine has none, and installs n
   assert.ok(!existsSync(w.app));
 });
 
-test("in a checkout whose native module didn't build, says last, too, that building it needs Rust and a C compiler, and only then", { skip }, () => {
+test("in a checkout whose native module didn't build, says that building it needs Rust and a C compiler, and only then", { skip }, () => {
   const w = world();
   const failed = w.run(["--minimal"], { NATIVE_FAILS: "1" });
   const warning = `warning: ast_grep is unavailable: the native module in ${w.checkout} didn't build. Building it needs Rust and a C compiler; ${join(w.checkout, "CONTRIBUTING.md")} says how to install them. Then run this again.`;
   assert.equal(failed.status, 0, failed.out);
-  assert.equal(failed.out.split(warning).length, 3, failed.out);
-  assert.ok(failed.out.trimEnd().endsWith(warning), failed.out);
+  assert.equal(failed.out.split(warning).length - 1, 1, failed.out);
   const built = w.run(["--minimal"]);
   assert.equal(built.status, 0, built.out);
   assert.doesNotMatch(built.out, /ast_grep is unavailable/);
+});
+
+test("quiet installs still show gh, dependency and stale checkout build warnings", { skip }, () => {
+  const w = world();
+  const release = w.inOrder([], { GH_WARNING: "update gh", NPM_WARNING: "update npm" });
+  assert.equal(release.status, 0, release.out);
+  assert.match(release.out, /Warning: update gh\nnpm warn update npm\n/);
+  const checkout = w.run([], { STALE_BUILD: "1" });
+  assert.equal(checkout.status, 0, checkout.out);
+  assert.match(checkout.out, /older than its Rust sources\. Rebuild it\./);
+  assert.doesNotMatch(checkout.out, /Installing dependencies|Checking the native module|added 12 packages/);
+});
+
+test("the install preserves setup's error and exit code and adds no success message", { skip }, () => {
+  const w = world();
+  const { status, out } = w.inOrder([], { SETUP_FAILS: "1" });
+  assert.equal(status, 2, out);
+  assert.match(out, /Could not set up Claude Code\.\n$/);
+  assert.doesNotMatch(out, /installed|uninstall/);
 });
 
 test("refuses a ~/.pdd-kit/app that is a link, and removes nothing through it", { skip }, () => {

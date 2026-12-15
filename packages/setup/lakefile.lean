@@ -15,6 +15,10 @@ lean_lib CopyPlan where
   srcDir := "src"
   roots := #[`«copy-plan.types», `«copy-plan.def», `«copy-plan.proof», `«copy-plan.test.types», `«copy-plan.test.def», `«copy-plan.test.proof»]
 
+lean_lib InstallSummary where
+  srcDir := "src"
+  roots := #[`«install-summary.types», `«install-summary.def», `«install-summary.proof», `«install-summary.test.types», `«install-summary.test.def», `«install-summary.test.proof»]
+
 -- src/marketplace-rules.ts and its tests
 lean_lib MarketplaceRules where
   srcDir := "src"

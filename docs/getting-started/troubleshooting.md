@@ -15,9 +15,9 @@ The following table matches each common installer or `pdd-kit setup` message to 
 | A checkout install warns that `ast_grep` is unavailable. | The native module of the checkout did not build. Install Rust and a C compiler, as [Prepare a checkout](../../CONTRIBUTING.md#prepare-a-checkout) describes. Then run the installer again. |
 | `~/.pdd-kit` is a link, or not a folder. | Make `~/.pdd-kit` a folder, or move it away. Then run the installer again. |
 | `… is not on PATH, and agents need pdd-kit there`, or `pdd-kit: command not found` | Add `~/.local/bin` to your `PATH` with the command that the installer prints, then open a new terminal. On Windows, open a new terminal. |
-| `not found: no … in an absolute PATH folder` for an agent you use | Install the agent, or put its command in a folder that your `PATH` names by its full path. Setup skips relative entries such as `.`. Then run `pdd-kit setup` again. |
-| A setup row says the agent has a `pdd-kit` integration from another source. | Remove that integration with the command in the row. Then run `pdd-kit setup` again. |
-| `failed:` and a reason, in an agent's row | Fix what the reason says, then run `pdd-kit setup` again. |
+| Your agent isn't in the install summary, or setup says `not found: no … in an absolute PATH folder`. | Install the agent, or put its command in a folder that your `PATH` names by its full path. Setup skips relative entries such as `.`. Then run `pdd-kit setup` again. |
+| Setup says the agent has a `pdd-kit` integration from another source. | Remove that integration with the command setup prints. Then run `pdd-kit setup` again. |
+| Setup failed for an agent. | Fix what the reason says, then run `pdd-kit setup` again. |
 | An MCP integration reports that `pdd-kit` is not on `PATH`. | Start the agent from a shell where `pdd-kit --version` works. |
 
 In the table, `PLATFORM` is the name of your system, such as `linux-x64-gnu`, `darwin-arm64`, or `win32-x64-msvc`.

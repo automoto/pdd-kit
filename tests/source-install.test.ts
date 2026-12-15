@@ -63,8 +63,8 @@ test(`installs from source with ${shell ?? "the installer"}, with a native modul
     : spawnSync("bash", ["--norc", "--noprofile", join(app, "scripts", "install.sh"), "--minimal"], { cwd: home, env, encoding: "utf8", timeout });
   const said = `${installed.stdout}${installed.stderr}`;
   assert.equal(installed.status, 0, said);
-  assert.match(said, /Installing PDD Kit from the checkout/, said);
-  assert.doesNotMatch(said, /ast_grep is unavailable/, said);
+  assert.match(said, /PDD Kit installed\. To set up your coding agents, run: pdd-kit setup/, said);
+  assert.doesNotMatch(said, /ast_grep|native module|uninstall/, said);
 
   const args = ["--prefix", app, "run", "--loglevel=error", "ensure", "--workspace", "@githubnext/pdd-kit-natives"];
   // npm is a .cmd file on Windows, which runs only through cmd, with the path that has a space quoted.

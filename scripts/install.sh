@@ -22,19 +22,15 @@ readonly MANAGED_APP="$HOME/.pdd-kit/app"
 # The record of what this installer put in its copy of PDD Kit, a release it unpacked or a clone: it marks the copy as
 # the installer's, and the installer's next update and pdd-kit uninstall remove only the files it lists.
 readonly RELEASE_MARK=".pdd-kit-installer"
-# Set by download_release when it couldn't check a release file's build provenance: the warning, said again last.
-provenance_unchecked=""
 # The mark of a clone that an earlier installer made, which this one replaces with a release.
 readonly CLONE_MARK=".git/pdd-kit-installer"
 # The platforms each release has a build for, in its file names.
 readonly PLATFORMS="darwin-x64, darwin-arm64, linux-x64, linux-arm64, linux-x64-musl, linux-arm64-musl, win32-x64 and win32-arm64"
 readonly CONTRIBUTING_URL="https://github.com/$REPO/blob/main/CONTRIBUTING.md"
-# Why ast_grep is unavailable after a checkout install, said again last; empty when its native module loads.
-ast_grep_missing=""
 
 usage() {
   cat <<EOF
-Usage: install.sh [--version TAG | --prerelease] [--minimal] [--agents LIST] [--dry-run]
+Usage: install.sh [--version TAG | --prerelease] [--minimal] [--agents LIST] [--dry-run] [--verbose]
 
 Installs PDD Kit in ~/.pdd-kit/app and the pdd-kit command in $BIN_DIR, then runs pdd-kit setup, which sets up
 PDD Kit for each coding agent on this machine. Running it again updates PDD Kit. It installs the latest stable
@@ -46,6 +42,7 @@ Options:
   --minimal      Installs only PDD Kit and the pdd-kit command, and sets up no agent.
   --agents LIST  Sets up only these agents, comma-separated (pdd-kit setup --help lists them).
   --dry-run      Prints what the installer would change, and changes nothing.
+  --verbose      Shows installation paths, commands and checks for each agent.
   -h, --help     Shows this help.
 
 To remove PDD Kit, run: pdd-kit uninstall
@@ -57,6 +54,7 @@ prerelease=0
 minimal=0
 agents=""
 dry_run=0
+install_mode=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --version | --agents)
@@ -70,6 +68,7 @@ while [ $# -gt 0 ]; do
     --prerelease) prerelease=1; shift ;;
     --minimal) minimal=1; shift ;;
     --dry-run) dry_run=1; shift ;;
+    --verbose) install_mode=verbose; shift ;;
     -h | --help) usage; exit 0 ;;
     *) echo "install.sh: unknown option $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -101,15 +100,23 @@ PATH="$(absolute_path)"
 export PATH
 
 say() { printf '%s\n' "$*"; }
+detail() { if [ "$dry_run" = 1 ] || [ "$install_mode" = verbose ]; then say "$*"; fi; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
-# Runs a command, or prints it under --dry-run. Its stdin is empty: piped to bash, this script is bash's stdin.
 run() {
+  local output status
   if [ "$dry_run" = 1 ]; then
     say "  would run: $*"
-  else
+  elif [ "$install_mode" = verbose ]; then
+    say "  $*"
     "$@" </dev/null
+  elif output="$("$@" </dev/null 2>&1)"; then
+    printf '%s\n' "$output" | awk 'tolower($0) ~ /warn|error|loads, but|^pdd_kit_skip_native_build /' >&2
+  else
+    status=$?
+    [ -z "$output" ] || printf '%s\n' "$output" >&2
+    return "$status"
   fi
 }
 
@@ -333,7 +340,7 @@ download_release() {
   if gh_signed_in; then signed=1; fi
   for name in SHA256SUMS "$file"; do
     if [ "$signed" = 1 ]; then
-      "$GH" release download "$tag" -R "$REPO" -p "$name" -D "$into" --clobber </dev/null ||
+      run "$GH" release download "$tag" -R "$REPO" -p "$name" -D "$into" --clobber ||
         die "Could not download $name from release $tag of $REPO."
     else
       download "https://github.com/$REPO/releases/download/$tag/$name" "$into/$name" ||
@@ -356,7 +363,7 @@ download_release() {
   elif "$GH" auth token --hostname github.com >/dev/null 2>&1 </dev/null; then
     # gh auth token looks the sign-in up where gh keeps it, and asks GitHub nothing: a sign-in that gh auth status can't
     # confirm now, as when GitHub can't be reached, still has the provenance checked, and a failed check refuses the file.
-    "$GH" "${verify[@]}" >/dev/null </dev/null ||
+    run "$GH" "${verify[@]}" ||
       die "$file has no build provenance from $REPO that gh can verify. Nothing was installed."
     return
   elif [ -n "$(listed_sum "$bundle" "$into")" ]; then
@@ -367,14 +374,13 @@ download_release() {
     download "https://github.com/$REPO/releases/download/$tag/$bundle" "$into/$bundle" ||
       die "Could not download $bundle, the attestation bundle that release $tag's SHA256SUMS lists. Nothing was installed."
     check_sum "$tag" "$bundle" "$into"
-    "$GH" "${verify[@]}" --bundle "$into/$bundle" >/dev/null </dev/null ||
+    run "$GH" "${verify[@]}" --bundle "$into/$bundle" ||
       die "$file has no build provenance from $REPO that gh can verify with release $tag's attestation bundle. Nothing was installed."
     return
   else
     why="gh isn't signed in, and release $tag has no attestation bundle"
   fi
-  provenance_unchecked="$file's build provenance wasn't checked, because $why; it was checked only against its SHA-256 in release $tag's SHA256SUMS. To check its build provenance with gh 2.52 or later, signed in to github.com, run: GH_HOST=github.com gh release download $tag -R $REPO -p $file && GH_HOST=github.com gh attestation verify $file -R $REPO --cert-identity $identity"
-  warn "$provenance_unchecked"
+  warn "$file's build provenance wasn't checked, because $why; it was checked only against its SHA-256 in release $tag's SHA256SUMS. To check its build provenance with gh 2.52 or later, signed in to github.com, run: GH_HOST=github.com gh release download $tag -R $REPO -p $file && GH_HOST=github.com gh attestation verify $file -R $REPO --cert-identity $identity"
 }
 
 # Stops unless ~/.pdd-kit, which holds the installer's copy, is a folder or not there yet: never a link to a folder
@@ -421,7 +427,7 @@ install_release() {
   local tag="$1" platform="$2"
   local file="pdd-kit-${tag#v}-$platform.tar.gz"
   check_data_dir
-  say "Installing PDD Kit $tag ($platform) in $MANAGED_APP"
+  detail "Installing PDD Kit $tag ($platform) in $MANAGED_APP"
   if [ "$dry_run" = 1 ]; then
     say "  would download $file and SHA256SUMS from release $tag of $REPO, check the file's SHA-256, and unpack it"
     return
@@ -433,11 +439,11 @@ install_release() {
   tar -xzf "$STAGING/$file" -C "$STAGING" || die "Could not unpack $file."
   local unpacked="$STAGING/pdd-kit"
   [ -f "$unpacked/package.json" ] || die "$file holds no pdd-kit folder."
-  npm --prefix "$unpacked" ci --omit=dev --ignore-scripts --no-audit --no-fund --no-update-notifier --loglevel=error </dev/null ||
+  run npm --prefix "$unpacked" ci --omit=dev --ignore-scripts --no-audit --no-fund --no-update-notifier --loglevel=error ||
     die "Installing PDD Kit's dependencies failed; the output above says why. Nothing was replaced."
   # The workspace goes by its name: npm reads a workspace path against the folder it runs in, which can be anywhere.
   # The release carries its native module, built for this platform; ensure only checks that it loads, and says why not.
-  npm --prefix "$unpacked" run --loglevel=error ensure --workspace @githubnext/pdd-kit-natives </dev/null ||
+  run npm --prefix "$unpacked" run --loglevel=error ensure --workspace @githubnext/pdd-kit-natives ||
     die "PDD Kit $tag wasn't installed: its native module for $platform doesn't load on this machine, as the message above says. Nothing was replaced."
   record_copy "$unpacked"
   replace_app "$unpacked"
@@ -450,15 +456,13 @@ build_checkout() {
   local checkout="$1"
   local marker="$checkout/node_modules/.package-lock.json"
   if [ ! -f "$marker" ] || [ "$checkout/package-lock.json" -nt "$marker" ]; then
-    say "Installing dependencies in $checkout"
+    detail "Installing dependencies in $checkout"
     run npm --prefix "$checkout" ci --no-audit --no-fund --no-update-notifier --loglevel=error ||
       die "Installing PDD Kit's dependencies failed; the output above says why."
   fi
-  say "Checking the native module that ast_grep uses"
-  if ! run npm --prefix "$checkout" run --loglevel=error ensure --workspace @githubnext/pdd-kit-natives; then
-    ast_grep_missing="ast_grep is unavailable: the native module in $checkout didn't build. Building it needs Rust and a C compiler; $checkout/CONTRIBUTING.md says how to install them. Then run this again."
-    warn "$ast_grep_missing"
-  fi
+  detail "Checking the native module that ast_grep uses"
+  run npm --prefix "$checkout" run --loglevel=error ensure --workspace @githubnext/pdd-kit-natives ||
+    warn "ast_grep is unavailable: the native module in $checkout didn't build. Building it needs Rust and a C compiler; $checkout/CONTRIBUTING.md says how to install them. Then run this again."
 }
 
 # Whether $COMMAND_PATH is the regular file this installer writes; it never writes a symbolic link there.
@@ -471,7 +475,7 @@ install_command() {
   if { [ -e "$COMMAND_PATH" ] || [ -L "$COMMAND_PATH" ]; } && ! own_command; then
     die "$COMMAND_PATH exists and this installer did not write it. Move it away, then run this again."
   fi
-  say "Installing the pdd-kit command in $COMMAND_PATH"
+  detail "Installing the pdd-kit command in $COMMAND_PATH"
   [ "$dry_run" = 1 ] && return
   mkdir -p "$BIN_DIR"
   local staged
@@ -525,7 +529,7 @@ main() {
   local app checkout platform processor tag
   if checkout="$(checkout_root)"; then
     app="$checkout"
-    say "Installing PDD Kit from the checkout $checkout"
+    detail "Installing PDD Kit from the checkout $checkout"
     build_checkout "$checkout"
   else
     app="$MANAGED_APP"
@@ -539,31 +543,25 @@ main() {
   fi
   install_command "$app"
 
+  if [ "$dry_run" = 0 ]; then path_has_bin_dir || path_advice; fi
+
   local setup_status=0
   if [ "$minimal" = 0 ]; then
-    say ""
     local -a setup=(setup)
     [ -z "$agents" ] || setup+=(--agents "$agents")
     [ "$dry_run" = 0 ] || setup+=(--dry-run)
     if [ "$dry_run" = 1 ] && [ ! -x "$COMMAND_PATH" ]; then
       say "  would run: pdd-kit ${setup[*]}"
     else
-      "$COMMAND_PATH" "${setup[@]}" </dev/null || setup_status=$?
+      PDD_KIT_INSTALL="$install_mode" "$COMMAND_PATH" "${setup[@]}" </dev/null || setup_status=$?
     fi
   fi
 
-  say ""
   if [ "$dry_run" = 1 ]; then
     say "Dry run: nothing changed."
-    return
+  elif [ "$minimal" = 1 ]; then
+    say "PDD Kit installed. To set up your coding agents, run: pdd-kit setup"
   fi
-  say "PDD Kit is installed in $app; the pdd-kit command is $COMMAND_PATH."
-  path_has_bin_dir || path_advice
-  [ "$minimal" = 0 ] || say "To set up your coding agents, run: pdd-kit setup"
-  say "To remove PDD Kit, run: pdd-kit uninstall"
-  # Said again last, where a person looks once the output stops.
-  [ -z "$ast_grep_missing" ] || warn "$ast_grep_missing"
-  [ -z "$provenance_unchecked" ] || warn "$provenance_unchecked"
   return "$setup_status"
 }
 

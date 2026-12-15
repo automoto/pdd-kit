@@ -41,24 +41,16 @@ irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps
 
 By default, setup adds PDD Kit to each supported agent that it finds. To choose agents, see [Choose options](#choose-options).
 
-The end of the output is similar to this example, for Claude Code on macOS. A `not found` row is for an agent that you do not have:
+The installer names the agents it set up and tells you how to start. For example, if you use Atomic and Claude Code, the output ends like this:
 
 ```text
-Agent        Result                                           Check
-Atomic       not found: no atomic in an absolute PATH folder
-Claude Code  installed                                        claude plugin details pdd-kit@pdd-kit
-…
+PDD Kit 0.0.5 installed for Atomic and Claude Code.
 
-What's left:
-  Claude Code: Restart Claude Code.
-
-ast_grep: PDD Kit's native module loads.
-
-PDD Kit is installed in /Users/you/.pdd-kit/app; the pdd-kit command is /Users/you/.local/bin/pdd-kit.
-To remove PDD Kit, run: pdd-kit uninstall
+In your project folder, start a new Atomic session or restart Claude Code.
+Then ask your agent: “Verify my codebase.”
 ```
 
-Do the steps in the `What's left` list. Usually, you restart each agent. Then run the check command from your agent's row. For Claude Code, `claude plugin details pdd-kit@pdd-kit` lists the PDD Kit skills. For more checks, see [Verify your install](../reference/verifying-your-install.md). To ask for a first proof, see [Demos](demos.md).
+If your agent isn't listed, make sure its command is on your `PATH`, then run `pdd-kit setup`. To see what the installer checked, use `--verbose` (`-Verbose` on Windows). Warnings and failures appear even without that option. For checks you can run yourself, see [Verify your install](../reference/verifying-your-install.md). For example proofs, see [Demos](demos.md).
 
 ### Choose options
 
@@ -71,6 +63,7 @@ By default, the installer downloads the latest stable release from [GitHub Relea
 | `--minimal` | `-Minimal` | Installs PDD Kit, but adds it to no agent. Run `pdd-kit setup` later. Do not use it with `--agents`. |
 | `--agents LIST` | `-Agents LIST` | Adds PDD Kit only to the agents in `LIST`: one name, or names separated by commas. The names are `atomic`, `pi`, `claude`, `codex`, `copilot`, `droid`, `gemini`, `kiro`, `opencode`, `amp`. |
 | `--dry-run` | `-DryRun` | Prints what the installer would change, and changes nothing. To preview the changes of setup after an install, run `pdd-kit setup --dry-run`. |
+| `--verbose` | `-Verbose` | Shows installation paths, commands, npm output and checks for each agent. |
 | `-h`, `--help` | Not applicable | Prints the usage. |
 
 To preview an install of `0.0.1` for Claude Code and Codex on macOS or Linux, put the options after `bash -s --`:
@@ -123,7 +116,7 @@ For an install from GitHub Releases, the installer takes these steps:
 
 1. It uses the exact tag you name or selects a release as described in [Choose options](#choose-options). If it selects a prerelease, it tells you.
 1. It downloads `SHA256SUMS` and the build for your machine, and checks the SHA-256 of the build. The build is the one for the processor that your Node.js runs on, because the native module loads into Node.js.
-1. When possible, it verifies build provenance with `gh attestation verify` through GitHub or the release's attestation bundle. A failed check stops the install. If no check is available, it warns and repeats the warning at the end.
+1. When possible, it verifies build provenance with `gh attestation verify` through GitHub or the release's attestation bundle. A failed check stops the install. If it can't check provenance, it warns you and prints the commands to check it yourself.
 1. It unpacks the build next to `~/.pdd-kit/app`, installs the dependencies and checks that the native module loads. The build includes this compiled part of PDD Kit, which `ast_grep` needs.
 1. It records each file that it installs. A later update or uninstall removes only those files.
 1. It replaces `~/.pdd-kit/app`. If an earlier step fails, your earlier install stays.
@@ -167,7 +160,7 @@ In the following table, `PDD_KIT_DIR` is `~/.pdd-kit/app`, or your checkout. A m
 <details>
 <summary>Notes for each agent</summary>
 
-- **All agents.** Setup never replaces a `pdd-kit` plugin, extension, power or server from another source. The agent's row tells you how to remove it.
+- **All agents.** Setup never replaces a `pdd-kit` plugin, extension, power or server from another source. It tells you how to remove it.
 - **Codex.** Codex starts plugin servers in the plugin's cache folder. So setup adds `pdd-kit` as a Codex server, which searches the folder where you run Codex. Setup gives the server the full path of the installed command. On macOS and Linux, the command is:
 
   ```bash
@@ -199,7 +192,7 @@ The command is `pdd-kit tool progress status-line AGENT`, with the full path of 
 
 - **If you say no**, setup changes nothing, and does not ask again in a later run. To add the status line later, run `pdd-kit setup --status-line yes`.
 - **If you already have a status line**, it keeps showing, above PDD Kit's line. Setup saves its command in `~/.pdd-kit/statusline/AGENT.json`, such as `claude.json`, and PDD Kit's command runs it first. Only you can read that file, since a command can hold a key or a password. Setup never prints the command. Setup keeps its other settings, such as `padding`. On Windows, setup keeps your status line and adds nothing, because PDD Kit cannot run your command beside its own there.
-- **If the settings file is not a JSON object**, or your status line is not a command, setup changes nothing. The agent's row says why.
+- **If the settings file is not a JSON object**, or your status line is not a command, setup changes nothing and tells you why.
 - **Missing link target.** Setup never replaces a settings link whose target is missing. If you request a change, setup reports the missing target. OpenCode checks `opencode.json` and `tui.json` during setup. Uninstall also checks `cli.json` before it removes the plugin.
 - **Copilot CLI on Windows.** If the `pdd-kit` path contains `%`, setup leaves the status line unchanged. Windows expands `%NAME%` even inside double quotes.
 - **One profile per agent.** To move the status line to another profile, run `pdd-kit uninstall` first.

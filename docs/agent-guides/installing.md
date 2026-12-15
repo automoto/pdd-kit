@@ -4,6 +4,12 @@ This guide is for maintainers who change the installers ([`scripts/install.sh`](
 
 Setup's steps for each agent are in [`packages/setup/src/agents.ts`](../../packages/setup/src/agents.ts), one entry per agent: Atomic, Pi, Claude Code, Codex, Copilot CLI, Droid, Gemini CLI, Kiro CLI, OpenCode and Amp. Each entry runs the agent's own commands to install and remove its integration.
 
+## Installer output
+
+The installers run `pdd-kit setup` with `PDD_KIT_INSTALL=1` for the short summary or `PDD_KIT_INSTALL=verbose` for `--verbose` (`-Verbose` on Windows). Set it only for that command. Older releases ignore the variable but reject new setup options.
+
+Show warnings and `PATH` advice before setup. Setup knows the installed version and which agents it configured, so it prints the summary and the first prompt. With `--minimal`, the installer skips setup and tells the user to run `pdd-kit setup` later. With `--dry-run`, show the planned changes instead of reporting success.
+
 ## Release tags and filenames
 
 Keep the exact GitHub release tag in download URLs, `gh release download`, and the `--cert-identity` value for `gh attestation verify`. For example, tag `0.0.1` uses `@refs/tags/0.0.1` in the identity and `pdd-kit-0.0.1-linux-x64.tar.gz` for the Linux x64 archive. When parsing a legacy tag, omit its leading `v` only from the asset filename.

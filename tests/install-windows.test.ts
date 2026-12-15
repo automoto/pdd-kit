@@ -46,7 +46,9 @@ if (name === "gh" && process.env.GH_HOST !== "github.com") { appendFileSync(proc
 // and --cert-identity, as gh 2.52 and later.
 if (name === "gh" && args[0] === "attestation" && process.env.GH_OLD) process.exit(1);
 if (name === "gh" && args[0] === "attestation" && args.includes("--help")) console.log("      --bundle string\\n      --cert-identity string");
+if (name === "gh" && args[0] === "attestation" && !args.includes("--help")) console.error("Loaded digest");
 if (name === "gh" && args[0] === "release" && args[1] === "download") {
+  console.log("Downloaded release asset");
   const into = args[args.indexOf("-D") + 1];
   args.forEach((arg, at) => { if (arg === "-p") copyFileSync(join(process.env.RELEASES, args[2], args[at + 1]), join(into, args[at + 1])); });
 }
@@ -62,7 +64,13 @@ if (name === "npm" && args.includes("ci") && process.env.HOLD_AND_FAIL) {
   for (const until = Date.now() + 60000; !existsSync(process.env.HOLD_AND_FAIL) && Date.now() < until;) Atomics.wait(pause, 0, 0, 50);
   process.exit(1);
 }
+if (name === "npm" && args.includes("ensure")) {
+  if (process.env.NATIVE_FAILS) { console.error("Load errors: ERR_DLOPEN_FAILED"); process.exit(1); }
+  console.error("PDD Kit's native module loads.");
+}
 if (name === "npm" && args.includes("ci")) {
+  console.log("added 12 packages in 1s");
+  if (process.env.NPM_WARNING) console.error("npm warn " + process.env.NPM_WARNING);
   const prefix = args[args.indexOf("--prefix") + 1];
   mkdirSync(join(prefix, "node_modules", "@githubnext"), { recursive: true });
   writeFileSync(join(prefix, "node_modules", ".package-lock.json"), "{}");
@@ -76,13 +84,21 @@ if (name === "npm" && args.includes("ci")) {
 function fakePddKit(dir: string, version: string) {
   for (const folder of ["bin", "scripts", join("packages", "natives"), join("packages", "core")]) mkdirSync(join(dir, folder), { recursive: true });
   writeFileSync(join(dir, "packages", "core", "package.json"), `{ "name": "@githubnext/pdd-kit-core" }\n`);
-  writeFileSync(join(dir, "package.json"), `{\n  "name": "@githubnext/pdd-kit",\n  "version": "${version}"\n}\n`);
+  writeFileSync(join(dir, "package.json"), `{\n  "name": "@githubnext/pdd-kit",\n  "version": "${version}",\n  "type": "module"\n}\n`);
   writeFileSync(join(dir, "package-lock.json"), "{}\n");
   writeFileSync(join(dir, "packages", "natives", "package.json"), "{}\n");
   writeFileSync(
     join(dir, "bin", "pdd-kit.mjs"),
     // Like PDD Kit's command, it needs its core package through node_modules once npm has installed the dependencies.
-    `import { appendFileSync, existsSync } from "node:fs";\nif (existsSync(new URL("../node_modules", import.meta.url)) && !existsSync(new URL("../node_modules/@githubnext/pdd-kit-core/package.json", import.meta.url))) { console.error("Cannot find package '@githubnext/pdd-kit-core'"); process.exit(1); }\nappendFileSync(process.env.CALLS, ["pdd-kit ${version}", ...process.argv.slice(2)].join(" ") + "\\n");\nconsole.log("pdd-kit ${version}", ...process.argv.slice(2));\n`,
+    `import { appendFileSync, existsSync } from "node:fs";
+if (existsSync(new URL("../node_modules", import.meta.url)) && !existsSync(new URL("../node_modules/@githubnext/pdd-kit-core/package.json", import.meta.url))) { console.error("Cannot find package '@githubnext/pdd-kit-core'"); process.exit(1); }
+appendFileSync(process.env.CALLS, ["pdd-kit ${version}", ...process.argv.slice(2)].join(" ") + "\\n");
+console.log("pdd-kit ${version}", ...process.argv.slice(2));
+if (process.argv[2] === "setup") {
+  if (process.env.SETUP_FAILS) { console.error("Could not set up Claude Code."); process.exit(2); }
+  console.log("setup mode:", process.env.PDD_KIT_INSTALL);
+}
+`,
   );
   cpSync(join(repo, "scripts", "install.ps1"), join(dir, "scripts", "install.ps1"));
   cpSync(join(repo, "scripts", "install.cmd"), join(dir, "scripts", "install.cmd"));
@@ -164,7 +180,7 @@ function world({ checkoutName = "pdd-kit", latest = "v0.3.0", previous = "0.2.0"
   cpSync(join(repo, "scripts", "install.ps1"), script);
   // The signed-in one-line install runs the installer as a script block, here from a script, as a CI step does.
   const block = join(root, "install-as-block.ps1");
-  writeFileSync(block, `& ([scriptblock]::Create((Get-Content -Raw -LiteralPath '${script}'))) -Agents claude\r\nexit $LASTEXITCODE\r\n`);
+  writeFileSync(block, `$env:PDD_KIT_INSTALL = 'old'\r\n& ([scriptblock]::Create((Get-Content -Raw -LiteralPath '${script}'))) -Agents claude\r\n[Console]::Out.WriteLine("mode after: $env:PDD_KIT_INSTALL")\r\nexit $LASTEXITCODE\r\n`);
   return {
     root,
     home,
@@ -215,15 +231,23 @@ test("installs the latest release, puts the command first on the user's PATH, an
   assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
   assert.equal(readUserPath().split("|").slice(1).join("|").split(";")[0], dirname(w.command));
   assert.ok(w.calls().includes("pdd-kit 0.3.0 setup"), w.calls().join("\n"));
+  assert.ok(w.calls().some(call => call.includes(" ensure --workspace @githubnext/pdd-kit-natives")), w.calls().join("\n"));
+  assert.match(out, /^Open a new terminal to use pdd-kit\.\r?\npdd-kit 0\.3\.0 setup\r?\nsetup mode: 1\r?\n$/);
   const downloads = w.calls().filter(call => call.startsWith("gh release download"));
   assert.deepEqual(downloads.map(call => call.split(" -D ")[0]), ["gh release download v0.3.0 -R githubnext/pdd-kit -p SHA256SUMS", "gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-x64.zip"]);
 });
 
 test("installs the win32-arm64 release on an ARM64 machine", { skip }, () => {
   const w = world();
-  const { status, out } = w.ps1([], w.nodeArch("arm64"));
+  const { status, out } = w.ps1(["-Verbose"], w.nodeArch("arm64"));
   assert.equal(status, 0, out);
   assert.match(out, /Installing PDD Kit v0\.3\.0 \(win32-arm64\)/);
+  assert.match(out, /Downloaded release asset/);
+  assert.match(out, /Loaded digest/);
+  assert.match(out, /added 12 packages/);
+  assert.match(out, /PDD Kit's native module loads\./);
+  assert.match(out, /setup mode: verbose/);
+  assert.doesNotMatch(out, /uninstall/);
   assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-arm64.zip ")), w.calls().join("\n"));
   assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
 });
@@ -235,6 +259,7 @@ for (const shell of ["powershell.exe", "pwsh.exe"]) {
     assert.equal(status, 0, out);
     assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit")), w.calls().join("\n"));
     assert.ok(w.calls().includes("pdd-kit 0.3.0 setup --agents claude"), w.calls().join("\n"));
+    assert.match(out, /setup mode: 1\r?\nmode after: old/);
   });
 }
 
@@ -275,14 +300,15 @@ for (const shell of ["powershell.exe", "pwsh.exe"]) {
   });
 }
 
-test("with a gh too old to check build provenance it installs the release, and says twice that the provenance wasn't checked, and how to check it", { skip }, () => {
+test("with a gh too old to check build provenance it explains how to check it before setup's summary", { skip }, () => {
   const w = world();
   const { status, out } = w.ps1([], { GH_OLD: "1" });
   assert.equal(status, 0, out);
   // PowerShell may wrap a warning at the console's width, so whitespace doesn't count.
   const squeezed = (text: string) => text.replace(/\s+/g, "");
   const warning = squeezed("pdd-kit-0.3.0-win32-x64.zip's build provenance wasn't checked, because this gh can't check it (gh attestation verify --cert-identity needs gh 2.52 or later); it was checked only against its SHA-256 in release v0.3.0's SHA256SUMS. To check its build provenance with gh 2.52 or later, signed in to github.com, run: $env:GH_HOST = 'github.com'; gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-x64.zip; gh attestation verify pdd-kit-0.3.0-win32-x64.zip -R githubnext/pdd-kit --cert-identity https://github.com/githubnext/pdd-kit/.github/workflows/release.yml@refs/tags/v0.3.0");
-  assert.equal(squeezed(out).split(warning).length - 1, 2, out);
+  assert.equal(squeezed(out).split(warning).length - 1, 1, out);
+  assert.match(out, /setup mode: 1\r?\n$/);
   assert.ok(!w.calls().some(call => /^gh attestation verify .*\.zip /.test(call)), w.calls().join("\n"));
   assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
 });
@@ -482,7 +508,7 @@ test("installs the newest prerelease while there is no stable release, and says 
   const w = world();
   const { status, out } = w.ps1(["-Minimal"], { LATEST: "", RELEASE_LIST: releaseList(["v0.3.0", true], ["v0.2.0", true]) });
   assert.equal(status, 0, out);
-  assert.match(out, /githubnext\/pdd-kit has no stable release yet, so this installs its newest prerelease, v0\.3\.0\.\r?\nInstalling PDD Kit v0\.3\.0 \(win32-x64\)/);
+  assert.match(out, /githubnext\/pdd-kit has no stable release yet, so this installs its newest prerelease, v0\.3\.0\./);
   assert.doesNotMatch(out, /Not Found/);
   assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
   assert.ok(!w.calls().some(call => / clone /.test(call)), w.calls().join("\n"));
@@ -582,7 +608,10 @@ test("takes only a release tag from -Version", { skip }, () => {
 
 test("-Minimal sets up no agent, and refuses -Agents", { skip }, () => {
   const w = world();
-  assert.equal(w.ps1(["-Minimal"]).status, 0);
+  const { status, out } = w.ps1(["-Minimal"]);
+  assert.equal(status, 0, out);
+  assert.match(out, /PDD Kit installed\. To set up your coding agents, run: pdd-kit setup\r?\n$/);
+  assert.doesNotMatch(out, /uninstall|added 12 packages|native module loads/);
   assert.ok(!w.calls().some(call => call.includes(" setup")), w.calls().join("\n"));
   assert.equal(w.ps1(["-Minimal", "-Agents", "claude"]).status, 2);
 });
@@ -591,14 +620,31 @@ test("-DryRun downloads and changes nothing", { skip }, () => {
   const w = world();
   const { status, out } = w.ps1(["-DryRun"]);
   assert.equal(status, 0, out);
+  assert.match(out, /would download pdd-kit-0\.3\.0-win32-x64\.zip/);
+  assert.match(out, /would run: pdd-kit setup --dry-run/);
   assert.match(out, /Dry run: nothing changed/);
+  assert.doesNotMatch(out, /PDD Kit installed/);
   assert.ok(!existsSync(w.app) && !existsSync(w.command));
 });
 
-test("install.cmd installs the checkout it belongs to, and passes a comma-separated agent list to setup", { skip }, () => {
+test("quiet installs still show warnings and failures and preserve setup's exit code", { skip }, () => {
   const w = world();
-  const { status, out } = w.cmd(["-Agents", "claude,pi"]);
+  const native = w.ps1([], { NATIVE_FAILS: "1", NPM_WARNING: "update npm" });
+  assert.equal(native.status, 1, native.out);
+  assert.match(native.out, /npm warn update npm/);
+  assert.match(native.out, /Load errors: ERR_DLOPEN_FAILED/);
+  assert.ok(!existsSync(w.app));
+  const setup = w.ps1([], { SETUP_FAILS: "1" });
+  assert.equal(setup.status, 2, setup.out);
+  assert.match(setup.out, /Could not set up Claude Code\./);
+  assert.doesNotMatch(setup.out, /installed|uninstall/);
+});
+
+test("install.cmd installs the checkout it belongs to, and passes verbosity and a comma-separated agent list to setup", { skip }, () => {
+  const w = world();
+  const { status, out } = w.cmd(["-Verbose", "-Agents", "claude,pi"]);
   assert.equal(status, 0, out);
+  assert.match(out, /setup mode: verbose/);
   assert.ok(w.calls().includes("pdd-kit 0.1.0 setup --agents claude,pi"), w.calls().join("\n"));
   assert.ok(!existsSync(w.app));
 });

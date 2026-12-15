@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { addMarketplace, agents, type MarketplaceAgent, removeMarketplace } from "../src/agents.ts";
+import { runSetup } from "../src/index.ts";
 import { AgentProgram, machineFor, type SetupState } from "../src/machine.ts";
 import { trustedEnv } from "../src/programs.ts";
 import { listedStatusLine, offerStatusLine, restoreStatusLine, type StatusLineAgent } from "../src/status-line.ts";
@@ -84,6 +85,78 @@ test("a second run updates what it set up, and adds nothing twice", { skip }, as
     const opencode = JSON.parse(readFileSync(join(w.home, ".config", "opencode", file), "utf8")) as { plugin: string[] };
     assert.equal(opencode.plugin.length, 1, file);
   }
+});
+
+test("the installer ends with how to start the agents it configured and the first prompt", { skip }, async () => {
+  const w = world(["atomic", "claude"]);
+  w.env.PDD_KIT_INSTALL = "1";
+  const { status, out } = await w.setup();
+  assert.equal(status, 0, out);
+  const summary = [
+    "PDD Kit 0.0.0 installed for Atomic and Claude Code.",
+    "",
+    "In your project folder, start a new Atomic session or restart Claude Code.",
+    "Then ask your agent: “Verify my codebase.”",
+    "",
+  ].join("\n");
+  if (out.includes("ast_grep is unavailable:")) assert.ok(out.endsWith(summary), out);
+  else assert.equal(out, summary);
+  assert.doesNotMatch(out, /not found|plugin install|native module loads|uninstall/);
+  assert.ok(w.calls().some(line => line.startsWith("claude plugin install")));
+});
+
+test("the installer suggests setup when no agent is available and names only explicit misses", { skip }, async () => {
+  const w = world([]);
+  w.env.PDD_KIT_INSTALL = "1";
+  const automatic = await w.setup();
+  assert.equal(automatic.status, 0);
+  assert.match(automatic.out, /Install a supported coding agent, then run pdd-kit setup\.\n$/);
+  assert.doesNotMatch(automatic.out, /not found|Verify my codebase/);
+  const named = await w.setup("--agents", "codex");
+  assert.match(named.out, /Codex: not found: no codex/);
+  assert.doesNotMatch(named.out, /Claude Code|installed for|Verify my codebase/);
+});
+
+test("a failed agent keeps its diagnostics and stays out of the installer success list", { skip }, async () => {
+  const w = world(["atomic", "pi"]);
+  w.env.PDD_KIT_INSTALL = "1";
+  writeFileSync(join(w.bin, "pi"), "#!/bin/sh\necho 'cannot register extension' >&2\nexit 1\n");
+  const partial = await w.setup();
+  assert.equal(partial.status, 1);
+  assert.match(partial.out, /cannot register extension/);
+  assert.match(partial.out, /Pi setup failed: pi install failed/);
+  assert.match(partial.out, /installed for Atomic\.\n/);
+  const failed = await w.setup("--agents", "pi");
+  assert.equal(failed.status, 1);
+  assert.match(failed.out, /Fix the errors above, then run pdd-kit setup/);
+  assert.doesNotMatch(failed.out, /installed for|Verify my codebase/);
+});
+
+test("installer diagnostics stay on stderr and Amp has one short start instruction", { skip }, async () => {
+  const w = world(["atomic", "amp", "pi"]);
+  w.env.PDD_KIT_INSTALL = "1";
+  writeFileSync(join(w.bin, "pi"), "#!/bin/sh\necho 'extension refused' >&2\nexit 1\n");
+  let out = "";
+  let err = "";
+  const status = await runSetup([], { out: text => (out += text), err: text => (err += text) }, w.env, "linux");
+  assert.equal(status, 1);
+  assert.match(err, /^extension refused\nPi setup failed: pi install failed\n/);
+  assert.doesNotMatch(out, /refused|failed|Pi|ast_grep|reload configuration/);
+  assert.match(out, /In your project folder, start a new Atomic session or restart Amp\.\n/);
+});
+
+test("installer previews remain previews and verbose diagnostics precede the final prompt", { skip }, async () => {
+  const w = world(["atomic"]);
+  w.env.PDD_KIT_INSTALL = "1";
+  const preview = await w.setup("--dry-run");
+  assert.match(preview.out, /would run: atomic install/);
+  assert.doesNotMatch(preview.out, /installed for|Verify my codebase/);
+  assert.deepEqual(w.calls(), []);
+  w.env.PDD_KIT_INSTALL = "verbose";
+  const verbose = await w.setup();
+  assert.match(verbose.out, /Setting up PDD Kit for Atomic/);
+  assert.match(verbose.out, /Claude Code +not found/);
+  assert.match(verbose.out, /Then ask your agent: “Verify my codebase\.”\n$/);
 });
 
 test("--agents sets up only the agents it names, and says which of them it didn't find", { skip }, async () => {
@@ -667,12 +740,14 @@ test("on Windows, Claude Code's command is a bare path from ~ with forward slash
   writeFileSync(join(config, "settings.json"), JSON.stringify({ statusLine: { type: "command", command: "mine.cmd" } }));
   assert.deepEqual(await offerStatusLine(claude, machine("C:\\Users\\Ann Lee\\AppData\\Local\\pdd-kit\\bin\\pdd-kit.cmd"), {}, "yes", undefined), {
     ok: true,
+    notice: true,
     done: "kept your status line: PDD Kit can't run it beside its own on Windows",
   });
 
   rmSync(config, { recursive: true });
   assert.deepEqual(await offerStatusLine(claude, machine("D:\\Ann's tools\\pdd-kit\\bin\\pdd-kit.cmd"), {}, "yes", undefined), {
     ok: true,
+    notice: true,
     done: "kept things as they are: PDD Kit can't write a command for Claude Code here that both Git Bash and PowerShell read",
   });
   assert.ok(!existsSync(config));
@@ -690,7 +765,7 @@ test("on Windows, keeps a status line the agent had as it is, since PDD Kit can'
   mkdirSync(dirname(droid), { recursive: true });
   const mine = `${JSON.stringify({ statusLine: { type: "command", command: "mine.cmd" } })}\n`;
   writeFileSync(droid, mine);
-  assert.deepEqual(await offerStatusLine(agent("droid"), machine, {}, "yes", undefined), { ok: true, done: "kept your status line: PDD Kit can't run it beside its own on Windows" });
+  assert.deepEqual(await offerStatusLine(agent("droid"), machine, {}, "yes", undefined), { ok: true, notice: true, done: "kept your status line: PDD Kit can't run it beside its own on Windows" });
   assert.equal(readFileSync(droid, "utf8"), mine);
   assert.ok(!existsSync(join(home, ".pdd-kit")));
   rmSync(droid);
@@ -745,6 +820,7 @@ test("on Windows, writes no status line for Copilot CLI when the pdd-kit path ho
   const copilot = agents.find(entry => entry.id === "copilot") as StatusLineAgent;
   assert.deepEqual(await offerStatusLine(copilot, machine, {}, "yes", undefined), {
     ok: true,
+    notice: true,
     done: "kept things as they are: the pdd-kit command's path holds a %, which cmd.exe reads as a variable even inside quotes",
   });
   assert.ok(!existsSync(join(home, ".copilot")), "nothing is written");
@@ -843,6 +919,7 @@ test("renews nothing when the command setup saved changed since, and keeps the s
   const before = readFileSync(settings, "utf8");
   assert.deepEqual(await offerStatusLine(claude, machine("/second/pdd-kit"), state, "yes", undefined), {
     ok: true,
+    notice: true,
     done: `kept your status line: the saved command in ${saved} changed since setup wrote it`,
   });
   assert.equal(readFileSync(settings, "utf8"), before);
