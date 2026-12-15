@@ -21,7 +21,7 @@ the review below:
 
 | When | Step |
 | --- | --- |
-| The person approved a plan its record doesn't show as approved | `plan.ready`, then `approved` |
+| The person asked to prove a ready plan | `plan.ready`, then `approved`, then `prove.implement` when work starts |
 | Step 2 starts | `prove.implement` |
 | Each round of step 3 | `prove.attack --try <round>` |
 | Step 4 fixes what a round found | `prove.repair` |
@@ -29,6 +29,11 @@ the review below:
 | The proof is blocked, or the rounds ran out | `blocked --note "<why>"` or `failed --note "<what remains>"` |
 
 ## 1. Start from the approved spec
+
+Check `pdd-kit tool progress show --format json` against the plan and the person's request before starting workers.
+Record only missing steps, in order. On a refusal, stop the sequence. Read the error and resolve the missing
+prerequisite before retrying. If an answered review is still active, follow [the planning handoff](../pdd-plan/SKILL.md#after-an-answer).
+Don't use `blocked` during planning. It records a result only after proving starts.
 
 Read the plan and its formal files, and prove those. For a plan in `.pdd-kit/plans/<slug>/`, read `plan.md`
 and `decisions.md`. A status other than `ready to prove` means the plan wasn't approved: say so in the report,
@@ -92,10 +97,11 @@ site to mutate, since `mutate` changes no string's text but a spec's, and `spec-
 adversaries write code mutants by hand, each changing the text to other valid text, and each must be killed. Report the
 refusal with those mutants.
 
-Start each adversary as a sub-agent when your agent has them, on a model of another family when it lets you
-choose, and give it the spec, the code and the proof, never your view of them. Without sub-agents, run each
-attack in a separate session, of another agent when one is installed, or ask the person to start one. When you
-can't start adversaries, the proof isn't done: report it as not attacked, never as a pass.
+[Choose review models](../pdd-kit-manual/SKILL.md#choose-review-models) from the current catalog, preferring
+the latest in each family unless the person requests otherwise. Start each adversary as a sub-agent when
+your agent has them. Give it the spec, the code and the proof, never your view of them. Without sub-agents,
+run each attack in a separate session, of another agent when one is installed, or ask the person to start
+one. When you can't start adversaries, the proof isn't done: report it as not attacked, never as a pass.
 
 ## 4. Repair and repeat
 

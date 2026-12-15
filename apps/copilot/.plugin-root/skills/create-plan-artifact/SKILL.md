@@ -91,10 +91,15 @@ its scenario. A plan that fails it isn't ready to prove.
 3. Follow [references/writing.md](references/writing.md) and [pdd-voice](../pdd-voice/SKILL.md).
 4. For concurrent or shared state, read [references/concurrency.md](references/concurrency.md) first.
 5. Write `.pdd-kit/plans/<slug>/plan.md`, or the path the person asked for, with each link to code at a commit on
-   the repository's host (GitHub, Azure DevOps `version=GC<sha>`, GitLab, Bitbucket). If no commit holds the
-   new lines yet, link the local files and name the symbols in the draft. Keep it a draft until you can pin
-   the links to the matching commit. Don't invent a commit or commit changes without permission.
-6. Read it as a newcomer, check the list below, and hand back its path with promises, open items, assumptions, and exclusions.
+   the repository's host (GitHub, Azure DevOps `version=GC<sha>`, GitLab, Bitbucket). Reuse an existing commit
+   only if it contains the exact lines. Otherwise link the local files and name the symbols in the draft.
+6. Run `pdd-kit tool plan check <plan.md>` before asking for intent review. If uncommitted lines prevent
+   readiness, name the files and explain why. If the person wants only a draft or asked for no commits,
+   keep local links. Otherwise, if you need permission for a local commit, ask once and offer to keep a draft
+   instead. Respect a refusal. When authorized, commit only the reviewed changes. Leave unrelated changes
+   alone, even if staged. Never invent a commit. Never push without permission. Keep it a draft until you can
+   pin the links to the matching commit. After pinning, rerun the check.
+7. Read it as a newcomer, check the list below, and hand back its path with promises, open items, assumptions, and exclusions.
 
 ## Revising a plan
 

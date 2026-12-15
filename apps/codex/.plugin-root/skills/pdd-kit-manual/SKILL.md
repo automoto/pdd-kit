@@ -84,6 +84,18 @@ Record each step when you reach it; each workflow skill names its own steps.
   trust assumptions, launches or deployments. Don't answer approval prompts for the user. If approval is
   pending or the proof is blocked, report that rather than calling the code verified.
 
+## Choose review models
+
+For independent plan and proof reviews, check your agent's current model catalog. Choose two different
+families other than the author's. Prefer the latest available model in each family unless the person requests
+otherwise. Use only models that can run the checks and meet the person's constraints.
+
+Use release dates or compare version numbers numerically within the same model line. Don't rely on catalog
+order or a remembered name. If you can't tell which is newest, say so rather than guessing. If a requested
+model is unavailable, report that instead of silently replacing it.
+Check which models actually ran, including after a fallback. Two versions of the same family don't count
+as independent families. If you can't meet the independence rule, report the missing review.
+
 ## Where specs, proofs and plans live
 
 Specs and proofs go in place, in the user's own crate or package, so the project keeps its shape and the code

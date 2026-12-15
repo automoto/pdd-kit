@@ -143,6 +143,34 @@ test("only a pending review of the written plan waits on the person, and an answ
   assert.match(await skill("create-plan-artifact"), /after [^.]*answer[^.]*`pdd-plan`[^.]*progress/i);
 });
 
+test("an answered review with uncommitted source lines stays with the agent until the plan is ready", async () => {
+  const plan = await skill("pdd-plan");
+  const handoff = plan.slice(plan.indexOf("### After an answer"), plan.indexOf("## Report"));
+  assert.match(handoff, /before [^.]*delegat[^.]*`pdd-kit tool progress show --format json`/i);
+  assert.match(handoff, /`plan\.write` [^.]*pin[^.]*links/i);
+  assert.match(handoff, /`pdd-kit tool plan check [^`]+`[^]*?`Status: ready to prove`[^]*?`pdd-kit tool progress record <slug> plan\.ready`/);
+  assert.match(handoff, /before [^.]*report[^.]*`waitingOn`/i);
+  const artifact = await skill("create-plan-artifact");
+  assert.match(artifact, /existing commit [^.]*lines/i);
+  assert.match(artifact, /permission [^.]*local commit/i);
+  assert.match(artifact, /unrelated changes/i);
+  const prove = await skill("pdd-prove");
+  assert.match(prove, /`plan\.ready`[^.]*`approved`[^.]*`prove\.implement`/);
+  assert.match(prove, /refus[^.]*stop [^.]*sequence/i);
+  assert.match(prove, /don't use `blocked` during planning/i);
+});
+
+test("plan and proof reviews follow the same model preference without counting versions as families", async () => {
+  for (const name of ["pdd-plan", "pdd-prove"]) {
+    assert.match(await skill(name), /\(\.\.\/pdd-kit-manual\/SKILL\.md#choose-review-models\)/, name);
+  }
+  const manual = await skill("pdd-kit-manual");
+  assert.match(manual, /current model catalog/i);
+  assert.match(manual, /latest available model in each family unless the person requests otherwise/i);
+  assert.match(manual, /versions [^.]*same family/i);
+  assert.match(manual, /check which models actually ran/i);
+});
+
 test("a plan is reviewed by two independent reviewers and a proof attacked by two adversaries, each on another model family, within a round budget", async () => {
   const plan = await skill("pdd-plan");
   assert.match(plan, /two reviewers, separate agents on two model families other than yours/);

@@ -154,10 +154,11 @@ whether the plan specifies each entrypoint itself and covers its own body, with 
 verification a trusted piece with a contract. Each runs the checker itself and either approves or reports
 findings with evidence (command, exit code, output).
 
-Start each reviewer as a sub-agent when your agent has them, on a model of another family when it lets you
-choose. Give it the plan folder, the formal files and the code, never your conclusions. Without sub-agents,
-run each review in a separate session, of another agent when one is installed, or ask the person to start
-one. When you can't get two independent reviewers, say so: the plan is then not reviewed.
+[Choose review models](../pdd-kit-manual/SKILL.md#choose-review-models) from the current catalog, preferring
+the latest in each family unless the person requests otherwise. Start each reviewer as a sub-agent when
+your agent has them. Give it the plan folder, the formal files and the code, never your conclusions.
+Without sub-agents, run each review in a separate session, of another agent when one is installed, or ask
+the person to start one. When you can't get two independent reviewers, say so: the plan is then not reviewed.
 Fix the findings and review again. The plan is approved when both approve in the same round with no
 intent question open; stop after five rounds and report what is still open. Your own re-reading is not
 a review.
@@ -181,22 +182,26 @@ never blocks proving.
 ### After an answer
 
 Save the answer and its link as in step 1. `pdd-kit tool progress ref` makes the link but doesn't change
-the recorded step. Before continuing, record the work you resume for the same plan:
+the recorded step. Before starting or delegating more work, run `pdd-kit tool progress show --format json`.
+Compare the plan's step and `waitingOn` with `decisions.md` and the last answer, including when resuming.
+Don't repeat an answered question or rewind a plan that's already proving.
 
 - **Change the intent:** keep the plan in draft. Record `plan.spec` when changing contracts, then check
   them and repeat review. Ask for intent review again after rewriting the plan.
 - **Explain or review the spec:** record `plan.write` when revising the explanation or preparing a walkthrough.
   Show it to the engineer, then record `plan.intent-review` only when asking for confirmation again.
-- **Matches my intent:** finish any outstanding checks or reviews, recording their steps as you work.
+- **Matches my intent:** record the work that remains immediately. Use `plan.write` while pinning source links
+  or updating the draft, `plan.check` for checks and `plan.review --try <round>` for another review.
+  If the source isn't committed, follow [the link instructions](../create-plan-artifact/SKILL.md#how-to-write-one)
+  now, not after implementation. Run `pdd-kit tool plan check .pdd-kit/plans/<slug>/plan.md` on the final plan.
   Once the readiness conditions above hold, start `decisions.md` with `Status: ready to prove` and run
   `pdd-kit tool progress record <slug> plan.ready`. Record `approved` only when the person explicitly asks
   to prove this plan. Confirming intent alone isn't that request.
 
-When resuming a run or if the bar still shows the old question, run `pdd-kit tool progress show --format json`.
-Compare the plan's step and `waitingOn` with `decisions.md` and the last answer. Resume the actual work,
-not an answered question. Don't rewind a plan that's already proving. If a step is refused, report the
-missing evidence, fix it and retry that step.
-Writing and intent review share a percentage. Check the label and who is waiting, not just the number.
+Check each command's exit status. A refusal leaves the previous step on screen. Report the missing evidence,
+fix it and retry that step before attempting the next one. Before handing off or reporting completion, check
+`waitingOn` and the recorded step again. If they still point to an answered review, reconcile them now.
+Writing and intent review share a percentage. Check the label, not just the number.
 
 ## Report
 

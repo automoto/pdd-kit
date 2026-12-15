@@ -798,6 +798,34 @@ test("intent review hands work back to the agent before the separate approval st
   assert.equal(await stepOf(root, "store"), "plan.ready");
 });
 
+test("a confirmed draft with local links can return to writing without skipping proof approval", native, async t => {
+  const root = await project(t, true);
+  const plan = await planPassing(root, "shopping");
+  const pinned = await readFile(plan, "utf8");
+  const decisions = join(dirname(plan), "decisions.md");
+  const fixtureRoot = "https://github.com/example/loans/blob/4b1d2c3e5f60718293a4b5c6d7e8f9012a3b4c5d/";
+  await writeFile(plan, pinned.replaceAll(fixtureRoot, "../../../"));
+  await writeFile(decisions, "Status: draft\n\nMatches my intent.\n");
+  assert.equal((await progress(root, "record", "shopping", "plan.intent-review")).code, 0);
+  const checked = await tool(root, registry, "plan", "check", plan);
+  assert.equal(checked.code, 1);
+  assert.match(checked.out, /permalink/);
+  const resumed = await progress(root, "record", "shopping", "plan.write");
+  assert.equal(resumed.code, 0, resumed.err);
+  assert.equal((await progress(root, "record", "shopping", "plan.ready")).code, 1);
+  const draft = JSON.parse((await progress(root, "show", "--format", "json")).out) as { waitingOn: string; line: string };
+  assert.equal(draft.waitingOn, "agent");
+  assert.match(draft.line, /44% · Writing the plan/);
+  await writeFile(plan, pinned);
+  assert.equal((await tool(root, registry, "plan", "check", plan)).code, 0);
+  await writeFile(decisions, "Status: ready to prove\n\nMatches my intent.\n");
+  for (const step of ["plan.ready", "approved", "prove.implement"]) {
+    const recorded = await progress(root, "record", "shopping", step);
+    assert.equal(recorded.code, 0, recorded.err);
+    assert.equal(await stepOf(root, "shopping"), step);
+  }
+});
+
 test("a plan check that passes records plan.check for a plan whose contracts are being written, and never moves a plan that is proving back", native, async t => {
   const root = await project(t, true);
   const plan = await planPassing(root, "refunds");
