@@ -24,8 +24,32 @@ Which proof backend would take src/queue.ts, and why?
 
 The agent loads the `pdd-kit-manual` skill, which picks one of two paths and tells you which:
 
-- **Several units, or intent that is not clear:** PDD Kit writes a plan. It proves the plan after you approve it.
-- **One small, pure function:** PDD Kit does the work inline and replies in the chat. It calls a result proven only if a check it ran passed.
+- **A new project, a migration, several units or unclear intent:** PDD Kit writes a plan. It proves the code after you approve the plan.
+- **One small, existing pure function:** PDD Kit does the work inline and replies in the chat. It calls a result proven only if a check it ran passed.
+
+### New projects and migrations
+
+You can review the module layout and contracts together before the agent implements anything. For example, start in an empty project folder and ask:
+
+```text
+Plan a new Rust library for refunds. Add the signature and contract for issue_refund.
+Refuse amounts above the remaining balance without changing the charge.
+```
+
+`pdd-plan` follows common practice for the language, framework and kind of application. Here it creates `Cargo.toml` and declares the refunds module in `src/lib.rs`. In `src/refunds.rs`, it writes the signature and contract for `issue_refund`. A stub marks the missing body. After plan approval, `pdd-prove` implements and proves `issue_refund` in `src/refunds.rs`.
+
+For a migration, start in the target service instead:
+
+```text
+Plan the migration of refunds into this service. Add contracts for validate_refund
+and issue_refund in the existing refunds module. Only validate_refund exists today.
+```
+
+The agent follows the target service's conventions. It keeps `validate_refund`'s body and adds the missing `issue_refund` signature and contract beside it. After plan approval, `pdd-prove` implements only `issue_refund` and runs the verifier on both functions against the approved contracts. Neither function moves.
+
+In both cases, `.pdd-kit/plans/<slug>/plan.md` links to the functions in their source files. The plan stays a draft until its links can point to a commit with those lines. Checking the spec doesn't prove an unfinished function. To get just the readable plan without source changes, say `plan only`.
+
+There's no parallel `verified/` tree. Only standalone models get a separate folder under the repository's top-level `models/`, such as `models/tla/<Module>/` for TLA+.
 
 ## What you see
 

@@ -33,6 +33,7 @@ test("setup installs what a backend needs without asking, never with sudo, and i
   assert.match(setup, /real check command exits 0 on real code/);
   assert.match(setup, /`pdd-kit tool <backend> knowledge <source file>`/);
   assert.match(setup, /Use the versions pdd-kit installs, never ones from a guide or memory/);
+  assert.match(setup, /no implementation yet[^.]*small example/i);
   assert.match(setup, /setup smoke test, not a proof of application code/);
   const manual = await skill("pdd-kit-manual");
   assert.match(manual, /set up each unit's backend with `pdd-setup`, inline and without asking/);
@@ -79,6 +80,31 @@ test("the manual reads a request to verify as formal verification of the impleme
   }
 });
 
+test("planning chooses the target layout and checks new files only once they exist", async () => {
+  const manual = await skill("pdd-kit-manual");
+  assert.match(manual, /\| [^|]*new project[^|]*migration[^|]*\| `pdd-plan`/i);
+  const plan = await skill("pdd-plan");
+  assert.match(plan, /language, framework and kind of application/);
+  assert.match(plan, /framework's starter or widely used projects/);
+  assert.match(plan, /migration[^.]*target project's conventions/i);
+  assert.match(plan, /create [^.]*manifest[^.]*modules/i);
+  assert.match(plan, /checks only existing files/);
+  assert.match(plan, /rerun `pdd-kit tool backend[^`]*` [^.]*skeleton/i);
+  for (const text of [manual, plan]) assert.doesNotMatch(text, /No (?:new|extra) crate, package or folder\.|never product code/i);
+});
+
+test("planning links the actual annotated signatures, keeps existing bodies and leaves new work for proof", async () => {
+  const plan = await skill("pdd-plan");
+  assert.match(plan, /signature and contract in [^.]*target module/);
+  assert.match(plan, /leave new implementation and proof bodies empty/i);
+  assert.match(plan, /syntax requires [^.]*planning stub/);
+  assert.match(plan, /annotate existing functions without [^.]*bodies/i);
+  assert.match(plan, /link [^.]*source files and symbols/i);
+  assert.match(plan, /checking [^.]*spec[^.]*does not prove [^.]*body/i);
+  assert.match(await skill("create-plan-artifact"), /draft until [^.]*pin [^.]*links [^.]*commit/);
+  assert.match(await skill("pdd-kit-manual"), /"plan only"[^.]*\. Don't [^.]*scaffold or edit source/);
+});
+
 test("specs and proofs go in place: one spec module per crate or package, a TRUSTED comment above each assumption, and only a TLA+ model in models/", async () => {
   for (const name of ["pdd-setup", "pdd-kit-manual"]) {
     const text = await skill(name);
@@ -87,7 +113,11 @@ test("specs and proofs go in place: one spec module per crate or package, a TRUS
     assert.match(text, /TLA\+[^.]*`(?:<project root>\/)?models\/tla\/`/, `${name}: only a TLA+ model has a folder`);
     assert.match(text, /Never copy code into a folder of its own and have the host import a proven core from there/, `${name}: no copied core`);
   }
-  assert.match(await skill("pdd-plan"), /\*\*Never `verified\/`\.\*\* Nothing new goes there/);
+  const plan = await skill("pdd-plan");
+  assert.match(plan, /standalone models[^.]*repository's top-level `models\/`/i);
+  assert.match(plan, /`models\/tla\/<Module>\/`/);
+  assert.match(plan, /no model is needed[^.]*don't create/i);
+  assert.match(plan, /\*\*Never `verified\/`\.\*\* Nothing new goes there/);
 });
 
 test("nobody is asked which backend or tool checks the code, and a question asks only what changes what the code must do", async () => {
@@ -121,6 +151,16 @@ test("a plan is reviewed by two independent reviewers and a proof attacked by tw
   assert.match(prove, /Stop after ten rounds/);
   assert.match(prove, /Start each adversary as a sub-agent when your agent has them/);
   assert.match(prove, /When you can't start adversaries, the proof isn't done: report it as not attacked, never as a pass\./);
+});
+
+test("proving fills only missing bodies and verifies both new and existing implementations in the approved modules", async () => {
+  const prove = await skill("pdd-prove");
+  assert.match(prove, /same modules [^.]*plan links/);
+  assert.match(prove, /implement only [^.]*missing bodies/i);
+  assert.match(prove, /prove existing implementations in place/i);
+  assert.match(prove, /remove [^.]*planning stubs/i);
+  assert.match(prove, /prove command [^.]*new and existing [^.]*approved contracts/);
+  assert.match(prove, /never count [^.]*stub [^.]*proven/i);
 });
 
 test("proving never bends the approved spec, takes no unchecked step, and goes on through open questions on their recorded assumptions", async () => {

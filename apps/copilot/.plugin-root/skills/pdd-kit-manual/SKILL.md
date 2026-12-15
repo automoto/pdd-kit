@@ -10,8 +10,8 @@ license: MIT
 
 # Guide a verification request
 
-Start from the user's objective and the code it names. Read what you need with ordinary tools; a
-source file or symbol is enough to begin.
+Start from the user's objective and the code it names. For a new project, start with the intended
+behavior and target stack. You don't need an existing source file.
 
 ## What "verify" means
 
@@ -35,7 +35,7 @@ and small, low-risk work is faster inline.
 
 | The request | Path |
 | --- | --- |
-| Several units or files; async, stateful or concurrent behavior; a list of requirements; intent to mine from history; a plan someone will approve before the code is proven | `pdd-plan`, then `pdd-prove` once the plan is approved |
+| A new project, a migration or a missing module or function; several units or files; async, stateful or concurrent behavior; a list of requirements; intent to mine from history; a plan someone will approve before the code is proven | `pdd-plan`, then `pdd-prove` once the plan is approved |
 | Approved contracts exist and haven't changed | `pdd-prove` directly; don't plan again |
 | Small and low-risk: one pure function's contract or property, a counterexample hunt, a SPOT or two, or what a contract or proof says; or which backend takes some code and whether it can be verified at all | Inline, with the backend's own skill and `create-plan-artifact`. For which backend, `pdd-kit tool backend <file>…` asks each backend's own tool; then say whether the proof is in place or through a model, and what that leaves to tests |
 | A whole application, a service, or many entry points | One plan per entry point or group of entry points that share state, each in its own `.pdd-kit/plans/<slug>/`, planned with `pdd-plan` one at a time, the riskiest first. Say the order and what each plan covers before you start |
@@ -49,11 +49,13 @@ and small, low-risk work is faster inline.
 
 ## Set up first
 
-Before writing formal source, proving or shipping, make the host project build and its tests run with
+If the host project doesn't exist, start with `pdd-plan`'s target layout. Before writing formal
+source, proving or shipping, make the host project build and its tests run with
 its own documented commands, and set up each unit's backend with `pdd-setup`, inline and without asking:
 a request that needs formal verification already authorizes the setup it needs. Setup is done only when
-the backend's real check exits 0 on real code. Writing a plan, or explaining existing guarantees, needs
-no setup.
+the backend's real check exits 0 on real code. For an explicit "plan only" request, write just the
+readable plan. Don't set up tools, scaffold or edit source, or prove code. Explaining existing guarantees
+also needs no setup.
 
 ## Show the person where the run is
 
@@ -94,9 +96,9 @@ people run is the code that was proven:
 - The SPOTs and their refuted variants are the project's own tests, marked `pdd_spot`, which the verifier proves
   and the test runner runs.
 
-No extra crate, package or folder. Only a TLA+ model has a folder of its own: `models/tla/`, one folder
-per module, under the project root. Nothing new goes under `verified/`; a project that already has one keeps
-verifying. Never copy code into a folder of its own and have the host import a
+Don't add a parallel crate, package or folder for verification. Only a TLA+ model has a folder of its own:
+`models/tla/`, one folder per module, under the project root. Nothing new goes under `verified/`; a project
+that already has one keeps verifying. Never copy code into a folder of its own and have the host import a
 proven core from there.
 
 A readable plan goes at the requested path or in `.pdd-kit/plans/<slug>/`, never among source modules. You
@@ -128,8 +130,8 @@ yet, in the plain, answer-first style of [pdd-voice](../pdd-voice/SKILL.md) and 
 
 ## Planning and proving stay apart
 
-`pdd-plan` writes the plan, the specs, SPOTs and models, and never product code. `pdd-prove` proves an approved
-plan and never changes it: a spec that is wrong or can't be met goes back to `pdd-plan`. Keeping the two apart
-means the person approves a spec before anyone bends code or proof to fit it.
+`pdd-plan` writes the plan, specs, SPOTs and models. It adds missing signatures in the target modules
+without implementing them or replacing existing bodies. After plan approval, `pdd-prove` completes and
+proves the code in those same modules. A spec that is wrong or can't be met goes back to `pdd-plan`.
 
 [references/examples.md](references/examples.md) maps typical prompts to the next action.

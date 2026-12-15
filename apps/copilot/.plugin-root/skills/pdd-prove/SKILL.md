@@ -43,11 +43,14 @@ your best judgment where it records none, and list every judgment call and assum
 
 ## 2. Implement and prove
 
-Prove with the backend's prove command until it exits 0, on the code where it lives, as its skill
-shows. An in-place backend proves the user's own functions in their own files: the plan's stub marker
-comes off and the real body is proven, the contract and SPOTs stay exactly as approved, and nothing is
-copied into a folder of its own (never `verified/`). A model is proven where the plan put it, under
-`models/`. Use `ast_grep` for structural code search before text search (see its tool description).
+Work in the same modules the plan links. Implement only the missing bodies. Prove existing implementations
+in place. Write the proofs and remove all planning stubs and their temporary markers. Keep the contracts
+and SPOTs exactly as approved. Never copy the code into a separate folder such as `verified/`.
+
+Run the backend's prove command on new and existing implementations against their approved contracts.
+Follow its skill until the command exits 0 and the output shows it covered the actual bodies. Never count
+an unfinished stub as proven. Check a model where the plan put it, under `models/`. Use `ast_grep` for
+structural code search before text search (see its tool description).
 
 - Prove each entrypoint the plan names as itself: the function the host's router, command table or
   view tree registers is the one the checker proved, its own body included. A wrapper around a proven

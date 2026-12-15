@@ -135,8 +135,9 @@ leaves the host's code as it is and ties model and code by tests. Add a focused 
 calls the verified code the way the host does. Marshalling and I/O are trusted unless separately verified,
 and each trusted piece still gets a written contract, as the backend's skill shows.
 
-With no project behavior selected yet, verify a small example to check the toolchain and call it a setup
-smoke test, not a proof of application code.
+If no behavior is selected or the unit has no implementation yet, verify a small example instead.
+Call it a setup smoke test, not a proof of application code. Leave integration tests that need the
+missing implementation to `pdd-prove`. Don't call a planning stub from the host.
 
 ## 4. Verify, build, and write the setup guide
 

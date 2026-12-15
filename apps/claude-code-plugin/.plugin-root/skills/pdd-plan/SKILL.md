@@ -3,7 +3,7 @@ name: pdd-plan
 description: >
   Plan formal verification before anyone proves code: settle intent, write each unit's contracts and SPOTs on
   the code itself (or a model under models/), check them, get reviewers on other model families, and write the
-  plan. Use whenever contracts for named code need defining or revising, or code needs its verification plan.
+  plan. Use for new projects and migrations as well as to define or revise contracts on existing code.
 license: MIT
 ---
 
@@ -11,8 +11,11 @@ license: MIT
 
 A proof is only as good as the spec it proves. Planning makes sure the spec says what the code's owners
 mean, and says it tightly enough that a wrong implementation can't pass, before anyone spends effort on
-a proof. Planning writes the plan, the specs, SPOTs, models and other formal files, never product
-code, and never claims the code is correct: that is `pdd-prove`'s job.
+a proof. Planning writes the plan, the target project's skeleton where needed, the specs, SPOTs and
+models. Leave implementation and proofs to `pdd-prove`. Never claim the code is correct during planning.
+
+For an explicit "plan only" request, use `create-plan-artifact` to write just the readable plan instead.
+Don't set up tools or edit source.
 
 Record each step for the person as you reach it, with
 `pdd-kit tool progress record <slug> <step>` (`pdd-kit-manual`, Show the person where the run is):
@@ -51,7 +54,12 @@ tool description).
   Never ask which formal language, backend or tool to use.
 - With nobody to ask (a batch run, or a session nobody watches), record the assumption and go on.
 
-## 2. Choose each unit's backend
+## 2. Choose the target layout and each unit's backend
+
+Decide which module owns each responsibility and where callers will find it. For a new project, follow
+common practice for the language, framework and kind of application. Use the framework's starter or
+widely used projects as guides. For a migration, follow the target project's conventions wherever they
+exist. Create only the missing manifest, source modules and declarations the project needs to build.
 
 Prove a unit in place when its language has a backend whose tool accepts the code, because that proof is
 about the code that ships. Otherwise model it in TLA+ if it is a state machine or a protocol between several
@@ -60,11 +68,11 @@ other code is a trusted boundary with tests. A frontend
 screen is a state machine whose entrypoint is the component its router or parent renders; plan that
 component in place, its state handling included, when its backend takes that code.
 
-Don't guess which backend takes a unit: `pdd-kit tool backend <file>…` asks each candidate's own tool
-and prints the backend and why (add `--subject protocol` or `--subject state-machine` when the unit is
-one). `pdd-kit tool <backend> knowledge <source file>` then prints the backend's skills, install, ready
-check, check and prove commands and layout. Load the skills it names and set the backend up with
-`pdd-setup` if it isn't ready.
+Run `pdd-kit tool backend <file>…` on the target paths (add `--subject protocol` or `--subject state-machine`
+when the unit is one). It can suggest a backend for a planned path. Each in-place backend's pinned tool
+checks only existing files.
+`pdd-kit tool <backend> knowledge <source file>` prints the backend's skills, install, ready check, check and
+prove commands and layout. Load the skills it names and set the backend up with `pdd-setup` if it isn't ready.
 
 Tools gain features faster than their guides and your memory. Before you decide a tool can't take a
 construct the code uses (async code, a framework's types, a macro), read its source at the installed
@@ -78,15 +86,22 @@ test, the source line or the probe's error in the plan.
 The proof must be about the code people run, and the project should keep its own shape. So formal text
 goes into the user's code and its existing test layout, never into a parallel copy:
 
-- **In place (Rust, TypeScript, C, C#).** A function's contract, invariants and proof hints sit on the
-  function in its own file. Specs of outside types and lemmas several files share go in the crate's or
-  package's one spec module, which only the verifier compiles. Every trusted piece carries a
-  `// TRUSTED: <why>` comment directly above it, where it is written. SPOTs are the project's own tests,
-  marked `pdd_spot`, which the verifier proves and the test runner runs; a refuted SPOT is one marked to
-  be rejected. No new crate, package or folder.
-- **Model (TLA+).** The model, its spec and SPOTs go in `models/tla/<Module>/`.
+- **In place (Rust, TypeScript, C, C#).** Write each new function's signature and contract in its target
+  module. Leave new implementation and proof bodies empty. If the syntax requires a body, use an explicit
+  planning stub as the backend's skill describes. Annotate existing functions without replacing their bodies.
+  Contracts, invariants and proof hints sit on the function in its own file. Specs of outside types and lemmas
+  several files share go in the crate's or package's one spec module, which only the verifier compiles.
+  Every trusted piece carries a `// TRUSTED: <why>` comment directly above it, where it is written.
+  SPOTs are the project's own tests, marked `pdd_spot`, which the verifier proves and the test runner runs;
+  a refuted SPOT is one marked to be rejected. Don't create a separate crate, package or folder for verification.
+- **Models.** Keep standalone models under the repository's top-level `models/` folder. For TLA+, put the
+  model, its spec and SPOTs in `models/tla/<Module>/`. If no model is needed, don't create a model folder.
 - **Never `verified/`.** Nothing new goes there. A project that already has one keeps verifying; put new
   work in place, and move the old work only when asked, as the backend's skill shows.
+
+For example, in a new Rust library, create `Cargo.toml` and declare the `refunds` module in `src/lib.rs`.
+Put `issue_refund` and its contract in `src/refunds.rs`. In a migration where the target already has a
+refunds module, add `issue_refund` there and keep `validate_refund`'s body when adding its contract.
 
 The backend's skill and `knowledge` give the exact markers and file names. Writing a contract onto a
 function changes what is proven, never what the code does. Published work on similar code (`pl-research`)
@@ -107,8 +122,7 @@ often has the invariant or spec shape you need.
   of backend, by the engineer or an earlier plan, settles the tool and leaves this rule as it is. A
   method written there that would leave the entrypoint a wrapper (a thin shell over a proven core) is not
   behavior the engineer chose: plan the entrypoint itself, and say in the plan where it departs. When the
-  tool refuses one construct in the entrypoint, cite its error and change only that construct, so the
-  entrypoint's body stays proven.
+  tool refuses one construct in the entrypoint, cite its error and plan a change to that construct alone.
 - **Trusted pieces.** What the entrypoint calls outside verification (the database, the network, the
   framework, the browser, bindings, outside libraries) gets a contract the entrypoint's proof relies on,
   even one that says only "it returns" when the proof needs nothing more, so a reader sees it was
@@ -117,6 +131,10 @@ often has the invariant or spec shape you need.
   entrypoint itself.
 
 ## 4. Check the spec
+
+Rerun `pdd-kit tool backend <file>…` on each new or changed skeleton. Report tool errors and reject
+incorrect translations. A choice based on a planned path alone doesn't establish support. Checking the
+spec and SPOTs does not prove a function body. Report each planning stub as unfinished.
 
 Run the backend's check: the spec must type-check and every SPOT must follow from it, and every refuted
 SPOT must be rejected. Then mutation-test the spec with the backend's `mutate` and `spec-quality` tools
@@ -128,9 +146,9 @@ the first survivor, and run the full set once before `spec-quality`, which reads
 An author misses their own misreadings, and one model's blind spots are shared by everything it writes.
 So hand the intent, the code and the spec to two reviewers, separate agents on two model families other
 than yours, and have each judge whether the spec says what the code must do, strongly enough, and
-whether each entrypoint in scope is itself specified and proven, with every call outside verification a
-trusted piece with a contract. Each runs the checker itself and either approves or reports findings with
-evidence (command, exit code, output).
+whether the plan specifies each entrypoint itself and covers its own body, with every call outside
+verification a trusted piece with a contract. Each runs the checker itself and either approves or reports
+findings with evidence (command, exit code, output).
 
 Start each reviewer as a sub-agent when your agent has them, on a model of another family when it lets you
 choose. Give it the plan folder, the formal files and the code, never your conclusions. Without sub-agents,
@@ -143,9 +161,10 @@ a review.
 ## 6. Write the plan
 
 Write it with `create-plan-artifact` at `.pdd-kit/plans/<slug>/plan.md`, or the path the person asked for,
-and put its intent review to the engineer. Keep the plan folder up to date yourself:
+and put its intent review to the engineer. Show the module boundaries alongside the contracts so the
+engineer can review both together. Keep the plan folder up to date yourself:
 
-- `plan.md`: the plan.
+- `plan.md`: link each contract to the actual source files and symbols in the target project.
 - `decisions.md`: a `Status:` line first, `draft` or `ready to prove`, then each question with its options and
   the answer and its chat link, or the assumption the plan makes until someone answers.
 - `plan.assets/`: any picture the plan shows.

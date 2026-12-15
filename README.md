@@ -187,6 +187,8 @@ Verify my codebase.
 
 Your agent loads PDD Kit, reads your code and tests, and asks you when it needs more context. For one small pure function it works inline. For larger code it writes a plan artifact in `.pdd-kit/plans/` for you to approve, installs the needed proof tool on first use, and proves the code.
 
+For [a new project or migration](docs/getting-started/demos.md#new-projects-and-migrations), you can review the module layout and contracts together. Your agent adds missing signatures where the code will ship and keeps existing function bodies. After plan approval, it finishes and proves the code in those same files.
+
 For walkthroughs, more example prompts and CLI commands, see [Demos](docs/getting-started/demos.md).
 
 ## Supported languages
