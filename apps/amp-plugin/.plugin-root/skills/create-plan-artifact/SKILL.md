@@ -116,7 +116,8 @@ meant?" (60 characters or less; cover behavior, conditions, scope and trust limi
 these choices: **Matches my intent**, **Change the intent** (name the promise to change), **Explain or
 simplify** (another example or a diagram, with the same promises), **Review the formal spec**. Ask it in the
 chat, or with your agent's question prompt when it has one, and record the answer in the plan folder's
-`decisions.md`. When nobody can answer,
+`decisions.md`. After the answer, follow `pdd-plan`’s [progress handoff](../pdd-plan/SKILL.md#after-an-answer)
+before continuing. Saving a decision doesn't advance the bar. When nobody can answer,
 leave the review open and say so in the hand-off; the plan stays labelled not reviewed, and work goes on.
 "This makes sense" is comprehension, not confirmation. Once the engineer confirms, the plan is the
 specification of record: when code or formal text later disagrees with it, report the disagreement and keep

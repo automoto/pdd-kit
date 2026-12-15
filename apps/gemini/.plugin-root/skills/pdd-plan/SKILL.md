@@ -28,9 +28,13 @@ Record each step for the person as you reach it, with
 | Step 4 runs the checks | `plan.check` |
 | Each round of step 5 | `plan.review --try <round>` |
 | Step 6 writes the plan | `plan.write` |
-| You put the intent review to the engineer | `plan.intent-review` |
+| The engineer is answering the review of the written plan | `plan.intent-review` |
 | You set the status to `ready to prove` | `plan.ready` |
 | The person says to prove the plan | `approved` |
+
+Keep `plan.intent` while clarifying initial requirements. Record `plan.intent-review` only while waiting for
+the engineer to review a written plan, not for every question. [After an answer](#after-an-answer), record
+what you're doing next. Progress shows the last recorded step, not what the chat says.
 
 ## 1. Settle what the code must do
 
@@ -173,6 +177,26 @@ Never store credentials or tokens in plan files. Set the status to `ready to pro
 `pdd-kit tool plan check` passes, both reviewers approved in the same round, and every invariant holds its
 formal spec or model and tests. An open question leaves the plan unapproved with its recorded assumption, and
 never blocks proving.
+
+### After an answer
+
+Save the answer and its link as in step 1. `pdd-kit tool progress ref` makes the link but doesn't change
+the recorded step. Before continuing, record the work you resume for the same plan:
+
+- **Change the intent:** keep the plan in draft. Record `plan.spec` when changing contracts, then check
+  them and repeat review. Ask for intent review again after rewriting the plan.
+- **Explain or review the spec:** record `plan.write` when revising the explanation or preparing a walkthrough.
+  Show it to the engineer, then record `plan.intent-review` only when asking for confirmation again.
+- **Matches my intent:** finish any outstanding checks or reviews, recording their steps as you work.
+  Once the readiness conditions above hold, start `decisions.md` with `Status: ready to prove` and run
+  `pdd-kit tool progress record <slug> plan.ready`. Record `approved` only when the person explicitly asks
+  to prove this plan. Confirming intent alone isn't that request.
+
+When resuming a run or if the bar still shows the old question, run `pdd-kit tool progress show --format json`.
+Compare the plan's step and `waitingOn` with `decisions.md` and the last answer. Resume the actual work,
+not an answered question. Don't rewind a plan that's already proving. If a step is refused, report the
+missing evidence, fix it and retry that step.
+Writing and intent review share a percentage. Check the label and who is waiting, not just the number.
 
 ## Report
 

@@ -130,6 +130,19 @@ test("nobody is asked which backend or tool checks the code, and a question asks
   assert.match(await skill("pdd-kit-manual"), /never ask which backend or tool checks the code/);
 });
 
+test("only a pending review of the written plan waits on the person, and an answer isn't permission to prove", async () => {
+  const plan = await skill("pdd-plan");
+  assert.match(plan, /keep `plan\.intent` [^.]*clarifying/i);
+  assert.match(plan, /`plan\.intent-review` only [^.]*written plan/i);
+  assert.match(plan, /after each answer[^]*?`pdd-kit tool progress ref`[^]*?doesn't change [^.]*step/i);
+  assert.match(plan, /`plan\.spec` [^.]*contract/i);
+  assert.match(plan, /`plan\.write` [^.]*revis/i);
+  assert.match(plan, /`Status: ready to prove`[^]*?`pdd-kit tool progress record <slug> plan\.ready`/);
+  assert.match(plan, /`approved` only [^.]*explicitly [^.]*prove/i);
+  assert.match(plan, /`pdd-kit tool progress show --format json`/);
+  assert.match(await skill("create-plan-artifact"), /after [^.]*answer[^.]*`pdd-plan`[^.]*progress/i);
+});
+
 test("a plan is reviewed by two independent reviewers and a proof attacked by two adversaries, each on another model family, within a round budget", async () => {
   const plan = await skill("pdd-plan");
   assert.match(plan, /two reviewers, separate agents on two model families other than yours/);
