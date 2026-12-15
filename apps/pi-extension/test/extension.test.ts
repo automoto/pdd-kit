@@ -5,6 +5,7 @@ import { basename, delimiter, join } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { eventually } from "../../../packages/core/test/support/eventually.ts";
 import { temporary, withVariables } from "../../../packages/core/test/support/hermetic.ts";
 import { needsNativeAddon } from "../../../tests/support/native-addon.ts";
 import pddKit, { pddKitSkillPaths } from "../index.ts";
@@ -79,7 +80,7 @@ describe("PDD Kit for Pi", () => {
     assert.deepEqual(drawn, []);
   });
 
-  test("the footer shows the project's verification progress, follows its record, and clears at shutdown", async () => {
+  test("the footer clears only PDD Kit's item after completion, follows new work and clears at shutdown", async t => {
     const project = join(scratch, "progress-project");
     await mkdir(join(project, ".pdd-kit", "state"), { recursive: true });
     const record = (step: string) => JSON.stringify({ version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step, tries: { review: 0, attack: 0 }, backends: [], history: [{ step, at: "2026-12-11T10:00:00.000Z" }] }] });
@@ -93,6 +94,13 @@ describe("PDD Kit for Pi", () => {
     });
     assert.equal(status.get("pdd-kit"), "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing and checking the contracts · Next: reviewers check them");
     assert.deepEqual(widgets, [], "nothing takes rows above the prompt");
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.parse("2026-12-11T10:00:04.999Z") });
+    await writeFile(join(project, ".pdd-kit", "state", "progress.json"), record("ship.done"));
+    await extension.fire("tool_execution_end", {});
+    assert.match(status.get("pdd-kit")!, /100% · Done/);
+    t.mock.timers.tick(1);
+    await eventually(() => status.get("pdd-kit") === undefined, { signal: t.signal });
+    assert.deepEqual([...status.keys()], ["pdd-kit"]);
     await writeFile(join(project, ".pdd-kit", "state", "progress.json"), record("plan.check"));
     await extension.fire("tool_execution_end", {});
     assert.equal(status.get("pdd-kit"), "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Checking the contracts · Next: reviewers check them");

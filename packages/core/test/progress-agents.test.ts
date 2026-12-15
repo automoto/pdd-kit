@@ -13,7 +13,7 @@ import { registry } from "../src/backends/registry.ts";
 import { execProgram, thisNode } from "../src/program-launch.ts";
 import { chatLine, progressHook, statusLine, type AgentCall } from "../src/progress/agent-progress.ts";
 import { runProgress } from "../src/progress/progress-cli.ts";
-import { progressFile, type ProgressRecord } from "../src/progress/progress-record.ts";
+import { applyClaim, progressFile, type ProgressRecord } from "../src/progress/progress-record.ts";
 import { backendTitles, progressViewAt } from "../src/progress/view.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
@@ -116,6 +116,59 @@ test("with no record a status line prints nothing, except Droid's, which reads n
   assert.equal(await statusLine("droid", call(droidPayload(root), env, root)), "⊢ PDD · No verification in progress\n");
 });
 
+test("status line polls drop the completed bar at five seconds and keep the agent's normal idle output", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(at) + 4_999 });
+  const root = await folder(t);
+  const env = terminal(home(), { NO_COLOR: "1" });
+  await seed(root, planAt("ship.done"));
+  const input = call(claudePayload(root, root), env, root);
+  assert.match(await statusLine("claude", input), /100% · Done/);
+  t.mock.timers.tick(1);
+  assert.equal(await statusLine("claude", input), "");
+  assert.equal(await statusLine("copilot", call(copilotPayload(root, root), env, root)), "");
+  assert.equal(await statusLine("droid", call(droidPayload(root), env, root)), "⊢ PDD · No verification in progress\n");
+  await seed(root, planAt("plan.spec"));
+  assert.equal(await statusLine("claude", input), `${specLine}\n`);
+});
+
+test("a completed plan behind a quick check, setup or active plan cannot hide that work", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(at) + 10_000 });
+  const root = await folder(t);
+  const input = call(claudePayload(root, root), terminal(home(), { NO_COLOR: "1" }), root);
+  const done = planAt("ship.done");
+  await seed(root, applyClaim(done, { target: { kind: "quick" }, step: "quick.checking" }, at));
+  assert.match(await statusLine("claude", input), /quick check/);
+  await seed(root, applyClaim(done, { target: { kind: "setup", backend: "verus" }, step: "setup.install" }, at));
+  assert.match(await statusLine("claude", input), /Setting up Verus/);
+  for (const step of ["plan.ready", "blocked", "failed", "ship.ci"] as const) {
+    await seed(root, applyClaim(done, { target: { kind: "plan", slug: "pricing" }, step }, at));
+    assert.match(await statusLine("claude", input), /pricing/, step);
+  }
+});
+
+test("only the displayed plan's last matching, dated completion can expire its line", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(at) + 5_000 });
+  const root = await folder(t);
+  const input = call(claudePayload(root, root), terminal(home()), root);
+  const done = planAt("ship.done");
+  const plan = done.plans[0]!;
+  const visible: (typeof plan.history)[] = [
+    [],
+    [{ step: "ship.done", at: "unknown" }],
+    [{ step: "ship.ci", at }],
+    [{ step: "ship.done", at: "2026-12-11T10:00:06.000Z" }],
+  ];
+  for (const history of visible) {
+    await seed(root, { ...done, plans: [{ ...plan, history }] });
+    assert.match(await statusLine("claude", input), /100% · Done/, JSON.stringify(history));
+  }
+  const other = applyClaim(done, { target: { kind: "plan", slug: "pricing" }, step: "plan.spec" }, new Date().toISOString());
+  await seed(root, { ...other, active: done.active });
+  assert.equal(await statusLine("claude", input), "", "the active plan, not the last plan in the file");
+  await seed(root, { ...other, active: undefined });
+  assert.match(await statusLine("claude", input), /pricing/, "with no active entry the line follows the most recent plan");
+});
+
 test("a backend's setup is named by its title in the status line, the hook and the checklist an integration draws", native, async t => {
   const root = await folder(t);
   await seed(root, { version: 1, setup: [{ backend: "verus", step: "setup.install", at }], plans: [], active: { kind: "setup", backend: "verus" } });
@@ -143,6 +196,9 @@ test("the agent's own status line runs first, in the project folder with the sam
   const input = call(claudePayload(root, elsewhere), terminal(homeFolder, { NO_COLOR: "1" }), elsewhere);
   assert.equal(await statusLine("claude", input), `theirs \x1b[31mred\x1b[0m\n${specLine}\n`);
   assert.deepEqual(await readFile(join(root, "seen.json")), input.input, "it read the agent's stdin, in the project folder");
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(at) + 5_000 });
+  await seed(root, planAt("ship.done"));
+  assert.equal(await statusLine("claude", input), "theirs \x1b[31mred\x1b[0m\n", "only PDD Kit's line expires");
   await rm(progressFile(root));
   await original(homeFolder, "droid", "printf 'theirs'");
   assert.equal(await statusLine("droid", call(droidPayload(root), terminal(homeFolder), root)), "theirs\n", "with no record, only theirs: Droid's has output");
@@ -235,6 +291,21 @@ async function progressWith(stdin: string, ...args: string[]): Promise<{ code: n
   const code = await runProgress(name, rest, { out: text => void out.push(text), err: text => void err.push(text) }, backendTitles(registry), new AbortController().signal, Readable.from([Buffer.from(stdin)]));
   return { code, out: out.join(""), err: err.join("") };
 }
+
+test("a completion past the display deadline stays in progress show and the session's chat", native, async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(at) + 5_000 });
+  const root = await folder(t);
+  const done = planAt("ship.done");
+  await seed(root, done);
+  const shown = await progressWith("", "show", "--project", root, "--format", "json");
+  assert.equal(shown.code, 0, shown.err);
+  const result = JSON.parse(shown.out);
+  assert.equal(result.percent, 100);
+  assert.match(result.line, /100% · Done/);
+  assert.deepEqual(result.record, done);
+  const message = await progressHook("copilot", call(copilotHookPayload("s", root), terminal(home()), root));
+  assert.match(message, /100% · Done/);
+});
 
 test("pdd-kit tool progress hook reads the agent's stdin, and status-line and hook name their agents", native, async t => {
   const root = await folder(t);

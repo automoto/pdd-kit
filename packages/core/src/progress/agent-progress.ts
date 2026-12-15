@@ -12,7 +12,7 @@ import { runProcess } from "../workflows/lib/processes.ts";
 import { emptyRecord, holdingProgressLock, progressFile, progressRoot, stateFolder, writeState } from "./progress-record.ts";
 import { openBelow } from "./project-files.ts";
 import { progressLine, terminalStyle } from "./render.ts";
-import { progressViewAt } from "./view.ts";
+import { progressViewAt, statusViewAt } from "./view.ts";
 
 /** The agents whose statusLine setting runs `pdd-kit tool progress status-line`. */
 export const statusLineAgents = ["claude", "copilot", "droid"] as const;
@@ -140,7 +140,7 @@ export async function statusLine(agent: StatusLineAgent, call: AgentCall): Promi
   const style = terminalStyle(call.env, true);
   const [theirs, ours] = await Promise.all([
     original === undefined ? "" : originalLine(original, folder, call, platform),
-    progressRoot(folder).then(root => progressViewAt(root, width, style)).catch(() => undefined),
+    progressRoot(folder).then(root => statusViewAt(root, width, style)).catch(() => undefined),
   ]);
   const shown = [theirs, ours?.line ?? ""].filter(line => line !== "");
   if (shown.length === 0 && agent === "droid") shown.push(progressLine(emptyRecord(), {}, width, style));

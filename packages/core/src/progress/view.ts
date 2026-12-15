@@ -1,7 +1,8 @@
 import { unwatchFile, watchFile } from "node:fs";
 
 import type { ProofBackend } from "../backends/types.ts";
-import { progressFile, progressRoot, readProgress, RecordUnreadable } from "./progress-record.ts";
+import { progressFile, progressRoot, readProgress, RecordUnreadable, type PlanProgress } from "./progress-record.ts";
+import { completionDelay } from "./completion-delay.ts";
 import { chatLink, type Agent } from "./chat-place.ts";
 import { previewFound, previewSpans, previewOf, type Preview } from "./chat-preview.ts";
 import type { ChatReader } from "./chat-readers/reader.ts";
@@ -34,6 +35,13 @@ export async function progressView(cwd: string, width?: number): Promise<Progres
 
 /** The same, for a project whose root is already known: it reads one file and starts no program. */
 export async function progressViewAt(root: string, width?: number, style: RenderStyle = {}): Promise<ProgressView | undefined> {
+  return (await snapshot(root))?.render(width, style);
+}
+
+type RenderView = (width?: number, style?: RenderStyle) => ProgressView;
+type ShowStatus = (render: RenderView | undefined) => void;
+
+async function snapshot(root: string): Promise<{ render: RenderView; plan?: PlanProgress } | undefined> {
   try {
     const record = await readProgress(root);
     if (record.plans.length === 0 && record.setup.length === 0 && record.quick === undefined) return undefined;
@@ -43,15 +51,38 @@ export async function progressViewAt(root: string, width?: number, style: Render
     const title = progressTitle(record);
     const { now, next, tone } = progressNowNext(record, titles);
     return {
-      root, line: progressLine(record, titles, width, style), ...tone === undefined ? {} : { nowTone: tone }, checklist: progressChecklist(record, titles, { footnote: true }), groups: progressGroups(record, titles),
-      now, ...next === undefined ? {} : { next },
-      ...title === undefined ? {} : { title },
-      ...plan === undefined || record.active?.kind === "quick" ? {} : { percent: progressPercent(plan.step), plan: plan.slug },
+      plan: record.active?.kind === "quick" || record.active?.kind === "setup" ? undefined : plan,
+      render: (width, style) => ({
+        root, line: progressLine(record, titles, width, style), ...tone === undefined ? {} : { nowTone: tone },
+        checklist: progressChecklist(record, titles, { footnote: true }), groups: progressGroups(record, titles),
+        now, ...next === undefined ? {} : { next },
+        ...title === undefined ? {} : { title },
+        ...plan === undefined || record.active?.kind === "quick" ? {} : { percent: progressPercent(plan.step), plan: plan.slug },
+      }),
     };
   } catch (error) {
     if (!(error instanceof RecordUnreadable)) throw error;
-    return { root, line: `${linePrefix} · The progress record can't be read: run pdd-kit tool progress show for why`, checklist: [], groups: [] };
+    return { render: () => ({ root, line: `${linePrefix} · The progress record can't be read: run pdd-kit tool progress show for why`, checklist: [], groups: [] }) };
   }
+}
+
+function redrawDelay(plan: PlanProgress | undefined): number {
+  const last = plan?.history.at(-1);
+  if (last === undefined || plan?.step === undefined) return -1;
+  const completedAt = Date.parse(last.at);
+  const now = Date.now();
+  if (!Number.isSafeInteger(completedAt) || !Number.isSafeInteger(now)) return -1;
+  return completionDelay(plan.step, last.step, completedAt, now);
+}
+
+async function passiveSnapshot(root: string) {
+  const view = await snapshot(root);
+  const delay = redrawDelay(view?.plan);
+  return { delay, render: delay === 0 ? undefined : view?.render };
+}
+
+export async function statusViewAt(root: string, width?: number, style?: RenderStyle): Promise<ProgressView | undefined> {
+  return (await passiveSnapshot(root)).render?.(width, style);
 }
 
 /** Calls `onChange` each time the project's progress record changes, until the returned function is called. */
@@ -72,7 +103,7 @@ export interface ProgressSurface {
 /** Keeps one agent session's status line in step with the project's progress record. */
 export interface ProgressDisplay {
   /** Draws the progress of the project `cwd` is in on `surface`, and redraws it whenever the record changes. */
-  start(cwd: string, surface: ProgressSurface): Promise<void>;
+  start(cwd: string, surface: ProgressSurface | ShowStatus): Promise<void>;
   /** Draws it again now, as after a tool ran. */
   refresh(): Promise<void>;
   /** Stops redrawing and clears what it drew. */
@@ -88,29 +119,42 @@ export interface ProgressTerminal {
   off(event: "resize", listener: () => void): unknown;
 }
 
+function keyedStatus(surface: ProgressSurface, terminal?: ProgressTerminal): ShowStatus {
+  let previous: string | undefined | null = null;
+  const style = { paint: surface.paint?.bind(surface) };
+  return render => {
+    const line = render?.(terminal?.columns || undefined, style).line;
+    if (previous === line) return;
+    previous = line;
+    surface.setStatus(progressKey, line);
+  };
+}
+
 /**
  * A display of the status line. Given the `terminal`, it fits the line to the terminal's width, giving up what comes
  * next and then the bar before it cuts any words, and fits it again when the terminal is resized.
  */
 export function progressDisplay(terminal?: ProgressTerminal): ProgressDisplay {
-  let current: { root: string; surface: ProgressSurface; unwatch: () => void; line?: string } | undefined;
-  // Each start and stop takes a new generation, so a start still finding its project gives up if either came after it.
+  let current: { root: string; show: ShowStatus; unwatch: () => void } | undefined;
+  let timer: NodeJS.Timeout | undefined;
   let generation = 0;
   const draw = async () => {
-    const shown = current;
-    if (shown === undefined) return;
-    const view = await progressViewAt(shown.root, terminal?.columns || undefined, shown.surface.paint === undefined ? {} : { paint: (tone, text) => shown.surface.paint!(tone, text) }).catch(() => undefined);
-    if (current !== shown || (view?.line === shown.line && "line" in shown)) return;
-    shown.line = view?.line;
-    shown.surface.setStatus(progressKey, view?.line);
+    if (current === undefined) return;
+    const mine = ++generation;
+    const view = await passiveSnapshot(current.root).catch(() => undefined);
+    if (mine !== generation) return;
+    clearTimeout(timer);
+    if (view !== undefined && view.delay > 0) timer = setTimeout(redraw, view.delay).unref();
+    current.show(view?.render);
   };
-  const resized = () => void draw();
+  const redraw = () => void draw();
   const stop = () => {
     generation++;
     if (current === undefined) return;
+    clearTimeout(timer);
     current.unwatch();
-    terminal?.off("resize", resized);
-    current.surface.setStatus(progressKey, undefined);
+    terminal?.off("resize", redraw);
+    current.show(undefined);
     current = undefined;
   };
   return {
@@ -119,8 +163,9 @@ export function progressDisplay(terminal?: ProgressTerminal): ProgressDisplay {
       const mine = generation;
       const root = await progressRoot(cwd).catch(() => cwd);
       if (generation !== mine) return;
-      current = { root, surface, unwatch: watchProgress(root, () => void draw()) };
-      terminal?.on("resize", resized);
+      const show = typeof surface === "function" ? surface : keyedStatus(surface, terminal);
+      current = { root, show, unwatch: watchProgress(root, redraw) };
+      terminal?.on("resize", redraw);
       await draw();
     },
     refresh: draw,

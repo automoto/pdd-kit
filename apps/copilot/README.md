@@ -146,7 +146,7 @@ While PDD Kit works on a plan, Copilot CLI can show where it stands in two place
   ● ⊢ PDD refunds 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan
   ```
 
-- **In the status line under the prompt.** It refreshes every 5 seconds, in color. `pdd-kit setup` offers it after it installs the plugin, and adds it only after you say yes:
+- **In the status line under the prompt.** It refreshes every 5 seconds, in color. The bar disappears on the first refresh at least five seconds after verification finishes. The messages in chat stay. `pdd-kit setup` offers it after it installs the plugin, and adds it only after you say yes:
 
   ```text
   Show PDD Kit's verification progress in Copilot CLI's status line? Setup sets statusLine in ~/.copilot/settings.json. [y/N]

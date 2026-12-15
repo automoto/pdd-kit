@@ -2,7 +2,7 @@ import { isAbsolute } from "node:path";
 
 import { progressFile, progressRoot } from "../progress/progress-record.ts";
 import { linePrefix, type Tone } from "../progress/render.ts";
-import { progressViewAt, type ProgressView } from "../progress/view.ts";
+import { statusViewAt, type ProgressView } from "../progress/view.ts";
 
 /** The resource Codex reads for the footer. */
 export const statusLineUri = "ui://pdd-kit/statusline";
@@ -60,7 +60,7 @@ export function progressReader(log: (line: string) => void): (folder: string, ad
       let root = roots.get(folder);
       if (root === undefined) roots.set(folder, root = progressRoot(folder));
       const found = await root;
-      return await admit(progressFile(found)) ? await progressViewAt(found, longestLine) : undefined;
+      return await admit(progressFile(found)) ? await statusViewAt(found, longestLine) : undefined;
     } catch (error) {
       log(`the progress of ${folder} can't be read: ${error instanceof Error ? error.message : String(error)}`);
       return undefined;

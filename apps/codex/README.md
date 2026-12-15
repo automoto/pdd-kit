@@ -142,7 +142,7 @@ This line is an experimental Codex feature, so you turn it on yourself:
 2. Restart Codex: quit it, then run `codex` again.
 3. Type `/statusline`, choose **Choose a status line provider**, then **PDD Kit progress**.
 
-The PDD Kit line replaces Codex's own items in that line, such as the model and the folder. To get them back, choose **Default status line** in the same menu. When no plan is running, the line says `No verification in progress`.
+The PDD Kit line replaces Codex's own items in that line, such as the model and the folder. To get them back, choose **Default status line** in the same menu. When no plan is running, the line says `No verification in progress`. It returns to that message on the first refresh at least five seconds after verification finishes.
 
 The `pdd-kit` MCP server draws the line, so `codex mcp list` must show it. If the line says `Status line unavailable`, check that your project's `.codex/config.toml` does not define its own server named `pdd-kit`. If it says `Status line failed`, choose **PDD Kit progress** in `/statusline` again.
 

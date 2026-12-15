@@ -110,6 +110,23 @@ test("the status line shows the project's verification progress, follows its rec
   assert.equal(items[0]!.removed, true, "unloading the plugin removes its status item");
 });
 
+test("Amp releases the completed item while idle and creates a fresh item for the next run", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.parse("2026-12-11T10:00:04.999Z") });
+  const project = projectAt("progress-finished", "ship.done");
+  const items: { text?: string; removed: boolean }[] = [];
+  const host = fakeAmp(project.folder, items);
+  t.after(host.dispose);
+  await pddKit(host.amp as never);
+  assert.match(items[0]!.text!, /100% · Done/);
+  t.mock.timers.tick(1);
+  await eventually(() => items[0]!.removed, { signal: t.signal });
+  project.record("plan.spec");
+  host.fire("tool.result");
+  await eventually(() => items[1]?.text, { signal: t.signal });
+  assert.match(items[1]!.text!, /19% · Writing and checking/);
+  assert.equal(items[1]!.removed, false);
+});
+
 test("a project with no progress record shows no status item until a record appears", async t => {
   const project = projectAt("progress-later");
   const items: { text?: string; removed: boolean }[] = [];

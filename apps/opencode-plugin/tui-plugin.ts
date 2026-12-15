@@ -1,4 +1,4 @@
-import { coreReaders, findChatPlace, panelChecklist, planDecisions, previewFound, previewOf, previewSpans, progressRoot, progressViewAt, readerContext, watchProgress, type Decision, type Openable, type Preview, type ProgressView } from "@githubnext/pdd-kit-core";
+import { coreReaders, findChatPlace, panelChecklist, planDecisions, previewFound, previewOf, previewSpans, progressDisplay, progressRoot, progressViewAt, readerContext, type Decision, type Openable, type Preview, type ProgressView } from "@githubnext/pdd-kit-core";
 
 /** The terminal OpenCode draws in, as its renderer reports it: how many columns it has, and when that changes. */
 interface Terminal {
@@ -283,41 +283,20 @@ interface Place {
  * there and fitted again when the terminal is resized, until the returned function is called.
  */
 function followProgress(directory: string, terminal: Terminal, places: readonly Place[]): () => void {
-  const root = progressRoot(directory).catch(() => directory);
+  const display = progressDisplay(terminal);
   const shown = new Map<Place, string>();
-  let stopped = false;
-  let generation = 0;
-  let unwatch = () => {};
-  const draw = async () => {
-    const mine = ++generation;
-    const at = await root;
-    const lines = await Promise.all(places.map(async place => {
+  void display.start(directory, render => {
+    for (const place of places) {
       const room = place.room(terminal.width);
-      if (room < leastRoom) return undefined;
-      const view = await progressViewAt(at, room, { paint: (_tone, text) => `${phraseStart}${text}${phraseEnd}` }).catch(() => undefined);
-      return view === undefined ? undefined : shownLine(view);
-    }));
-    if (stopped || mine !== generation) return;
-    places.forEach((place, index) => {
-      const line = lines[index];
+      const view = room < leastRoom ? undefined : render?.(room, { paint: (_tone, text) => `${phraseStart}${text}${phraseEnd}` });
+      const line = view === undefined ? undefined : shownLine(view);
       const key = JSON.stringify(line ?? null);
-      if (shown.get(place) === key) return;
+      if (shown.get(place) === key) continue;
       shown.set(place, key);
       place.view.show(line);
-    });
-  };
-  const redraw = () => void draw();
-  void root.then(at => {
-    if (!stopped) unwatch = watchProgress(at, redraw);
+    }
   });
-  terminal.on("resize", redraw);
-  redraw();
-  return () => {
-    stopped = true;
-    unwatch();
-    terminal.off("resize", redraw);
-    for (const place of places) place.view.show(undefined);
-  };
+  return display.stop;
 }
 
 /**

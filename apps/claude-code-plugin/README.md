@@ -123,7 +123,7 @@ Setup changes only `statusLine` in `~/.claude/settings.json`, or in `$CLAUDE_CON
 
 Setup manages one of these files: once it set the status line in one profile, it leaves the others as they are and says why.
 
-Claude Code runs the command every 5 seconds, and after each message. The line is empty in a project with no verification run. Claude Code shows the status line only in a folder that you trust.
+Claude Code runs the command every 5 seconds, and after each message. PDD Kit shows nothing if the project has no run. It hides the completed bar on the first refresh at least five seconds after verification finishes. Claude Code shows the status line only in a folder that you trust.
 
 If you already have a status line, it keeps showing, above PDD Kit's line. Setup keeps its `padding`, and its `refreshInterval` if it is shorter. Setup saves your command in `~/.pdd-kit/statusline/claude.json`, and PDD Kit's command runs it first. Only you can read the saved command, and setup never prints it. On Windows, setup keeps your status line and adds nothing.
 

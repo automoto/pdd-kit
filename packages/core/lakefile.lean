@@ -98,6 +98,10 @@ lean_lib CommitLinkRules where
   roots := #[`«commit-link-rules.types», `«commit-link-rules.def», `«commit-link-rules.spec», `«commit-link-rules.proof»,
     `«commit-link-rules.test.def»]
 
+lean_lib CompletionDelay where
+  srcDir := "src/progress"
+  roots := #[`«completion-delay.types», `«completion-delay.def», `«completion-delay.proof», `«completion-delay.test.types», `«completion-delay.test.def», `«completion-delay.test.proof»]
+
 -- src/plans/contract-name-rules.ts and its tests
 lean_lib ContractNameRules where
   srcDir := "src/plans"

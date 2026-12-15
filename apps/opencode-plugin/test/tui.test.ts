@@ -161,6 +161,22 @@ test("what needs the person is in the theme's warning colour, a stopped run in i
   assert.equal(claims.get("home.footer.status")!(), "muted: ⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing and checking the contracts · Next: reviewers check them", "every other step is all muted");
 });
 
+test("the session and home lines go idle together five seconds after completion and follow new work", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.parse("2026-12-11T10:00:04.999Z") });
+  const project = projectAt("completed", "ship.done");
+  const { views, plugin } = fakeViews();
+  const renderer = terminal(120);
+  const cleanup = plugin.setup({ location: { directory: project.folder }, renderer, theme: openCode2Theme, keymap: { layer() {} }, ui: { slot: () => () => {} } } as never);
+  t.after(cleanup);
+  await eventually(() => views.every(view => view.line?.before.includes("100%")), { signal: t.signal });
+  t.mock.timers.tick(1);
+  await eventually(() => views.every(view => view.line === undefined), { signal: t.signal });
+  project.record("plan.review");
+  renderer.emit("resize");
+  await eventually(() => views.every(view => view.line?.before.includes("31%")), { signal: t.signal });
+  assert.equal(views[1]!.line?.before, reviewingWithBar);
+});
+
 test("a project with no progress record shows no line until a record appears", async t => {
   const project = projectAt("no-record");
   const { views, plugin } = fakeViews();

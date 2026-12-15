@@ -4,11 +4,12 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 
 import { applyClaim, emptyRecord, progressFile, type ProgressRecord } from "../src/progress/progress-record.ts";
 import { progressBar, progressChecklist, progressGroups, progressLine, progressNowNext, progressPercent, progressTitle, terminalStyle, type Tone } from "../src/progress/render.ts";
-import { panelRows, progressDisplay } from "../src/progress/view.ts";
+import { panelRows, progressDisplay, progressViewAt } from "../src/progress/view.ts";
+import { eventually } from "./support/eventually.ts";
 
 const at = "2026-12-11T10:00:00.000Z";
 const planAt = (slug: string, step: NonNullable<ProgressRecord["plans"][number]["step"]>, extra: Partial<ProgressRecord["plans"][number]> = {}): ProgressRecord => ({
@@ -213,11 +214,92 @@ test("a plan's percentage counts each of its eight milestones the same, the curr
   assert.equal(progressTitle(record), "refunds · 31%");
 });
 
-test("a display fits the status line to its terminal's width, and fits it again when the terminal is resized", async t => {
+async function projectWith(t: TestContext, record: ProgressRecord) {
   const root = temporary("pdd-kit-progress-");
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, ".pdd-kit", "state"), { recursive: true });
-  await writeFile(progressFile(root), JSON.stringify(reviewing()));
+  await writeFile(progressFile(root), JSON.stringify(record));
+  return root;
+}
+
+test("an idle footer clears five seconds after the recorded completion, even after a resize, without hiding the checklist", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.parse(at) + 3_000 });
+  const root = await projectWith(t, planAt("refunds", "ship.done"));
+  const terminal = Object.assign(new EventEmitter(), { columns: 120 });
+  const display = progressDisplay(terminal);
+  t.after(display.stop);
+  const status: (string | undefined)[] = [];
+  await display.start(root, { setStatus: (_key, text) => status.push(text) });
+  assert.match(status[0]!, /▓ 100% · Done/);
+  t.mock.timers.tick(1_000);
+  terminal.columns = 38;
+  terminal.emit("resize");
+  await eventually(() => status.length === 2, { signal: t.signal });
+  t.mock.timers.tick(999);
+  assert.match(status.at(-1)!, /refunds 100% · Done/);
+  t.mock.timers.tick(1);
+  await eventually(() => status.at(-1) === undefined, { signal: t.signal });
+  assert.equal((await progressViewAt(root))?.checklist[0], "refunds · 100% done");
+});
+
+test("the completion timer reads a newer active plan even before the watcher reports it", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.parse(at) });
+  const done = planAt("refunds", "ship.done");
+  const root = await projectWith(t, done);
+  const display = progressDisplay();
+  t.after(display.stop);
+  const status: (string | undefined)[] = [];
+  await display.start(root, { setStatus: (_key, text) => status.push(text) });
+  t.mock.timers.tick(4_999);
+  const started = applyClaim(done, { target: { kind: "plan", slug: "pricing" }, step: "plan.intent" }, new Date().toISOString());
+  await writeFile(progressFile(root), JSON.stringify(started));
+  t.mock.timers.tick(1);
+  await eventually(() => status.length > 1, { signal: t.signal });
+  assert.match(status[1]!, /pricing \(2 of 2\).*6%/, "the old timer never clears the new plan, even briefly");
+});
+
+test("a second completion with identical text gets its own deadline, not the first completion's", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.parse(at) });
+  const done = planAt("refunds", "ship.done");
+  const root = await projectWith(t, done);
+  const display = progressDisplay();
+  t.after(display.stop);
+  const status: (string | undefined)[] = [];
+  await display.start(root, { setStatus: (_key, text) => status.push(text) });
+  t.mock.timers.tick(3_000);
+  const again = applyClaim(done, { target: { kind: "plan", slug: "refunds" }, step: "ship.done" }, new Date().toISOString());
+  await writeFile(progressFile(root), JSON.stringify(again));
+  await display.refresh();
+  t.mock.timers.tick(4_999);
+  assert.match(status.at(-1)!, /100% · Done/);
+  t.mock.timers.tick(1);
+  await eventually(() => status.at(-1) === undefined, { signal: t.signal });
+  assert.equal(status.length, 2, "one completed line and one clear");
+});
+
+test("switching projects or stopping the display retires the old completion and any redraw in flight", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.parse(at) });
+  const first = await projectWith(t, planAt("refunds", "ship.done"));
+  const second = await projectWith(t, planAt("pricing", "plan.ready"));
+  const display = progressDisplay();
+  t.after(display.stop);
+  const status: (string | undefined)[] = [];
+  const surface = { setStatus: (_key: string, text: string | undefined) => status.push(text) };
+  await display.start(first, surface);
+  t.mock.timers.tick(5_000);
+  await display.start(second, surface);
+  assert.match(status.at(-1)!, /pricing .*Waiting for you/);
+  await display.start(first, surface);
+  assert.equal(status.at(-1), undefined, "reopening a finished project does not revive its bar");
+  await writeFile(progressFile(first), JSON.stringify(planAt("refunds", "plan.spec")));
+  const pending = display.refresh();
+  display.stop();
+  await pending;
+  assert.equal(status.at(-1), undefined, "a delayed read after shutdown cannot redraw");
+});
+
+test("a display fits the status line to its terminal's width, and fits it again when the terminal is resized", async t => {
+  const root = await projectWith(t, reviewing());
   const terminal = Object.assign(new EventEmitter(), { columns: 120 });
   const status: (string | undefined)[] = [];
   let drawn: () => void = () => {};
@@ -235,14 +317,8 @@ test("a display fits the status line to its terminal's width, and fits it again 
 });
 
 test("a display stopped, or started again, while it is still finding the project starts nothing for the first start", async t => {
-  const seeded = async () => {
-    const root = temporary("pdd-kit-progress-");
-    t.after(() => rm(root, { recursive: true, force: true }));
-    await mkdir(join(root, ".pdd-kit", "state"), { recursive: true });
-    await writeFile(progressFile(root), JSON.stringify(reviewing()));
-    return root;
-  };
-  const [first, second] = [await seeded(), await seeded()];
+  const first = await projectWith(t, reviewing());
+  const second = await projectWith(t, reviewing());
   const terminal = Object.assign(new EventEmitter(), { columns: 120 });
   const display = progressDisplay(terminal);
   t.after(() => display.stop());

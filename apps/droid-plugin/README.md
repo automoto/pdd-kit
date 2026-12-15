@@ -117,7 +117,7 @@ Setup changes only `statusLine` in `~/.factory/settings.json`:
 }
 ```
 
-Droid has no timer for the status line. It runs the command again after each model response, so a step that a skill records shows after the next response. In a project with no verification run, the line says `⊢ PDD · No verification in progress`. Droid shows the status line only in a folder that you trust.
+Droid has no timer for the status line. It runs the command again after each model response, so a step that a skill records shows after the next response. On the first response at least five seconds after verification finishes, the bar disappears. With no progress to show and no other status line, Droid shows `⊢ PDD · No verification in progress`. Droid shows the status line only in a folder that you trust.
 
 If you already have a status line, it keeps showing, above PDD Kit's line, and setup gives the status line one more row, up to 3. Setup keeps its `padding`. Setup saves your command in `~/.pdd-kit/statusline/droid.json`, and PDD Kit's command runs it first. Only you can read the saved command, and setup never prints it. On Windows, setup keeps your status line and adds nothing.
 

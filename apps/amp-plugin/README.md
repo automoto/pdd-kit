@@ -9,7 +9,7 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Amp. You ask 
 - **`pldb`**: an MCP server, a helper program that gives Amp tools, that searches programming-language research papers. The skills use it to find published proof methods, and you can ask for it too.
 - **Verification progress on screen**: one item in Amp's status line, such as `⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan`.
   - **When it changes**: when a thread starts, after each tool and each turn, and within a second of any change to the record.
-  - **What it reads**: `.pdd-kit/state/progress.json` in the folder Amp has open, the record that the skills update and git ignores. The item shows only while your project has one. Progress stays on your machine, and CI's trust gate decides what is proven.
+  - **What it reads**: `.pdd-kit/state/progress.json` in the folder Amp has open, the record that the skills update and git ignores. The item disappears five seconds after verification finishes. Progress stays on your machine, and CI's trust gate decides what is proven.
   - **An experimental Amp feature**: the item uses Amp's status items, which Amp marks experimental. If your Amp has none, the plugin works the same without it.
   - **The whole checklist**: press `Ctrl+O` to open Amp's command palette, type `pdd-status`, and choose **PDD Kit: pdd-status**. A dialog shows the same checklist as `pdd-kit tool progress show --format checklist`: what is happening now and next, then each step of your plan under its stage, with its status. It runs no model turn. Choose **Close** when you are done. Without a progress record, it says that no verification is in progress. Amp's CLI has no slash commands for plugins, so use the palette.
   - **In a shell**: `pdd-kit tool progress show --format checklist --links` also lists your plan's answered questions, and numbers each step and answer. Amp keeps its chats online, so `pdd-kit tool progress open <number>` shows an Amp step's card, its time and the command that reopens its thread, not the messages. To keep the full panel open beside Amp, run `pdd-kit tool progress watch` in a terminal pane of its own.
@@ -173,7 +173,7 @@ To remove PDD Kit everywhere, run `pdd-kit uninstall`.
 
 | Problem | Fix |
 | --- | --- |
-| The status line shows no PDD Kit progress. | The item shows only in a project with a progress record: run `pdd-kit tool progress show` in your project folder to check. If it prints progress, run **thread: reload configuration** in Amp. |
+| The status line shows no PDD Kit progress. | The item shows only in a project with a progress record: run `pdd-kit tool progress show` in your project folder to check. If the run is still active, run **thread: reload configuration** in Amp. |
 | `amp plugins list` does not show `pdd-kit`. | Sign in to Amp. If `~/.config/amp/plugins/pdd-kit` is missing, run `pdd-kit setup`. Then run **thread: reload configuration**. |
 
 ## For contributors

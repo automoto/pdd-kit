@@ -56,9 +56,11 @@ Every integration draws the same status line from `.pdd-kit/state/progress.json`
 | Droid | The agent's own status line, which `pdd-kit setup` adds after a yes | After each model response; it has no timer | `pdd-kit tool progress status-line droid` |
 | Codex | The footer, once the person turns on Codex's experimental status line and picks PDD Kit in `/statusline` | Every second | The `pdd_status` provider in `pdd-kit mcp` |
 | Gemini CLI, Copilot CLI | A message in the chat after a tool runs, only when the line changed in that session | After each tool | The progress hook, `pdd-kit tool progress hook <agent>` |
-| OpenCode | Beside the prompt (1.x), or in the prompt's footer (2.x), and `/pdd-status` for the checklist in a dialog | When the record changes | `tui.tsx` and `tui-plugin.ts` |
+| OpenCode | Beside the prompt (1.x), or in the prompt's footer (2.x), and `/pdd-status` for the checklist in a dialog | When the record changes | `progressDisplay()` in `tui-plugin.ts` for both slots |
 | Amp | Amp's CLI status line, through an experimental API, and the palette command `PDD Kit: pdd-status` for the checklist in a dialog | When the record changes, and on `session.start`, `tool.result` and `agent.end` | `index.ts` |
 | Kiro CLI | Only in the chat: the line `pdd-kit tool progress record` prints | Each recorded step | None: a power's hook output reaches only the model |
+
+Atomic, Pi, OpenCode and Amp hide the completed bar five seconds after PDD Kit records `ship.done`, even when idle. Claude Code, Copilot CLI, Droid and Codex hide it on the first refresh at or after that deadline. This leaves chat messages and `/pdd-status` intact.
 
 A plugin can't set the status line of Claude Code, Copilot CLI or Droid, so setup edits the person's own settings, and only after a yes (see [Claude Code](#claude-code)).
 

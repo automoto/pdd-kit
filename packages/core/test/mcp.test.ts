@@ -24,7 +24,7 @@ for (const folder of [project, elsewhere, tracked, waiting]) mkdirSync(folder);
 /** A project whose progress record has the plan `refunds` at `step`. */
 function recordProgress(folder: string, step: string, tries = { review: 0, attack: 0 }, note?: string) {
   mkdirSync(join(folder, ".pdd-kit", "state"), { recursive: true });
-  const record = { version: 1, setup: [], plans: [{ slug: "refunds", step, tries, backends: [], history: [], ...note === undefined ? {} : { note } }], active: { kind: "plan", slug: "refunds" } };
+  const record = { version: 1, setup: [], plans: [{ slug: "refunds", step, tries, backends: [], history: [{ step, at: "2000-01-01T00:00:00.000Z" }], ...note === undefined ? {} : { note } }], active: { kind: "plan", slug: "refunds" } };
   writeFileSync(join(folder, ".pdd-kit", "state", "progress.json"), JSON.stringify(record));
 }
 recordProgress(tracked, "plan.review", { review: 2, attack: 0 });
@@ -251,6 +251,21 @@ describe("pdd-kit mcp", () => {
         assert.equal(await footer(client, tracked), JSON.stringify([nothing]));
         assert.equal(await footer(client), JSON.stringify([nothing]));
         assert.equal(await status(client), nothing);
+      } finally {
+        await client.close();
+      }
+    });
+
+    test("an expired completion returns the idle footer and tool text without affecting another thread's project", async () => {
+      const finished = join(scratch, "finished");
+      recordProgress(finished, "ship.done");
+      const client = await connect(project, { roots: [finished, tracked] });
+      try {
+        assert.equal(await footer(client, finished), JSON.stringify([nothing]));
+        assert.equal(await footer(client, tracked), JSON.stringify([reviewing]));
+        assert.equal(await status(client), nothing);
+        recordProgress(finished, "plan.review", { review: 2, attack: 0 });
+        assert.equal(await status(client), reviewing);
       } finally {
         await client.close();
       }
