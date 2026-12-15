@@ -8,6 +8,10 @@
 
 - For new projects and migrations, `pdd-plan` puts signatures and contracts in the modules you'll ship. You can review the layout and contracts together. `pdd-prove` fills in missing bodies and proves new and existing implementations in those same files. ([#670](https://github.com/githubnext/pdd-kit/issues/670))
 
+### Fixed
+
+- After you answer a plan question, the agent records the work it resumes instead of leaving the status bar waiting on you. Confirming intent and approving a proof remain separate. ([#677](https://github.com/githubnext/pdd-kit/issues/677))
+
 ## [0.0.4] - 2026-12-14
 
 ### Changed

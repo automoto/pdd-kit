@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.0.5] - 2026-12-15
+
+### Fixed
+
+- Pi clears the completed progress bar from the footer after five seconds, even while idle. Use `/pdd-status` to see the result.
+  ([#678](https://github.com/githubnext/pdd-kit/issues/678))
+
 ## [0.0.1] - 2026-12-13
 
 ### Added

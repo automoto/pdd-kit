@@ -8,7 +8,9 @@ PDD Kit 0.0.5 makes it easier to start a project and see when a plan needs your 
 
 - **A shorter install summary.** See which agents are ready and what to ask first. Use `--verbose` (`-Verbose` on Windows) for details. ([#675](https://github.com/githubnext/pdd-kit/pull/675))
 - **Review the code layout with the plan.** For new projects and migrations, the agent adds contracts and missing signatures where the code will ship. It keeps existing implementations and fills in missing bodies after approval. ([#674](https://github.com/githubnext/pdd-kit/pull/674))
-- **Clearer progress during questions.** The status line and `/pdd-status` say “Clarifying your intent” between answers. The approval prompt still names the plan. ([#673](https://github.com/githubnext/pdd-kit/pull/673))
+- **Clearer progress during questions.** The status line and `/pdd-status` say “Clarifying your intent” when you review the written plan. The approval prompt still names the plan. ([#673](https://github.com/githubnext/pdd-kit/pull/673))
+- **Progress after an answer.** The agent records whether it’s revising the plan or ready for approval. Answering a question doesn’t start a proof. ([#679](https://github.com/githubnext/pdd-kit/pull/679))
+- **A less crowded status line.** The 100% bar clears after five seconds or on the next refresh. Open `/pdd-status` to see the result again. ([#680](https://github.com/githubnext/pdd-kit/pull/680))
 
 ### Changed
 

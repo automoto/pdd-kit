@@ -9,6 +9,11 @@
 - During plan questions, the status line and `/pdd-status` say “Clarifying your intent”. The separate approval prompt still names the plan.
   ([#672](https://github.com/githubnext/pdd-kit/issues/672))
 
+### Fixed
+
+- Status lines hide the 100% bar five seconds after verification finishes, or on the next refresh. `pdd-kit tool progress show` still shows the result and history.
+  ([#678](https://github.com/githubnext/pdd-kit/issues/678))
+
 ## [0.0.4] - 2026-12-14
 
 ### Breaking Changes
