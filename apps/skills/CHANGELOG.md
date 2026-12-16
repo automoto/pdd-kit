@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.0.6] - 2026-12-16
+
+### Changed
+
+- For plan and proof reviews, your agent prefers the latest available model in each eligible family unless you request another. It checks which models ran before counting independent reviews. ([#682](https://github.com/githubnext/pdd-kit/pull/682))
+
+### Fixed
+
+- After you answer a plan review, the agent checks the recorded step before delegating work. It flags links to uncommitted code and keeps the plan in draft until the links point to a matching commit. Confirming the plan doesn’t authorize a commit. ([#677](https://github.com/githubnext/pdd-kit/issues/677), [#682](https://github.com/githubnext/pdd-kit/pull/682))
+
 ## [0.0.5] - 2026-12-15
 
 ### Changed

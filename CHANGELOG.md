@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.0.6] - 2026-12-16
+
+PDD Kit 0.0.6 updates how agents resume work after a plan review and choose independent reviewers.
+
+- **Progress after your answer.** The agent checks the recorded step before delegating work. If a source link needs a commit, it names the files and asks for permission when needed. ([#677](https://github.com/githubnext/pdd-kit/issues/677), [#682](https://github.com/githubnext/pdd-kit/pull/682))
+- **Reviewer selection.** The agent prefers the latest available model in each eligible family unless you request another. It checks which models actually ran so a fallback to the same family doesn’t count as an independent review. ([#682](https://github.com/githubnext/pdd-kit/pull/682))
+
 ## [0.0.5] - 2026-12-15
 
 PDD Kit 0.0.5 makes it easier to start a project and see when a plan needs your approval.
