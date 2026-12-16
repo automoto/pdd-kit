@@ -43,7 +43,7 @@ def transitionRefusal (current : String) (next : String) : String :=
       if current = "plan.ready" then
         ""
       else
-        "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and decisions.md to say Status: ready to prove"
+        "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and start with Status: ready to prove"
     else
       if isProvingStep next then
         if current = "approved" ∨ isProvingStep current then
@@ -142,7 +142,7 @@ def finishesMilestone (step : String) : Bool :=
 
 def planClaimRefusal (slugOk : Bool) (slug : String) (step : String) (current : String) (previousTries : Int) (tryGiven : Bool) (count : Int) (backendGiven : Bool) (noteGiven : Bool) : String :=
   if ¬(slugOk) then
-    "\"" ++ slug ++ "\" isn't a plan's slug: it names the plan's folder under .pdd-kit/plans, in lowercase letters, digits and dashes"
+    "\"" ++ slug ++ "\" isn't an operation path: use the path under plans/ without .md"
   else
     if ¬(isPlanStep step) then
       if isSetupStep step then
@@ -422,7 +422,7 @@ def spotClaimNoteForBlocked  : String :=
   planClaimRefusal true "refunds" "blocked" "prove.attack" 0 false 0 false false
 
 def spotClaimBadSlug  : String :=
-  planClaimRefusal false "Refunds" "plan.intent" "" 0 false 0 false false
+  planClaimRefusal false "../refunds" "plan.intent" "" 0 false 0 false false
 
 def spotClaimFits  : String :=
   planClaimRefusal true "refunds" "prove.attack" "prove.implement" 0 true 1 false false

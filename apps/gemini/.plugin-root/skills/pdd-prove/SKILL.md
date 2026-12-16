@@ -12,8 +12,9 @@ license: MIT
 A proof counts only when the spec it proves is the approved one, the checker really ran on it, and the
 code people run is the code that was proven. Each step below protects one of those.
 
-Record each step for the person as you reach it, with `pdd-kit tool progress record <slug> <step>`
-(`pdd-kit-manual`, Show the person where the run is). A passing `pdd-kit tool <backend> trust` (`tlc` for TLA+)
+Record each step per operation as you reach it, with `pdd-kit tool progress record <key> <step>`.
+Use the exact path under `plans/` without `.md` (`pdd-kit-manual`, Show the person where the run is).
+A passing `pdd-kit tool <backend> trust` (`tlc` for TLA+)
 records `proved` when each backend has checked a file of the plan and their current runs cover all its files.
 A passing `trust-gate --check` records `ship.done` when every required gate is current. Check
 `pdd-kit tool progress show` first and skip a step the gate already recorded. A recorded step never replaces
@@ -35,8 +36,9 @@ Record only missing steps, in order. On a refusal, stop the sequence. Read the e
 prerequisite before retrying. If an answered review is still active, follow [the planning handoff](../pdd-plan/SKILL.md#after-an-answer).
 Don't use `blocked` during planning. It records a result only after proving starts.
 
-Read the plan and its formal files, and prove those. For a plan in `.pdd-kit/plans/<slug>/`, read `plan.md`
-and `decisions.md`. A status other than `ready to prove` means the plan wasn't approved: say so in the report,
+Read `plans/<key>.md`, including its first-line status, `## Decisions` and linked Glossary. Follow the
+proof strategy in `research/<key>.md` and its shared evidence. Prove the actual linked formal files.
+A status other than `ready to prove` means the plan wasn't approved: say so in the report,
 and prove it only when the person asked for this plan to be proven. Never regenerate contracts from the
 plan's prose, weaken a clause, add a precondition, or change approved behavior to make a proof go through: a spec
 that is wrong or can't be met is a plan change, so stop and say so, and revise it with `pdd-plan`
@@ -54,7 +56,8 @@ and SPOTs exactly as approved. Never copy the code into a separate folder such a
 
 Run the backend's prove command on new and existing implementations against their approved contracts.
 Follow its skill until the command exits 0 and the output shows it covered the actual bodies. Never count
-an unfinished stub as proven. Check a model where the plan put it, under `models/`. Use `ast_grep` for
+an unfinished stub as proven. Check a model where the plan put it, under `models/`. For models of existing code,
+replay real implementation traces. A passing model check alone doesn't establish correspondence. Use `ast_grep` for
 structural code search before text search (see its tool description).
 
 - Prove each entrypoint the plan names as itself: the function the host's router, command table or
@@ -120,6 +123,9 @@ is, and a change that breaks the proof must fail CI. Run the build and an integr
 the verified code.
 
 ## Report
+
+Keep proof results and counterexamples in the affected operation's research. Refresh the plan's evidence tags
+without changing intent. If documentation changed, [validate both trees](../create-plan-artifact/references/layout.md#validate-and-report).
 
 Lead with the outcome: **pass** (each entrypoint proven as itself, attacked, and integrated, with each
 command and exit code), **blocked** (a concrete blocker such as missing source or a contract the code

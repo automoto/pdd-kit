@@ -47,9 +47,11 @@ and issue_refund in the existing refunds module. Only validate_refund exists tod
 
 The agent follows the target service's conventions. It keeps `validate_refund`'s body and adds the missing `issue_refund` signature and contract beside it. After plan approval, `pdd-prove` implements only `issue_refund` and runs the verifier on both functions against the approved contracts. Neither function moves.
 
-In both cases, `.pdd-kit/plans/<slug>/plan.md` links to the functions in their source files. The plan stays a draft until its links can point to a commit with those lines. Checking the spec doesn't prove an unfinished function. To get just the readable plan without source changes, say `plan only`.
+In the Rust example, open `plans/refunds/__plan__.md` and follow the link to `issue_refund.md`. The plan describes the refund limit and links to the contract in `src/refunds.rs`. Its counterpart, `research/refunds/issue_refund.md`, explains why the limit matters and how to check it. For a migration, both paths follow the target service's modules. The research also maps the original APIs to the target entrypoints.
 
-There's no parallel `verified/` tree. Only standalone models get a separate folder under the repository's top-level `models/`, such as `models/tla/<Module>/` for TLA+.
+The plan stays a draft until its source links can point to a commit with those lines. Checking the spec doesn't prove an unfinished function. To get a readable plan without source changes, say `plan only`.
+
+There's no parallel `verified/` tree. Executable models live under the repository's top-level `models/`. Their plans and research stay with the operations they describe.
 
 ## What you see
 
@@ -57,17 +59,18 @@ On the plan path, you see these steps in your agent:
 
 1. **Questions.** The agent reads your code, tests and history. In the chat, it asks you when it needs more context, with choices.
 1. **The spec.** It writes the spec and SPOTs in your project, most often on your own code and tests. Two reviewers check them.
-1. **The plan.** It writes the plan in `.pdd-kit/plans/SLUG/` in your project. `SLUG` is the folder name that the agent chooses and reports. Read `plan.md`, and tell the agent what to change. When the plan is `ready to prove`, reply `Prove the plan.` to approve it.
+1. **The plan.** Start at `plans/__plan__.md`. Follow the modules to each operation, read its guarantees and decisions, and tell the agent what to change. The plan links to the evidence under `research/`. Confirming the intent doesn't start a proof. When the plan is `ready to prove`, reply `Prove the plan.` to approve it.
 1. **The proof.** The first time a proof backend is needed, PDD Kit installs its proof tool in `~/.pdd-kit/tools`, which needs network access. Then it proves the code, and two adversaries test for what the proof can't show, such as a spec that doesn't match what you meant.
 1. **CI.** `pdd-ship` edits your build and CI files to run the proof, with no separate question. It pushes nothing unless you ask. To skip this step, ask for a proof only.
 1. **The report.** The agent's last reply starts with the outcome: pass; blocked, with the blocker; or fail, with what is still open. Then it lists what is proven, tested and trusted, with each command it ran and the exit code. Only a pass is a proof.
 
-The agent sets the first line of `decisions.md` in the plan folder, and your reply does not change it. `Status: ready to prove` means that the plan check passed and both reviewers approved the spec. With `Status: draft`, PDD Kit proves the plan only when you ask for that plan, and the report says that the plan was not approved.
+The agent sets the status on the first line of each entrypoint plan. Your reply does not change it. `Status: ready to prove` means that the plan check passed and both reviewers approved the spec. With `Status: draft`, PDD Kit proves the plan only when you ask for that plan, and the report says that the plan was not approved.
 
 ## Real proofs in this repository
 
 PDD Kit checks its own code in CI on every commit. Browse these folders to see real specs, proofs and CI gates:
 
+- **By entrypoint:** Browse PDD Kit's [plans](../../plans/__plan__.md) and [research](../../research/__research__.md) by module.
 - **Rust with Verus:** [`packages/natives/kernel`](../../packages/natives/kernel) holds the verified core behind `ast_grep`.
 - **TypeScript with LemmaScript:** [`packages/core/lakefile.lean`](../../packages/core/lakefile.lean) and [`packages/setup/lakefile.lean`](../../packages/setup/lakefile.lean) list the verified TypeScript units and their Lean proofs.
 - **Protocols and state machines with TLA+:** [`models/tla`](../../models/tla) holds the TLA+ models and TLC configurations.

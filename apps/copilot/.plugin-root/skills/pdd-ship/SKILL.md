@@ -43,8 +43,8 @@ asks for instructions), and don't deploy or publish without explicit authorizati
 
 ## Wire it in
 
-Record each step for the person, with `pdd-kit tool progress record <slug> <step>` (`pdd-kit-manual`, Show
-the person where the run is): `ship.build` when you wire the build, `ship.ci` when you add the CI gate, and
+Use the operation's path under `plans/` without `.md` as its key, preserving casing. Record each step with
+`pdd-kit tool progress record <key> <step>` (`pdd-kit-manual`, Show the person where the run is): `ship.build` when you wire the build, `ship.ci` when you add the CI gate, and
 `ship.done` once `pdd-kit tool <backend> trust-gate --check` passes for each backend. That check records
 `ship.done` by itself when it passes; recording it again is harmless.
 

@@ -12,8 +12,8 @@ These map typical prompts to the next action. They are not results.
 | "does `clamp` ever return a value above `hi`?" | One pure function: answer inline with the backend's skill by checking the property or hunting for a counterexample. Say "proven" only if a check you ran passed. |
 | "write the contract for `parseSize`, and also how the upload queue retries it" | Starts with one function, but the queue adds stateful, async behavior: plan the whole request with `pdd-plan`, and say why it isn't inline. |
 | "quickly: what does this precondition rule out?" | Explain inline from the contract and source with `create-plan-artifact`. |
-| "verify every API route and the web app" | Many entry points: one plan per entry point or group that shares state, each in its own `.pdd-kit/plans/<slug>/`, planned one at a time, the riskiest first. Say the order before starting. |
+| "verify every API route and the web app" | One pair per entrypoint in `plans/` and `research/` under the owning module, even when several share state. Plan one at a time, the riskiest first. Say the order before starting. |
 | "verify the checkout page" | A frontend screen: plan it as a state machine (states, user actions, server replies, failures), proven in place on its component, state handling included, when its backend takes that code, and modelled otherwise. Never call UI out of scope. |
 | "verify this repo by running tests only" | Run the tests and report them as empirical evidence, with no formal claim and no setup. |
-| "plan only: how would we verify this codebase?" | A plan and nothing else: no formal source edits, setup or proving. |
+| "plan only: how would we verify this codebase?" | Plan documentation only: paired plans and research with module indexes. No formal source edits, setup or proving. |
 | "explain only: what does the current proof guarantee?" | Explain existing guarantees and trust limits from `create-plan-artifact` and the source, changing nothing. |

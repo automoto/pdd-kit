@@ -8,6 +8,6 @@ set_option velvet.semantics.termination "total"
 
 method reviewMessage (step : String) (slug : String) returns (res : String)
   ensures ensures_1: (step = "plan.intent-review" → res = "Clarifying your intent" : Prop)
-  ensures ensures_2: (step = "plan.ready" → res = "Waiting for you: approve the plan to start proving (.pdd-kit/plans/" ++ slug ++ "/plan.md)" : Prop)
+  ensures ensures_2: (step = "plan.ready" → res = "Waiting for you: approve the plan to start proving (plans/" ++ slug ++ ".md)" : Prop)
   do
     return Pure.reviewMessage step slug

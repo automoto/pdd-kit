@@ -16,15 +16,16 @@ Part of the [create-plan-artifact](../SKILL.md) skill. Read the part you are wri
 
 ## Headings, folds and tests carry the plan
 
-After its title, the plan has three sections, `# Summary`, `# Entrypoints` and `# Glossary`, and its only prose is
-the Summary and each entrypoint's one-sentence Description. Everywhere else the plan holds headings, folds, links to
+Start the operation plan with `Status: draft` or, after the readiness checks, `Status: ready to prove`.
+After the title and author table come `# Summary` (including `## Decisions`), `# Entrypoints` and `# Glossary`.
+Beyond the Summary and one-sentence Description, the plan holds headings, folds, links to
 lines, diagrams, `Still open:` lines and Gherkin. An
 entrypoint's heading names the function a caller reaches, a fold's title states one invariant, its formal spec
 states it exactly, Gherkin shows it on real values and says how it is checked, and the Glossary gives each
 term's meaning. A fact goes into one of these, or a comment the formal source carries. Every entrypoint's and
 invariant's fold is closed completely, so a reader scans titles and opens the one they check.
 
-Every figure, a Mermaid diagram or an image anywhere in the plan, has one caption: a line right after the picture
+Keep diagrams inline. Store supporting screenshots and recordings with the research evidence. Every figure has one caption: a line right after the picture
 that opens with its bold label, `**Caption:** <what it shows, in plain words, and the one thing to notice>`. The
 picture stands in no fold of its own. The caption is one or two sentences with real values, and names
 each color the figure uses. A Mermaid `title:` stays a short heading, and an image's `alt` stays the screen-reader
@@ -33,7 +34,7 @@ text; the caption is what everyone reads.
 The only code is the formal spec, or the formal model's code for a unit checked through one, inside an
 invariant's fold. The implementation, a signature, a trusted piece's contract and a command that runs a
 test stay in the code and are linked from the plan; Gherkin and Mermaid are pictures of behavior, not code in
-this sense. `pdd-kit tool plan check <plan.md>` refuses a description or other code outside its place, and such a
+this sense. `pdd-kit tool plan check plans/<key>.md` refuses a description or other code outside its place, and such a
 plan isn't ready to prove until it is fixed.
 
 A plan calls a SPOT, a concrete example the checker proves from the spec alone, a test: the Gherkin tag
@@ -45,9 +46,8 @@ under `_Avoid_`.
 Two bullets, in this order, so anyone on the team finds each answer in the same place:
 
 - **What it does:** one line on what the code does for its callers, in the team's words (a refund, an upload).
-- **Entrypoints:** one entrypoint a bullet under it: its name written exactly as its `##` heading writes it after
-  the number, in code spans, then a colon and its Description, word for word, so the reader finds each one below. A
-  served plan links only to a top-level heading such as `#glossary`, so names stay code spans.
+- **Entrypoints:** one nested bullet: the name exactly as its `##` heading writes it after the number, in code
+  spans, then a colon and its Description, word for word.
 
 ```markdown
 - **What it does:** gives a customer money back on a card charge.
@@ -55,15 +55,12 @@ Two bullets, in this order, so anyone on the team finds each answer in the same 
   - `POST /refunds` → `issue_refund`: The support page refunds part of a charge.
 ```
 
-The Summary says what the code does and where a caller reaches it; the rest of the plan says the rest. What the proofs
-assume is the Glossary's Trusted Computing Base, which a reader reaches from any trusted piece's link. Each invariant's
-fold shows its own evidence: its formal spec or model, and its tests with their status tags. The Entrypoints bullet
-holds the code's names; the sentences describe behavior in the team's words ("the worker keeps the job for 30
-seconds" rather than "the worker holds a lease").
-The Summary opens with the bullets. After them it takes what a user adds or asks for: a diagram, a picture, the
-text that goes with them, and a `Still open:` line about the plan as a whole. Each figure there has its caption,
-naming its colors. The Summary follows the title and the
-header table; a status line, dates, version or proof state belong in the hand-off.
+After the bullets, [link the local index, counterpart, proof strategy and shared material](layout.md#connect-every-level).
+State the scope, what the caller must supply, what the operation returns or changes and what it leaves alone,
+including failures and security boundaries. Use the team's words ("the worker keeps the job for 30 seconds" rather
+than "the worker holds a lease"). Name what isn't covered. Each invariant's fold shows its own formal spec or model
+and tests with status tags. The Glossary's Trusted Computing Base lists the assumptions. End the Summary with
+[decisions and open questions](#decisions-and-open-questions).
 
 Content a member added, such as a diagram, stays where they put it, anywhere in the plan. A member's own paragraph
 opens with the bold label `**Note:**`; the plan never writes such a paragraph itself, so the
@@ -73,12 +70,11 @@ add the label, and leave the text as they wrote it.
 
 ## Entrypoints
 
-`# Entrypoints` has a numbered `##` heading per entrypoint of the real code as its caller sees it (a route, a
-command, an exported function, a screen's component), counting 1, 2, 3 in order, linked to its code at a commit (see
-[Links to code](#links-to-code)): ``## 1. `<route or command>` → [`<function>`](<permalink>)``. The heading names
-the function the caller reaches, and each formal spec under it opens with that function's contract. Invariants
-that span several entrypoints, such as a protocol between services, sit under one heading naming them all
-(``## 2. `<first>`, `<second>` ``).
+`# Entrypoints` has exactly one heading for the real entrypoint as its caller sees it (a route, a command,
+an exported function, a screen's component), linked to its code at a commit (see [Links to code](#links-to-code)):
+``## 1. `<route or command>` → [`<function>`](<permalink>)``. The heading names the function the caller reaches,
+and each formal spec under it opens with that function's contract. For a protocol involving several operations,
+state each one's own guarantee, cross-link the participants and [share the model reasoning](layout.md#write-the-pair).
 
 The heading is about the entrypoint itself. Its invariants specify the function the caller reaches: the spec
 is that function's contract, and the proof covers its own body, whatever kind of function it is (a handler, a
@@ -110,8 +106,8 @@ Then come its subsections, in this order, as they apply:
   closed folds and opens the one they check. An invariant that a callee's contract states, such as a trusted
   piece's, quotes it in its own fold.
 
-What the invariants leave out, such as an older plan's "Not promised" line, goes in the hand-off. A gap a caller
-would notice is an invariant checked by an empirical test.
+Keep existing limits, such as an older plan's "Not promised" line, in scope and in the hand-off. A gap a caller
+would notice stays visible even when only an empirical test checks it.
 
 ## Invariants
 
@@ -166,8 +162,9 @@ Each scenario's tags say how it is checked:
 
 ### Every test is a scenario
 
-The Gherkin lists all the unit's tests, and a formal group shows the spec they check. Each SPOT and refuted claim in the
-unit's tests files is one scenario under the invariant it checks; a client proof may appear the same way. A
+Across the unit's operation plans, cover all its tests. Use concrete Gherkin for each invariant. For security
+guarantees include adversarial cases, with the expected refusal and unchanged state where applicable. Each SPOT
+and refuted claim in the unit's tests files is a scenario under the invariant it checks. A client proof may appear the same way. A
 `@test` scenario carries its test's own name as one more tag, as the code declares it: `@test @proved
 @spot_over_refund_refused`. An empirical scenario may carry its test's name the same way, and a test that checks
 several invariants has a scenario under each, with the same name. A SPOT of a TLA+ model is `@checked`,
@@ -248,8 +245,7 @@ screen's parts.
 
 ### The formal spec
 
-The label `**Formal spec**` on a line of its own inside the invariant's fold, `**Formal specs**` when the invariant
-spans several entrypoints and the group opens with each one's contract. Under the label come links to lines
+Put `**Formal spec**` on a line of its own inside the invariant's fold. Under the label come links to lines
 alone, each followed by the code it links, in a fence of the backend's own language, in this order:
 
 1. **The entrypoint itself**: a link to its lines, then its full signature and its whole annotated
@@ -268,8 +264,8 @@ alone, each followed by the code it links, in a fence of the backend's own langu
    ```
 
    In TypeScript that is `export async function …(…): Promise<…>` with its annotations; in C or C#, the
-   full prototype or method declaration with its contract. An invariant that spans several entrypoints
-   opens with each one's. An entrypoint the checker trusts rather than proves (Verus's `external_body` with
+   full prototype or method declaration with its contract. For a shared invariant, start with this operation's
+   own contract. An entrypoint the checker trusts rather than proves (Verus's `external_body` with
    its `// TRUSTED:` reason) shows its contract all the same, and tests that run the code check its invariants,
    which carry no `@test` scenario. A stub still to be proven carries no such reason. An entrypoint with no contract
    yet shows its code marked `// proposed`.
@@ -306,8 +302,7 @@ A formal spec reads in the plan's own words, so the reader sees which clause sta
 the source, the comment above each clause that promises (Verus's `ensures` and `returns`, LemmaScript's `//@ ensures`
 and `//@ contract`, PAL's `_ensures`, pal-csharp's `[Ensures]`) is the sentence of the invariant that clause states,
 its fold's title, word for word. The entrypoint's own fold shows the contract as the source has it, so its comments
-list the entrypoint's invariants; a contract several headings show carries the sentences of the invariants under
-each. The first of the [worked invariants](#worked-invariants) shows both views.
+list the entrypoint's invariants. The first of the [worked invariants](#worked-invariants) shows both views.
 
 - **Each invariant's fold** shows the same lines with its own sentence alone: the comments of the other invariants
   come out, and their clauses stay, so the reader sees the clause that states the invariant they opened in the
@@ -343,8 +338,9 @@ Pulse. Its invariant has a formal spec, and its extraction tool is a trusted pie
 
 A model's fidelity to the code is a trusted piece. Its entry in the Trusted Computing Base names the backend,
 how the model was produced and every idealization, and links the model. The evidence that the model matches
-the code is a trace replay against the real code, an empirical test under the same entrypoint, stated as N
-traces with a seed (`@differential @passed`), as evidence.
+the code comes from replaying real implementation traces. Put the empirical scenario under the operation and
+record results, counts, seeds, mismatches and limitations in research. Use `@differential @passed` only after a
+passing replay. A passing model check alone does not establish fidelity.
 
 List every idealization, each a place the proof doesn't reach, such as a `number` modelled as an unbounded
 integer, a fixed-width integer that can't overflow, time as whole ticks, or an exception as an error value.
@@ -360,13 +356,14 @@ recording. A storyboard shows saved data, output or visible state, so the reader
 
 ## Decisions and open questions
 
-The plan states behavior; the conversation that settled it stays in the conversation.
+Use `## Decisions` at the end of the operation's Summary. Keep the decision in the plan and its supporting
+reasoning in research. Record the intent review here too. Never copy a private transcript into documentation.
 
-- **A settled decision** changes the invariant it settles: its fold's title states what the answer chose. The
-  question, its options and the answer stay in the plan folder's `decisions.md`, not in the plan.
-- **An open question** is one line in the fold of the invariant it concerns, the only sentence it holds: "Still
-  open: <question>. Until someone answers, the plan assumes <answer>." `decisions.md` records it with its options.
-  Proving goes on while a question is open.
+- **A settled decision** changes the invariant's title to state the chosen behavior. Keep the question, options,
+  answer and any chat link together in one top-level bullet. For example:
+  `- **Refund deadline.** End of day or exact time? **Answer:** Exact time.`
+- **An open question** records the options and assumption instead of `**Answer:**`. In the affected fold write
+  "Still open: <question>. Until someone answers, the plan assumes <answer>." Don't claim approval.
 - **Calls you made yourself** (a design choice no caller sees, a bound to check, which piece the proofs
   trust) are written as the behavior they chose. Report each in the hand-off with its reason and, when you
   know one well, a long-maintained project that handles the same case the same way, so the engineer can
@@ -376,8 +373,9 @@ The plan states behavior; the conversation that settled it stays in the conversa
 
 ## Glossary
 
-The Glossary is one fold under `# Glossary`: `<details>` with `<summary>Glossary</summary>`, closed. A reader opens
-it to look a term up. It follows the
+Use one closed fold under `# Glossary`: `<details>` with `<summary>Glossary</summary>`. When shared, put this
+heading and fold at the nearest common owner. On each dependent plan put one relative link per line under
+`# Glossary`, for example `[Glossary](../glossary.md)`, in place of the fold. The glossary follows the
 GLOSSARY-FORMAT of Matt Pocock's skills, the vocabulary the people and the agents reading the plan share, in
 this order:
 
@@ -398,14 +396,12 @@ One entry per term the plan uses that a teammate may not know: the domain's term
 promises rest on, every spec function, predicate and spec type a formal spec's contract names (the entrypoint's, and a
 helper's), and every term of art
 (test and TCB whenever the plan uses them, and any other such as invariant, model checking, differential
-test). General programming terms need no entry. `pdd-kit tool plan check <plan.md>` refuses a spec function
+test). General programming terms need no entry. `pdd-kit tool plan check plans/<key>.md` refuses a spec function
 an entrypoint contract in a formal spec calls without an entry. Revise an entry in place as understanding
 changes.
 
-A formal term links a reference page or the heading that shows it. A pattern of a widely used project that
-the design follows, or falls short of in a way that matters, gets an entry naming the project and a link you
-opened; a shortfall is a suggestion for the engineer to weigh. A paper the plan relies on is cited on the entry
-it supports, with title, venue, year and DOI, taken from the paper's record.
+A formal term links a reference page or the heading that shows it. Put comparisons to other projects and
+citations to papers in the [research](layout.md#write-the-pair) that uses them. Link there from the relevant term.
 
 ### Trusted Computing Base
 

@@ -78,11 +78,11 @@ export function transitionRefusal(current: string, next: string): string {
   // A plan reaches approved only from plan.ready, proving only once approved, a result only from proving and shipping only after proved, while planning may follow any step
   //@ ensures \result === "" <==> (isPlanningStep(next) || (next === "approved" && current === "plan.ready") || (isProvingStep(next) && (current === "approved" || isProvingStep(current))) || (isResultStep(next) && isProvingStep(current)) || (isShippingStep(next) && (current === "proved" || isShippingStep(current))))
   // Note: the reason each refusal gives.
-  //@ ensures \result === (isPlanningStep(next) ? "" : next === "approved" ? (current === "plan.ready" ? "" : "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and decisions.md to say Status: ready to prove") : isProvingStep(next) ? (current === "approved" || isProvingStep(current) ? "" : "proving starts only after the person approves the plan: record approved once they say to prove it") : isResultStep(next) ? (isProvingStep(current) ? "" : "a proof's result follows proving: record prove.implement first") : isShippingStep(next) ? (current === "proved" || isShippingStep(current) ? "" : "shipping follows a passing proof: record proved first") : "pdd-kit has no step " + next)
+  //@ ensures \result === (isPlanningStep(next) ? "" : next === "approved" ? (current === "plan.ready" ? "" : "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and start with Status: ready to prove") : isProvingStep(next) ? (current === "approved" || isProvingStep(current) ? "" : "proving starts only after the person approves the plan: record approved once they say to prove it") : isResultStep(next) ? (isProvingStep(current) ? "" : "a proof's result follows proving: record prove.implement first") : isShippingStep(next) ? (current === "proved" || isShippingStep(current) ? "" : "shipping follows a passing proof: record proved first") : "pdd-kit has no step " + next)
   if (isPlanningStep(next)) return "";
   if (next === "approved") {
     if (current === "plan.ready") return "";
-    return "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and decisions.md to say Status: ready to prove";
+    return "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and start with Status: ready to prove";
   }
   if (isProvingStep(next)) {
     if (current === "approved" || isProvingStep(current)) return "";
@@ -176,8 +176,8 @@ export function planClaimRefusal(slugOk: boolean, slug: string, step: string, cu
   // A plan's claim fits only a plan's step that follows its current one, with a try exactly when the step counts tries and within its rule, a backend for plan.backend and a reason for blocked or failed
   //@ ensures \result === "" <==> (slugOk && isPlanStep(step) && transitionRefusal(current, step) === "" && (tryKindOf(step) !== "" ? tryGiven && tryRefusal(tryKindOf(step), previousTries, count) === "" : !tryGiven) && (step !== "plan.backend" || backendGiven) && ((step !== "blocked" && step !== "failed") || noteGiven))
   // Note: the reason each refusal gives, the first that holds.
-  //@ ensures \result === (!slugOk ? "\"" + slug + "\" isn't a plan's slug: it names the plan's folder under .pdd-kit/plans, in lowercase letters, digits and dashes" : !isPlanStep(step) ? (isSetupStep(step) ? step + " belongs to a backend's setup: record it with --setup BACKEND" : step + " belongs to inline work: record it with --quick") : transitionRefusal(current, step) !== "" ? transitionRefusal(current, step) : tryKindOf(step) !== "" && !tryGiven ? step + " counts tries: give the try with --try N" : tryKindOf(step) !== "" && tryRefusal(tryKindOf(step), previousTries, count) !== "" ? tryRefusal(tryKindOf(step), previousTries, count) : tryKindOf(step) === "" && tryGiven ? step + " counts no tries, so it takes no --try" : step === "plan.backend" && !backendGiven ? "plan.backend names the backend the plan chose: give it with --backend BACKEND" : (step === "blocked" || step === "failed") && !noteGiven ? step + " says why: give the reason with --note TEXT" : "")
-  if (!slugOk) return "\"" + slug + "\" isn't a plan's slug: it names the plan's folder under .pdd-kit/plans, in lowercase letters, digits and dashes";
+  //@ ensures \result === (!slugOk ? "\"" + slug + "\" isn't an operation path: use the path under plans/ without .md" : !isPlanStep(step) ? (isSetupStep(step) ? step + " belongs to a backend's setup: record it with --setup BACKEND" : step + " belongs to inline work: record it with --quick") : transitionRefusal(current, step) !== "" ? transitionRefusal(current, step) : tryKindOf(step) !== "" && !tryGiven ? step + " counts tries: give the try with --try N" : tryKindOf(step) !== "" && tryRefusal(tryKindOf(step), previousTries, count) !== "" ? tryRefusal(tryKindOf(step), previousTries, count) : tryKindOf(step) === "" && tryGiven ? step + " counts no tries, so it takes no --try" : step === "plan.backend" && !backendGiven ? "plan.backend names the backend the plan chose: give it with --backend BACKEND" : (step === "blocked" || step === "failed") && !noteGiven ? step + " says why: give the reason with --note TEXT" : "")
+  if (!slugOk) return "\"" + slug + "\" isn't an operation path: use the path under plans/ without .md";
   if (!isPlanStep(step)) {
     if (isSetupStep(step)) return step + " belongs to a backend's setup: record it with --setup BACKEND";
     return step + " belongs to inline work: record it with --quick";
@@ -404,7 +404,7 @@ export function spotApprovalFromReady(): string {
 }
 
 // pdd_spot: approval anywhere else is refused.
-//@ ensures \result === "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and decisions.md to say Status: ready to prove"
+//@ ensures \result === "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and start with Status: ready to prove"
 export function spotApprovalElsewhere(): string {
   return transitionRefusal("plan.review", "approved");
 }
@@ -547,10 +547,10 @@ export function spotClaimNoteForBlocked(): string {
   return planClaimRefusal(true, "refunds", "blocked", "prove.attack", 0, false, 0, false, false);
 }
 
-// pdd_spot: a slug in capitals is refused.
-//@ ensures \result === "\"Refunds\" isn't a plan's slug: it names the plan's folder under .pdd-kit/plans, in lowercase letters, digits and dashes"
+// pdd_spot: a path outside the plan tree is refused.
+//@ ensures \result === "\"../refunds\" isn't an operation path: use the path under plans/ without .md"
 export function spotClaimBadSlug(): string {
-  return planClaimRefusal(false, "Refunds", "plan.intent", "", 0, false, 0, false, false);
+  return planClaimRefusal(false, "../refunds", "plan.intent", "", 0, false, 0, false, false);
 }
 
 // pdd_spot: a first attack after writing the proof fits.

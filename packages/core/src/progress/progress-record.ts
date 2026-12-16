@@ -35,8 +35,17 @@ export const progressFile = (root: string) => join(stateFolder(root), "progress.
 const lockFile = (root: string) => join(stateFolder(root), "progress.lock");
 const ignoreFile = (root: string) => join(stateFolder(root), ".gitignore");
 
-const slugPattern = /^[a-z0-9][a-z0-9-]{0,63}$/;
-export const isSlug = (word: string) => slugPattern.test(word);
+const maxPlanKeyLength = 4096;
+
+export function isPlanKey(key: string): boolean {
+  if (key.length > maxPlanKeyLength) return false;
+  const parts = key.split("/");
+  const name = parts.at(-1)!;
+  if (/^(?:__plan__|__research__)$/i.test(name) || /\.md$/i.test(name)) return false;
+  return parts.every(part => part !== "" && part.trim() === part && !part.endsWith(".") && !/[\\:*?"<>|\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(part));
+}
+
+export const planFile = (root: string, key: string) => join(root, "plans", `${key}.md`);
 
 /** The folder a project's progress belongs to: the top of the git repository `cwd` is in, else `cwd` itself. */
 export async function progressRoot(cwd: string, signal?: AbortSignal): Promise<string> {
@@ -54,7 +63,7 @@ const optionalPlace = (value: unknown) => value === undefined || isChatPlace(val
  * A backend's name as pdd-kit's backends are named: lowercase letters, digits and dashes. A receipt's file is named after
  * it, so a name that could leave the receipts' folder, such as `..` or one with a `/`, makes the record unread.
  */
-const isBackendName = (value: unknown): value is string => isText(value) && isSlug(value);
+const isBackendName = (value: unknown): value is string => isText(value) && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value);
 const isCount = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
 function isHistoryEntry(value: unknown): value is HistoryEntry {
@@ -63,7 +72,7 @@ function isHistoryEntry(value: unknown): value is HistoryEntry {
 }
 
 function isPlanProgress(value: unknown): value is PlanProgress {
-  return isObject(value) && isText(value.slug) && isSlug(value.slug) && (value.step === undefined || (isText(value.step) && isPlanStep(value.step)))
+  return isObject(value) && isText(value.slug) && isPlanKey(value.slug) && (value.step === undefined || (isText(value.step) && isPlanStep(value.step)))
     && isObject(value.tries) && isCount(value.tries.review) && isCount(value.tries.attack)
     && Array.isArray(value.backends) && value.backends.every(isBackendName) && optionalText(value.note)
     && Array.isArray(value.history) && value.history.every(isHistoryEntry);
@@ -76,7 +85,7 @@ const isQuickProgress = (value: unknown): value is QuickProgress =>
   isObject(value) && isText(value.step) && isQuickStep(value.step) && optionalText(value.note) && isText(value.at) && optionalPlace(value.chat);
 
 const isActive = (value: unknown): value is ActiveEntry =>
-  isObject(value) && ((value.kind === "plan" && isText(value.slug) && isSlug(value.slug)) || (value.kind === "setup" && isBackendName(value.backend)) || value.kind === "quick");
+  isObject(value) && ((value.kind === "plan" && isText(value.slug) && isPlanKey(value.slug)) || (value.kind === "setup" && isBackendName(value.backend)) || value.kind === "quick");
 
 /** `text` as a progress record, or a {@link RecordUnreadable} naming what is wrong with it. */
 export function parseRecord(text: string, path: string): ProgressRecord {
@@ -157,7 +166,7 @@ export function claimRefusal(record: ProgressRecord, claim: StepClaim): string |
   if (target.kind === "plan") {
     const plan = record.plans.find(entry => entry.slug === target.slug);
     const kind = tryKindOf(step);
-    return planClaimRefusal(isSlug(target.slug), target.slug, step, plan?.step ?? "", kind === undefined ? 0 : plan?.tries[kind] ?? 0, tryGiven, claim.try ?? 0, claim.backend !== undefined, Boolean(claim.note?.trim())) || undefined;
+    return planClaimRefusal(isPlanKey(target.slug), target.slug, step, plan?.step ?? "", kind === undefined ? 0 : plan?.tries[kind] ?? 0, tryGiven, claim.try ?? 0, claim.backend !== undefined, Boolean(claim.note?.trim())) || undefined;
   }
   if (target.kind === "setup") return setupClaimRefusal(step, tryGiven) || undefined;
   return quickClaimRefusal(step, tryGiven) || undefined;

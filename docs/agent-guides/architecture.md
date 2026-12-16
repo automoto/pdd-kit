@@ -45,6 +45,6 @@ When a person asks their agent to prove code, these steps run:
 1. The skill runs `pdd-kit tool backend FILE…` in the agent's shell. The command chooses the proof backend for the code, and says why.
 1. The skill runs that backend's checks, such as `pdd-kit tool verus report`.
 1. On first use, the backend installs its proof tool at the pinned version, in `~/.pdd-kit/tools/`.
-1. The skill reads the result, searches the code with `ast_grep`, and writes the plan to `.pdd-kit/plans/<slug>/` in the person's project.
+1. The skill reads the result and searches the code with `ast_grep`. For each entrypoint it writes the guarantees under `plans/` and the supporting research at the same path under `research/`. Both follow the project's modules.
 
 For the folders of the repository, see the [repository map](project-and-development.md#repository-map).

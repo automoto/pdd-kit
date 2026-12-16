@@ -20,7 +20,7 @@ Coding agents differ in how they take extensions. Some load native extensions th
   - Configuration plus skills, for the rest: Codex, Kiro and Amp.
 - Serve `ast_grep` over MCP (`pdd-kit mcp`) to agents without an extension API, with the same parameters and output as the native tool.
 - Ship no browser interface. The agent's terminal UI is the interface.
-- Run on a person's own machine: plans live in the project, in `.pdd-kit/plans/<slug>/`, and questions go to the person in the agent's chat.
+- Run on a person's own machine: plans and research live in the project, and questions go to the person in the agent's chat. See the [plan layout](../packages/core/docs/readable-plan.md#find-the-plan).
 - Name packages in the `@githubnext/pdd-kit-*` scope.
 
 ## Consequences

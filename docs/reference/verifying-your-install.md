@@ -233,8 +233,8 @@ After the integration checks pass, start your agent in your project folder, for 
 
 All of this happens in the agent's chat:
 
-1. **Plan.** For a plan, PDD Kit asks you what the code must do, where the code and tests do not say. It saves the plan in `.pdd-kit/plans/` in your project.
-1. **Approve.** You read the plan, and approve it.
+1. **Plan.** PDD Kit asks you what the code and tests leave open. Check that `plans/__plan__.md` leads to each entrypoint's plan and `research/__research__.md` leads to its evidence.
+1. **Approve.** Review the guarantees and decisions. When the plan starts with `Status: ready to prove`, tell the agent to prove it.
 1. **Prove.** PDD Kit proves the code against the plan. When a check fails, your agent fixes the code or the proof, never the spec.
 1. **Report.** The agent reports each claim as proven, tested or trusted. A claim is proven only when the proof tool ran and passed.
 
@@ -250,7 +250,7 @@ These words appear in the report:
 
 | Word | Meaning |
 | --- | --- |
-| Spec | What the code must do, written as contracts that a proof can check. The plan holds it. |
+| Spec | What the code must do, written as contracts or a model. The plan quotes the spec and links to its source. |
 | Claim | One statement in the report about your code. |
 | Proven | The proof tool checked the claim for every input that the spec covers. |
 | Tested | Tests check the claim, but it is not proven. |

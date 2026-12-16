@@ -116,8 +116,9 @@ lemmas several files share (LemmaScript puts each import's contract beside the i
 declaration TypeScript erases); every assumption carries a `// TRUSTED: <why>` comment directly above it;
 and the SPOTs are the project's own tests, each marked `pdd_spot`, that the verifier proves and the test
 runner runs. The model backend, TLA+, keeps its project in `<project root>/models/tla/`. Never copy code
-into a folder of its own and have the host import a proven core from there. Readable plans live at
-`.pdd-kit/plans/<slug>/` or the requested path, never among source modules. Keep the host building, and never
+into a folder of its own and have the host import a proven core from there. Readable plans and research
+mirror the [target modules](../create-plan-artifact/references/layout.md) under `plans/` and `research/`,
+not among source modules. Keep the host building, and never
 change the host's toolchain to suit a backend.
 
 The backend's skill says what its spec module is and how its build leaves the proof out of what ships;

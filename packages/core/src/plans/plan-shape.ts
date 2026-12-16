@@ -78,6 +78,11 @@ import { foldKind, homeOf, numberIs, numberedTitle, outOfOrder, subsectionOrder 
 
 export { glossaryFoldTitle };
 
+export function planStatus(markdown: string): "draft" | "ready to prove" | undefined {
+  const status = /^Status:[ \t]*(draft|ready to prove)\.?[ \t]*(?:[\r\n]|$)/i.exec(markdown.trimStart())?.[1]?.toLowerCase();
+  if (status === "draft" || status === "ready to prove") return status;
+}
+
 /**
  * What a plan breaks of create-plan-artifact's shape:
  * - `missing`: a section the plan lacks: Summary, Entrypoints or Glossary;
@@ -155,7 +160,7 @@ export { glossaryFoldTitle };
  * - `glossary-entry`: a paragraph of a subsection that isn't in that subsection's form.
  */
 export const shapeProblemKinds = [
-  "missing", "older-shape", "caption", "summary-prose", "summary-list", "summary-label", "summary-entrypoint",
+  "missing", "operation", "glossary-link", "older-shape", "caption", "summary-prose", "summary-list", "summary-label", "summary-entrypoint",
   "summary-other-entrypoint", "summary-description", "entrypoint-description", "diagram",
   "section", "entrypoint-number", "subsection", "invariant-title", "fold", "nested-fold", "scenario-fold", "scenario-summary", "evidence-line", "group",
   "entrypoint-fold", "annotation-missing", "annotation-unknown", "annotation-other", "annotation-view", "annotation-ambiguous",
@@ -474,6 +479,7 @@ export const entrypointSubsections = ["Formal Spec", "Formal Model", "Invariants
 const scenarioDisclosure = (fold: FoldBlock) => /^Scenario:/.test(fold.title ?? "");
 
 interface Outline {
+  decisions: boolean;
   /** The `##` sections, in order. */
   sections: string[];
   invariants: Invariant[];
@@ -565,7 +571,7 @@ function invariantOf(fold: FoldBlock, contents: readonly Block[], entrypoint: En
 /** The plan read as create-plan-artifact's shape. */
 function outlineOf(blocks: readonly Block[]): Outline {
   const outline: Outline = {
-    sections: [], invariants: [], prose: [], code: [], misplaced: [], older: [], unpinned: [],
+    decisions: false, sections: [], invariants: [], prose: [], code: [], misplaced: [], older: [], unpinned: [],
     glossary: { folds: [], outside: [] }, summary: [], entrypoints: [], entrypointInfo: [], layout: [],
   };
   const sectionTitles = [summaryTitle, entrypointsTitle, glossaryTitle];
@@ -595,6 +601,11 @@ function outlineOf(blocks: readonly Block[]): Outline {
         entrypoint = undefined;
         outline.sections.push(title);
         if (!sectionTitles.includes(title)) outline.misplaced.push({ at: title, found: `${"#".repeat(base)} ${title}` });
+      } else if (section === summaryTitle && block.level === 2 && title === "Decisions" && !outline.decisions) {
+        outline.decisions = true;
+        outline.summary.push({ kind: "text", text: title });
+      } else if (section === summaryTitle && block.level > 2 && outline.decisions) {
+        continue;
       } else if (section === entrypointsTitle && block.level === base + 1) {
         // In the plan's layout, an entrypoint's heading opens with its number, counting from 1.
         const numbered = numberedTitle(title);
@@ -719,10 +730,11 @@ const scenariosIn = (invariant: Invariant) =>
  * The scenarios that name a test, the links the formal groups and the entrypoints' folds hold, and each invariant that
  * shows no formal group, with the names its entrypoint's heading shows: the functions its tests run.
  */
-export function planTests(markdown: string): { scenarios: TestScenario[]; links: string[]; bare: { at: string; names: string[] }[] } {
+export function planTests(markdown: string, options?: { operationOnly: boolean }): { scenarios: TestScenario[]; links: string[]; bare: { at: string; names: string[] }[] } {
   const outline = outlineOf(captioned(planBlocks(markdown)).blocks);
+  if (options?.operationOnly && !isOperation(markdown, outline)) return { scenarios: [], links: [], bare: [] };
   const scenarios = outline.invariants.flatMap(invariant => scenariosIn(invariant)
-    .filter(({ tags }) => tags.includes(testTag))
+    .filter(({ tags }) => tags.includes(testTag) && (!options?.operationOnly || tags.some(tag => checkerStatuses.includes(tag))))
     .map(scenario => ({ at: invariant.title, title: scenario.title, tags: scenario.tags, names: testNames(scenario) })));
   const contents = [
     ...outline.invariants.flatMap(({ groups }) => groups.flatMap(group => group.contents)),
@@ -930,6 +942,9 @@ const statusOf = (scenario: Scenario) => scenario.tags.find(tag => statusTags.in
 const checkerStatuses: readonly string[] = ["proved", "checked", "refuted", "planned"];
 const runStatuses: readonly string[] = ["passed", "failed", "planned"];
 
+const isOperation = (markdown: string, outline: Outline) =>
+  planStatus(markdown) !== undefined && outline.decisions && outline.entrypoints.length === 1;
+
 /** Whether a stretch of blocks reads "Not written yet" alone, as a draft's group or fold does. */
 const draftText = (blocks: readonly Block[]) => {
   const texts = blocks.flatMap(block => block.kind === "text" ? paragraphs(block.text) : []);
@@ -948,6 +963,7 @@ export async function planShapeProblems(
   markdown: string,
   signal: AbortSignal = new AbortController().signal,
   reads: AnnotationReads = new Map(),
+  operation?: { glossaryCount: number },
 ): Promise<ShapeCheck> {
   const figures = captioned(planBlocks(markdown));
   const outline = outlineOf(figures.blocks);
@@ -956,6 +972,7 @@ export async function planShapeProblems(
   const report = (at: string, problem: ShapeProblemKind, more: Omit<ShapeProblem, "at" | "problem"> = {}) =>
     problems.push({ at, problem, ...more });
 
+  if (operation && !isOperation(markdown, outline)) report("plan", "operation");
   const expected = [summaryTitle, entrypointsTitle, glossaryTitle];
   for (const title of expected) if (!outline.sections.includes(title)) report("plan", "missing", { found: title });
   const known = outline.sections.filter(title => expected.includes(title));
@@ -1240,9 +1257,8 @@ export async function planShapeProblems(
       }
     }
 
-    // The Glossary: one fold, titled as the skill says, holding everything.
     const { folds, outside } = outline.glossary;
-    if (outside.length || folds.length !== 1) report(glossaryTitle, "glossary", { found: outside[0] ?? "" });
+    if (outside.length || folds.length !== (operation?.glossaryCount ?? 1)) report(glossaryTitle, "glossary", { found: outside[0] ?? "" });
     for (const { fold, contents } of folds) {
       if (fold.title !== glossaryFoldTitle || fold.open) {
         report(glossaryTitle, "title", { found: fold.title ?? "", expected: glossaryFoldTitle });
@@ -1363,6 +1379,10 @@ export function planShapeMessage(problems: readonly ShapeProblem[]): string {
     switch (problem) {
       case "missing":
         return `add its "# ${found}" section`;
+      case "operation":
+        return `start each operation plan with "Status: draft" or "Status: ready to prove", put "## Decisions" in the Summary and give exactly one entrypoint under "# Entrypoints"`;
+      case "glossary-link":
+        return `link "${found}" to a readable Markdown file in this module or a parent under plans/, without symbolic links, with one folded "# Glossary"`;
       case "older-shape":
         return `rewrite the plan in its layout: after its title, "# ${summaryTitle}", "# ${entrypointsTitle}" and "# ${glossaryTitle}"; under "# ${entrypointsTitle}", "## 1. <entrypoint>" and on, each with its one-sentence "- **${descriptionLabel}:**" right under it, which the Summary's entry repeats, then "### Formal Spec" and "### Formal Model" holding its own folds, as they apply, then "### Invariants" holding one fold per invariant, a closed \`<details>\` whose \`<summary>\` is the invariant as one plain sentence, opening with its captioned diagram, holding "**${groupLabel("spec")}**", "**${groupLabel("model")}**" and "**${groupLabel("tests")}**" with one disclosure per scenario, and no count of its tests; the Glossary's subsections are "##" headings. The plan has ${found}`;
       case "caption":
@@ -1488,7 +1508,7 @@ export function planShapeMessage(problems: readonly ShapeProblem[]): string {
       case "link-ref":
         return `link ${found} at the commit its lines come from, as a permalink such as https://github.com/<owner>/<repo>/blob/<commit>/<path>#L<a>-L<b>: a link without one opens at the repository's default branch, whose lines move on`;
       case "glossary":
-        return `put the whole Glossary in one fold titled "${glossaryFoldTitle}"${found ? `, "${found}" included` : ""}`;
+        return `put the whole Glossary in one fold titled "${glossaryFoldTitle}"${found ? `, "${found}" included` : ""}, or link shared definitions with one [Glossary](../glossary.md) per line`;
       case "title":
         return `title the Glossary's fold exactly "${expected}" (\`<details><summary>${expected}</summary>\`); it is titled "${found}"`;
       case "glossary-opening":

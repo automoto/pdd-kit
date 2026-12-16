@@ -38,7 +38,7 @@ and small, low-risk work is faster inline.
 | A new project, a migration or a missing module or function; several units or files; async, stateful or concurrent behavior; a list of requirements; intent to mine from history; a plan someone will approve before the code is proven | `pdd-plan`, then `pdd-prove` once the plan is approved |
 | Approved contracts exist and haven't changed | `pdd-prove` directly; don't plan again |
 | Small and low-risk: one pure function's contract or property, a counterexample hunt, a SPOT or two, or what a contract or proof says; or which backend takes some code and whether it can be verified at all | Inline, with the backend's own skill and `create-plan-artifact`. For which backend, `pdd-kit tool backend <file>…` asks each backend's own tool; then say whether the proof is in place or through a model, and what that leaves to tests |
-| A whole application, a service, or many entry points | One plan per entry point or group of entry points that share state, each in its own `.pdd-kit/plans/<slug>/`, planned with `pdd-plan` one at a time, the riskiest first. Say the order and what each plan covers before you start |
+| A whole application, a service, or many entry points | One plan and research pair per entrypoint, even for shared state. Use `pdd-plan` one at a time, the riskiest first. Say the order and what each plan covers before you start |
 | Build, ship, CI gating, run or deploy | `pdd-ship` |
 
 - **When unsure, plan.** Keep inline work for clearly small requests.
@@ -54,19 +54,20 @@ source, proving or shipping, make the host project build and its tests run with
 its own documented commands, and set up each unit's backend with `pdd-setup`, inline and without asking:
 a request that needs formal verification already authorizes the setup it needs. Setup is done only when
 the backend's real check exits 0 on real code. For an explicit "plan only" request, write just the
-readable plan. Don't set up tools, scaffold or edit source, or prove code. Explaining existing guarantees
+plan and supporting research with `create-plan-artifact`. Don't set up tools, scaffold or edit source, or prove code. Explaining existing guarantees
 also needs no setup.
 
 ## Show the person where the run is
 
 The person follows a run through one status line, which their agent shows from `pdd-kit tool progress`.
-Record each step when you reach it; each workflow skill names its own steps.
+Record each step when you reach it. Each workflow skill names its own steps. The operation key is the
+case-sensitive path below `plans/` without `.md`. For `plans/payments/issue_refund.md`, use `payments/issue_refund`.
 
-- `pdd-kit tool progress record <slug> <step>` records a plan's step and prints the new status line. Show
+- `pdd-kit tool progress record <key> <step>` records a plan's step and prints the new status line. Show
   that line to the person when the step changes, since some agents have no status line of their own.
 - A refused step names the evidence it needs, such as a plan check that fails. Fix that and record the
   step again; never record a different step to get past a refusal.
-- A request that needs several plans: `pdd-kit tool progress plans <slug>…`, in the order you'll plan them.
+- A request that needs several plans: `pdd-kit tool progress plans <key>…`, in the order you'll plan them.
 - Inline work: `pdd-kit tool progress record --quick quick.checking --note "<what you're checking>"`, then
   `--quick quick.done` when you report.
 - `pdd-kit tool progress show --format checklist` prints the whole checklist when the person asks. With
@@ -113,15 +114,11 @@ Don't add a parallel crate, package or folder for verification. Only a TLA+ mode
 that already has one keeps verifying. Never copy code into a folder of its own and have the host import a
 proven core from there.
 
-A readable plan goes at the requested path or in `.pdd-kit/plans/<slug>/`, never among source modules. You
-write that folder yourself:
-
-- `plan.md`: the plan, in the shape `create-plan-artifact` gives.
-- `decisions.md`: its status (draft, or ready to prove) and each question asked, with its options and the
-  answer, or the assumption the plan makes until someone answers.
-- `plan.assets/`: any picture the plan shows.
-
-Never put credentials or tokens in these files.
+Use [the modular layout](../create-plan-artifact/references/layout.md) for readable plans and supporting
+research. Start at `plans/__plan__.md` and `research/__research__.md`. Mirror the target modules, with an
+index at each level. `plans/<key>.md` holds one entrypoint's promises, inline diagrams, status and decisions.
+`research/<key>.md` explains the evidence, assumptions and proof strategy. Cross-link each pair and share
+reasoning at the nearest common owner. Never put credentials or tokens in these files.
 
 ## Explain results and limits
 

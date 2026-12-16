@@ -9,14 +9,13 @@ import { eventually } from "../../../packages/core/test/support/eventually.ts";
 import { temporary } from "../../../packages/core/test/support/hermetic.ts";
 import { registerStatusCommand, registerStatusDialog } from "../tui-plugin.ts";
 
-/** A project with the plan `refunds` past its contracts, and one answered question in its decisions.md. */
 function project(linked = false): string {
   const folder = temporary("pdd-kit-opencode-status-");
   const entry = (step: string, at: string, marker: string) => ({
     step, at, chat: linked ? { marker, at, sessions: [{ agent: "opencode", session: "ses_example" }] } : undefined,
   });
   mkdirSync(join(folder, ".pdd-kit", "state"), { recursive: true });
-  mkdirSync(join(folder, ".pdd-kit", "plans", "refunds"), { recursive: true });
+  mkdirSync(join(folder, "plans"), { recursive: true });
   writeFileSync(join(folder, ".pdd-kit", "state", "progress.json"), JSON.stringify({
     version: 1, setup: [], active: { kind: "plan", slug: "refunds" },
     plans: [{ slug: "refunds", step: "plan.spec", tries: { review: 0, attack: 0 }, backends: [], history: [
@@ -24,7 +23,7 @@ function project(linked = false): string {
       entry("plan.spec", "2026-12-11T10:05:00.000Z", "pk22222222"),
     ] }],
   }));
-  writeFileSync(join(folder, ".pdd-kit", "plans", "refunds", "decisions.md"), "Status: draft\n\n- **Rounding.** **Answer:** half up.\n");
+  writeFileSync(join(folder, "plans", "refunds.md"), "Status: draft\n\n# Summary\n\n## Decisions\n\n- **Rounding.** **Answer:** half up.\n");
   return folder;
 }
 

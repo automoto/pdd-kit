@@ -27,15 +27,16 @@
 
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { extname, join, relative, resolve, sep } from "node:path";
+import { dirname, extname, join, relative, resolve, sep } from "node:path";
 
 import { containedWrites, type ContainedWrites } from "../backends/contained-writes.ts";
 import { nodesOfKinds } from "../tools/ast-grep.ts";
+import { pathFrom } from "../workflows/lib/repository-paths.ts";
 import { annotated, type AnnotationReads, type Annotations, grammars, modelDeclarations, readAnnotations } from "./contract-names.ts";
 import { ranTags, testMarkers, testName } from "./fold-shape.ts";
 import { planTests, type ShapeProblem } from "./plan-shape.ts";
 import {
-  canState, commentSyntax, firstPlace, holdsOne, hostedTail, isMarkedAbove, isMissingTest, isTestsFile, isUnknownTest, lastPart, nextPlace,
+  canState, commentSyntax, declaresName, firstPlace, holdsOne, hostedTail, isMarkedAbove, isMissingTest, isTestsFile, isUnknownTest, lastPart, nextPlace,
 } from "./plan-test-rules.ts";
 import { commentsOf, holds, isNote, sentence } from "./promise-comments.ts";
 import { git } from "./repository-root.ts";
@@ -48,6 +49,11 @@ export interface TestsPlace {
   repo?: string;
   /** The folder the plan's file is in, for a link written relative to it. */
   planDir?: string;
+  planPath?: string;
+}
+
+export function inPlanTree(place?: TestsPlace): place is TestsPlace & { repo: string; planPath: string } {
+  return place?.repo !== undefined && place.planPath !== undefined && pathFrom(place.repo, resolve(place.planPath)).startsWith("plans/");
 }
 
 /** What the plan's tests break, what to ask about them, and why they couldn't be read, when they couldn't. */
@@ -278,6 +284,26 @@ export async function planTestProblems(
   }
 }
 
+async function otherScenarios(place: TestsPlace, files: ContainedWrites, known: Set<string>, linked: Set<string>, missing: Set<string>, signal: AbortSignal) {
+  const covered: string[] = [];
+  if (!inPlanTree(place) || !missing.size) return [];
+  const current = pathFrom(place.repo, place.planPath);
+  for (const path of known) {
+    if (path === current || !path.startsWith("plans/") || !path.endsWith(".md") || path.endsWith("/__plan__.md")) continue;
+    signal.throwIfAborted();
+    const markdown = await files.read(join(place.repo, path)).then(found => found?.text.replace(/\r\n?/g, "\n"), () => undefined);
+    if (!markdown || !holdsOne(markdown, [...missing])) continue;
+    const peer = planTests(markdown, { operationOnly: true });
+    const peerPlace = { repo: place.repo, planDir: dirname(join(place.repo, path)) };
+    if (dirname(path) !== dirname(current) && !peer.links.some(target => linked.has(linkedFile(target, peerPlace, known) ?? ""))) continue;
+    for (const { names } of peer.scenarios) {
+      if (names.length === 1 && missing.delete(names[0]!)) covered.push(names[0]!);
+    }
+    if (!missing.size) break;
+  }
+  return covered;
+}
+
 /** {@link planTestProblems} on the repository `repo`, whose files are read through `files`. */
 async function testProblemsIn(repo: string, files: ContainedWrites, tests: ReturnType<typeof planTests>, place: TestsPlace, signal: AbortSignal): Promise<TestsCheck> {
   const { scenarios, links, bare } = tests;
@@ -305,23 +331,30 @@ async function testProblemsIn(repo: string, files: ContainedWrites, tests: Retur
     if (linked.has(file) || holdsOne(text, mentioned)) read.set(file, text);
   }
   const declared = await declarationsOf(repo, read, signal);
-  const namesIn = (file: string) => (declared.get(file) ?? []).map(({ name }) => name);
-  const declaredNames = [...declared.keys()].map(namesIn);
+  const byFile = [...declared].map(([file, declarations]) => ({ file, names: declarations.map(({ name }) => name) }));
+  const declaredNames = byFile.map(({ names }) => names);
   const scenarioTests = [...named];
   const problems: ShapeProblem[] = [];
   for (const { at, tags, names } of scenarios) {
     if (isUnknownTest(tags, ran, names, declaredNames)) problems.push({ at, problem: "test-unknown", found: names[0]! });
   }
-  // A test a linked file declares is that file's, so its name makes no other file one of the unit's tests files. Only its
-  // tests count: an ordinary function there that shares a test's name leaves the test's own file in.
-  const linkedNames = [...declared.keys()].filter(file => linked.has(file))
-    .flatMap(file => declared.get(file)!.filter(({ test }) => test).map(({ name }) => name));
-  const testsFiles = [...declared.keys()].filter(file => isTestsFile(linked.has(file), namesIn(file), scenarioTests, linkedNames)).sort();
-  for (const file of testsFiles) {
-    for (const { name, line, test } of declared.get(file)!) {
-      if (isMissingTest(test, name, lastPart(name), scenarioTests)) {
-        problems.push({ at: "plan", problem: "test-missing", found: name, expected: `${file}:${line}` });
-      }
+  const unit = new Set(linked);
+  if (inPlanTree(place)) {
+    for (const name of scenarioTests) {
+      const owners = byFile.filter(({ names }) => declaresName(names, name));
+      if (owners.length === 1) unit.add(owners[0]!.file);
+    }
+  }
+  const unitNames = [...declared].filter(([file]) => unit.has(file))
+    .flatMap(([, declarations]) => declarations.filter(({ test }) => test).map(({ name }) => name));
+  const testsFiles = byFile.filter(({ file, names }) => isTestsFile(unit.has(file), names, scenarioTests, unitNames))
+    .map(({ file }) => file).sort();
+  const missing = testsFiles.flatMap(file => declared.get(file)!.flatMap(({ name, line, test }) =>
+    isMissingTest(test, name, lastPart(name), scenarioTests) ? [{ file, name, line }] : []));
+  const elsewhere = await otherScenarios(place, files, known, linked, new Set(missing.flatMap(({ name }) => [name, lastPart(name)])), signal);
+  for (const { file, name, line } of missing) {
+    if (isMissingTest(true, name, lastPart(name), elsewhere)) {
+      problems.push({ at: "plan", problem: "test-missing", found: name, expected: `${file}:${line}` });
     }
   }
   // An invariant its tests alone check, whose sentence a contract or a model in the repository states, shows that code.

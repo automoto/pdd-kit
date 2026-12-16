@@ -88,9 +88,8 @@ the standard rejects, an API easy to misuse), suggest the change:
 
 - Name the project and the practice, and say what it buys in one sentence. Keep to the few that matter
   most; taste alone is no reason.
-- A suggestion is the person's to take. Record it in the plan's Glossary, on the entry for the
-  pattern, or in your result. It becomes a question only when it changes what the code must do, asked as
-  the invariant it decides. Spec and code stay as they are until the person takes it.
+- A suggestion is the person's to take. Record it in the operation's research or in your result. It becomes a
+  question only when it changes what the code must do, asked as the invariant it decides. Spec and code stay as they are until the person takes it.
 - Name only a project and a practice you know well or checked here. An invented one, or an invented
   link, misleads the person you are advising.
 
@@ -123,10 +122,10 @@ cite its main claim. Say which of the two you read for each source: an abstract 
 ## Rules
 
 - Keep to a few requests per second. The server is shared.
-- Cite each paper the plan relies on by title, venue, year, and DOI, on the Glossary entry of the term
-  or pattern it supports in the readable plan, with the one finding it supports, taken from the paper's
-  record: `Source: <Title>. <Venue> <Year>. DOI <doi>. <The finding the plan relies on, and the § that
-  relies on it>.` Outside a plan, use the same line wherever the person asked for the results.
+- Cite each paper the plan relies on in the [corresponding research](../create-plan-artifact/references/layout.md#write-the-pair),
+  or once at the nearest common owner for shared evidence. Link to the finding from the plan. Use the paper's
+  record: `Source: <Title>. <Venue> <Year>. DOI <doi>. <The finding and the invariant that relies on it>.`
+  Outside a plan, use the same line wherever the person asked for the results.
 - An abstract is not proof. A paper's claim never raises a requirement's evidence tier; only a check
   that ran on this code does.
 - Literature informs judgment. It never overrides the user's intent or a settled decision. When a paper

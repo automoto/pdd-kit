@@ -1,19 +1,18 @@
-# Plan template
+# One operation plan
 
-Part of the [create-plan-artifact](../SKILL.md) skill. Copy this skeleton, replace every `<…>` from the code, the
-formal files, the check results and the engineer's own words, and keep the parts the scope needs: one numbered heading
-per entrypoint with its one-sentence description, its subsections as its checks use them, one fold per invariant, one
-scenario per test, and the Checking entries for the checks the plan uses. Every invariant has a diagram, of any kind
-that shows it best. [sections.md](sections.md) says what each part holds and shows filled-in examples. Outside the
-Summary, the plan holds headings, each entrypoint's description, folds, diagrams, `Still open:` lines and Gherkin. Its
-only code is the formal spec or model, inside the folds. Each fold, a scenario's included, is a closed `<details>` with
-its title in `<summary>`, and a figure is its picture with a `**Caption:**` line under it, in no fold of its own. An
-entrypoint's own fold shows its whole contract with every invariant's comment, and each invariant's fold shows it
-again with that invariant's comment alone. An invariant that only tests running the code check quotes the contract the
-proofs assume. A member can add content anywhere in the plan (a diagram, a picture, a note); it stays where they put it,
-and the checks accept it.
+Use this skeleton once per caller-visible entrypoint, alongside its [research page and module indexes](layout.md).
+Replace the placeholders from the code, contracts, check results and engineer's own words. Keep only the applicable
+formal groups, tests and decisions. Repeat the invariant fold for every functional and security guarantee. Include
+an adversarial scenario for each security guarantee. Keep diagrams inline and preserve every human contribution.
+[Sections](sections.md) shows worked examples.
+
+For a shared Glossary, put the whole `# Glossary` section in the owning module's `glossary.md`. On each plan
+page retain the `# Glossary` heading and replace the fold with relative links such as `[Glossary](../glossary.md)`,
+one per line. Keep local terms inline instead if no other operation needs them.
 
 ````markdown
+Status: draft
+
 # <Plan title>
 
 | Author(s)  | Tags                    |
@@ -24,7 +23,15 @@ and the checks accept it.
 
 - **What it does:** <one line: what the code does for its callers, in their words>
 - **Entrypoints:**
-  - <each entrypoint exactly as its `##` heading writes it after the number, `→` and function included, links as code spans>: <its description, word for word as its **Description:** says it>
+  - <entrypoint exactly as the heading writes it, links as code spans>: <its description, word for word>
+
+[Plan](__plan__.md) · [Research](<relative path to research>) · [Proof strategy](<relative path to research>#proof-strategy)
+
+<Scope, preconditions, postconditions, observable effects and security boundaries. Link shared evidence and definitions.>
+
+## Decisions
+
+- **<Question>** <Options and consequences.> **Answer:** <Choice and chat link.>
 
 # Entrypoints
 
@@ -139,12 +146,6 @@ Still open: <a question about this invariant, if there is one>. Until someone an
 </details>
 
 <the next invariant's fold; one with no contract or model anywhere holds its diagram and **Tests**>
-
-## 2. `<next entrypoint>` → [`<function>`](<permalink to the function's lines at its commit>)
-
-- **Description:** <its one sentence>
-
-<its subsections and folds, the same shape>
 
 # Glossary
 

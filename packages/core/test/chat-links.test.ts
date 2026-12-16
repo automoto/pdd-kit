@@ -11,7 +11,7 @@ import { parseChatReference } from "../src/progress/chat-place.ts";
 import { coreReaders, findChatPlace } from "../src/progress/chat-find.ts";
 import type { ChatFound } from "../src/progress/chat-readers/reader.ts";
 import { previewFound, previewSpans, previewOf, unreachableWords, wrapText } from "../src/progress/chat-preview.ts";
-import { decisionsIn } from "../src/progress/decisions.ts";
+import { decisionsIn, planDecisions } from "../src/progress/decisions.ts";
 import { progressFile, readProgress } from "../src/progress/progress-record.ts";
 import { panelCues, progressPanel, previewRows, type PanelKey } from "../src/progress/view.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
@@ -79,7 +79,7 @@ test("ref prints a Markdown link to here and now that reads back as the place, a
   assert.equal((await progress(root, "ref", "extra")).code, 2);
 });
 
-test("decisions.md's answered questions come back in order, with their links and without them in their words", () => {
+test("a plan's answered questions come back in order, with their links and without them in their words", () => {
   const markdown = [
     "Status: draft",
     "",
@@ -99,7 +99,7 @@ test("decisions.md's answered questions come back in order, with their links and
   assert.deepEqual(decisions[0]!.place?.sessions, [{ agent: "atomic", session: "01a26286" }]);
   assert.equal(decisions[1]!.place, undefined);
   const flood = `- **Long.** **Answer:** x ${"](pdd-chat:".repeat(20000)}${"\t".repeat(20000)}${"**a".repeat(20000)}`;
-  assert.equal(decisionsIn(flood).length, 1, "a decisions.md built to slow a backtracking pattern down reads in one pass");
+  assert.equal(decisionsIn(flood).length, 1, "a list built to slow a backtracking pattern down reads in one pass");
   assert.ok(previewOf({ kind: "decision", key: "f", decision: decisionsIn(flood)[0]! }).card[0]!.length > 0);
   assert.deepEqual(previewOf({ kind: "decision", key: "d", decision: decisions[0]! }).card, ["The question offered two options. Answer: paint what survives."], "the card shows the answer's words without Markdown's bold marks");
 });
@@ -107,9 +107,16 @@ test("decisions.md's answered questions come back in order, with their links and
 test("show --links lists the answered questions, numbers each row that opens, and says chat only beside a link", native, async t => {
   setVariables(t, { ...noAgents, PI_SESSION_ID: "p1" });
   const root = await project(t);
-  await progress(root, "record", "refunds", "plan.intent");
-  await mkdir(join(root, ".pdd-kit", "plans", "refunds"), { recursive: true });
-  await writeFile(join(root, ".pdd-kit", "plans", "refunds", "decisions.md"), "Status: draft\n\n- **Rounding.** **Answer:** half up.\n");
+  const key = "orders/Refunds/round_up";
+  await progress(root, "record", key, "plan.intent");
+  await mkdir(join(root, "plans", "orders", "Refunds"), { recursive: true });
+  await writeFile(join(root, "plans", `${key}.md`), [
+    "Status: draft", "# Refunds Specification", "# Summary", "- **Example.** **Answer:** ignored.",
+    "## Decisions", "- **Rounding.** **Answer:** half up.", "```", "- **Example.** **Answer:** ignored.", "```",
+    "# Entrypoints", "- **Example.** **Answer:** ignored.",
+  ].join("\r\n"));
+  await writeFile(join(root, "outside.md"), "## Decisions\n\n- **Wrong.** **Answer:** no.\n");
+  assert.deepEqual(await planDecisions(root, "../outside"), []);
   const shown = await progress(root, "show", "--format", "checklist", "--links");
   assert.equal(shown.code, 0, shown.err);
   assert.match(shown.out, /● What it should do, and how to check it\s+now · chat #1\n/);
@@ -129,8 +136,8 @@ test("show --links lists the answered questions, numbers each row that opens, an
     assert.equal(opened.out.split("\n")[0], label);
   }
   assert.equal(JSON.parse((await progress(root, "show", "--format", "json")).out).opens, undefined);
-  await progress(root, "record", "refunds", "plan.backend", "--backend", "verus");
-  assert.equal((await progress(root, "record", "refunds", "plan.spec")).code, 0);
+  await progress(root, "record", key, "plan.backend", "--backend", "verus");
+  assert.equal((await progress(root, "record", key, "plan.spec")).code, 0);
   const changed = await progress(root, "open", "2", "--expect", opens[1].digest);
   assert.equal(changed.code, 1);
   assert.equal(changed.out, "");

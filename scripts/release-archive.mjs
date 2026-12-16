@@ -34,7 +34,7 @@ export const archivePathspecs = [
   ":(exclude,glob)packages/*/src/**/*.types.lean", ":(exclude,glob)packages/*/src/**/*.def.lean",
   ":(exclude,glob)packages/*/src/**/*.spec.lean", ":(exclude,glob)packages/*/src/**/*.proof.lean",
   ":(exclude,glob)packages/*/src/**/*.test.ts",
-  ":(exclude).pdd-kit", ":(exclude)models", ":(exclude)scripts/tools",
+  ":(exclude).pdd-kit", ":(exclude,top)plans", ":(exclude,top)research", ":(exclude)models", ":(exclude)scripts/tools",
   ":(exclude)packages/natives/kernel",
 ];
 

@@ -120,8 +120,8 @@ These words are in the plan and the report:
 For your request, PDD Kit does these steps:
 
 1. It asks what the code and tests do not settle. Answer in the chat.
-2. It writes a plan in `.pdd-kit/plans/SLUG/`: the spec, and SPOTs, small examples that the spec must allow or reject. `SLUG` is the plan folder's name, which the agent chooses and reports. Two reviewers check the plan.
-3. You read the plan. To approve it, say "Prove the plan" in the chat. The agent keeps the `Status:` line at the top of `decisions.md` in the plan folder, so do not edit it.
+2. It writes a plan and a research page for each entrypoint. Start at `plans/__plan__.md` for the guarantees or `research/__research__.md` for the evidence. Two reviewers check the spec and its SPOTs, small examples that the spec must allow or reject.
+3. Read the plan, including **Decisions**. The agent keeps the `Status:` line at the top of the plan. When it says `Status: ready to prove`, say "Prove the plan" in the chat to approve it.
 4. It installs the proof tool that it needs, and proves the code.
 5. Two adversaries test for what the proof can't show, such as a spec that doesn't match what you meant.
 6. It adds the proof check to your build and CI. The report says how they now check the proof.

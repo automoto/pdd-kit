@@ -156,7 +156,7 @@ describe("pdd-kit mcp", () => {
       assert.deepEqual(JSON.parse((read.contents[0] as { text: string }).text), {
         type: "text",
         props: { maxLines: 1, color: "status-progress" },
-        children: ["⊢ PDD refunds ▓▓▓▓▓▓▓░░░░░ 56% · ", { type: "text", props: { color: "yellow", weight: "bold" }, children: ["Waiting for you: approve the plan to start proving (.pdd-kit/plans/refunds/plan.md)"] }],
+        children: ["⊢ PDD refunds ▓▓▓▓▓▓▓░░░░░ 56% · ", { type: "text", props: { color: "yellow", weight: "bold" }, children: ["Waiting for you: approve the plan to start proving (plans/refunds.md)"] }],
       });
       const relative = await client.readResource({ uri: statusLineUri, _meta: codexState("tracked") });
       assert.match(JSON.stringify(JSON.parse((relative.contents[0] as { text: string }).text).children), /Waiting for you/, "a folder that isn't absolute is no thread folder");
@@ -346,7 +346,7 @@ describe("pdd-kit mcp", () => {
     test("a client without the roots capability, such as Codex, gets the thread's folder; a server started in its plugin folder has no workspace", async () => {
       const client = await connect(tracked, { env: { PLUGIN_ROOT: tracked } });
       try {
-        assert.equal(await footer(client, waiting), JSON.stringify(["⊢ PDD refunds ▓▓▓▓▓▓▓░░░░░ 56% · ", { type: "text", props: { color: "yellow", weight: "bold" }, children: ["Waiting for you: approve the plan to start proving (.pdd-kit/plans/refunds/plan.md)"] }]));
+        assert.equal(await footer(client, waiting), JSON.stringify(["⊢ PDD refunds ▓▓▓▓▓▓▓░░░░░ 56% · ", { type: "text", props: { color: "yellow", weight: "bold" }, children: ["Waiting for you: approve the plan to start proving (plans/refunds.md)"] }]));
         assert.equal(await footer(client), JSON.stringify([nothing]));
         assert.equal(await status(client), nothing);
       } finally {

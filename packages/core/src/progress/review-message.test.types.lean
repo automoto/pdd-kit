@@ -4,7 +4,7 @@
 import LemmaScript
 
 opaque reviewMessage (step : String) (slug : String) : String
-@[grind] axiom reviewMessage_spec (step : String) (slug : String) : (step = "plan.intent-review" → reviewMessage step slug = "Clarifying your intent") ∧ (step = "plan.ready" → reviewMessage step slug = "Waiting for you: approve the plan to start proving (.pdd-kit/plans/" ++ slug ++ "/plan.md)")
+@[grind] axiom reviewMessage_spec (step : String) (slug : String) : (step = "plan.intent-review" → reviewMessage step slug = "Clarifying your intent") ∧ (step = "plan.ready" → reviewMessage step slug = "Waiting for you: approve the plan to start proving (plans/" ++ slug ++ ".md)")
 
 namespace Pure
 

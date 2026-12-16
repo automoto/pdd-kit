@@ -48,7 +48,7 @@ export interface UnexplainedName {
 }
 
 export type Block =
-  | { kind: "heading"; level: number; title: string }
+  | { kind: "heading"; level: number; title: string; lineIndex: number }
   | { kind: "code"; language: string; text: string; folded: boolean }
   | { kind: "text"; text: string; folded: boolean }
   /** Where a fold opens: a `<details>` with its `<summary>`. */
@@ -119,7 +119,7 @@ export function planBlocks(markdown: string): Block[] {
     const heading = open > 0 ? null : line.match(headingLine);
     if (heading) {
       flush();
-      blocks.push({ kind: "heading", level: heading[1]!.length, title: heading[2]! });
+      blocks.push({ kind: "heading", level: heading[1]!.length, title: heading[2]!, lineIndex: index });
       continue;
     }
     prose.push(line);

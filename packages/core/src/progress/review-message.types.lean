@@ -9,6 +9,6 @@ def reviewMessage (step : String) (slug : String) : String :=
   if step = "plan.intent-review" then
     "Clarifying your intent"
   else
-    "Waiting for you: approve the plan to start proving (.pdd-kit/plans/" ++ slug ++ "/plan.md)"
+    "Waiting for you: approve the plan to start proving (plans/" ++ slug ++ ".md)"
 
 end Pure

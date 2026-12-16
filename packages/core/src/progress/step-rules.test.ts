@@ -271,7 +271,7 @@ export function refuteDifferentConfig(): string {
 
 test("spotProvingBeforeApproval", () => assert.equal(spotProvingBeforeApproval(), "proving starts only after the person approves the plan: record approved once they say to prove it"));
 test("spotApprovalFromReady", () => assert.equal(spotApprovalFromReady(), ""));
-test("spotApprovalElsewhere", () => assert.equal(spotApprovalElsewhere(), "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and decisions.md to say Status: ready to prove"));
+test("spotApprovalElsewhere", () => assert.equal(spotApprovalElsewhere(), "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and start with Status: ready to prove"));
 test("spotPlanningAnytime", () => assert.equal(spotPlanningAnytime(), ""));
 test("spotResultAfterProving", () => assert.equal(spotResultAfterProving(), ""));
 test("spotShipBeforeProved", () => assert.equal(spotShipBeforeProved(), "shipping follows a passing proof: record proved first"));
@@ -290,7 +290,7 @@ test("spotMilestoneResult", () => assert.equal(spotMilestoneResult(), 6));
 test("spotMilestoneNotAStep", () => assert.equal(spotMilestoneNotAStep(), -1));
 test("spotClaimNeedsTry", () => assert.equal(spotClaimNeedsTry(), "plan.review counts tries: give the try with --try N"));
 test("spotClaimNoteForBlocked", () => assert.equal(spotClaimNoteForBlocked(), "blocked says why: give the reason with --note TEXT"));
-test("spotClaimBadSlug", () => assert.equal(spotClaimBadSlug(), "\"Refunds\" isn't a plan's slug: it names the plan's folder under .pdd-kit/plans, in lowercase letters, digits and dashes"));
+test("spotClaimBadSlug", () => assert.equal(spotClaimBadSlug(), "\"../refunds\" isn't an operation path: use the path under plans/ without .md"));
 test("spotClaimFits", () => assert.equal(spotClaimFits(), ""));
 test("spotSetupClaimTry", () => assert.equal(spotSetupClaimTry(), "setup.ready counts no tries, so it takes no --try"));
 test("spotQuickClaim", () => assert.equal(spotQuickClaim(), ""));

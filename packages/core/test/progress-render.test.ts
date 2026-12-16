@@ -131,13 +131,13 @@ test("what waits on the person stands out: the line paints that phrase alone, an
   const style = { paint: tags };
   const waiting = planAt("refunds", "plan.ready");
   const line = progressLine(waiting, {}, undefined, style);
-  assert.equal(line, "⊢ PDD refunds ▓▓▓▓▓▓▓░░░░░ 56% · <attention>Waiting for you: approve the plan to start proving (.pdd-kit/plans/refunds/plan.md)</attention>");
+  assert.equal(line, "⊢ PDD refunds ▓▓▓▓▓▓▓░░░░░ 56% · <attention>Waiting for you: approve the plan to start proving (plans/refunds.md)</attention>");
   assert.equal(untagged(line), progressLine(waiting), "the painted line says the same as the plain one");
   assert.equal(progressLine(blocked(), {}, undefined, style), "⊢ PDD refunds ▓▓▓▓▓▓▓▓▓▓░░ ✗ 81% · <stopped>Blocked: the spec needs a decision</stopped>");
   assert.equal(progressLine(planAt("refunds", "plan.spec"), {}, undefined, style), progressLine(planAt("refunds", "plan.spec")), "work under way stays plain");
   assert.ok(!progressLine(waiting, {}, 40, style).includes("<"), "a line cut to fit stays plain, so no colour ends inside a cut word");
   assert.equal(progressNowNext(waiting).tone, "attention");
-  assert.ok(progressChecklist(waiting, {}, { style }).includes("<strong>Now:  </strong><attention>Waiting for you: approve the plan to start proving (.pdd-kit/plans/refunds/plan.md)</attention>"));
+  assert.ok(progressChecklist(waiting, {}, { style }).includes("<strong>Now:  </strong><attention>Waiting for you: approve the plan to start proving (plans/refunds.md)</attention>"));
   const panel = panelRows({ heading: "refunds · 56%", now: "Waiting for you: approve the plan", nowTone: "attention", groups: progressGroups(waiting) }, 100, { ...plainHost, paint: tags });
   assert.ok(panel.some(row => row.includes("<attention>Waiting for you: approve the plan</attention>")), panel.join("\n"));
 });

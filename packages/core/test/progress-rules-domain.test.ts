@@ -40,7 +40,7 @@ function earlierTransition(current: string | undefined, next: string): string | 
   if (inPlanning(next)) return undefined;
   if (next === "approved") {
     return current === "plan.ready" ? undefined
-      : `the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and decisions.md to say Status: ready to prove`;
+      : `the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and start with Status: ready to prove`;
   }
   if (inProving(next)) {
     return current === "approved" || inProving(current) ? undefined
@@ -96,7 +96,7 @@ test("which step may follow which, the tries, who the run waits on and what fini
 
 /** The earlier claimRefusal for a plan, on the facts the rule takes. */
 function earlierPlanClaim(slugOk: boolean, slug: string, step: string, current: string | undefined, tries: { review: number; attack: number }, count: number | undefined, backend: boolean, note: string | undefined): string | undefined {
-  if (!slugOk) return `"${slug}" isn't a plan's slug: it names the plan's folder under .pdd-kit/plans, in lowercase letters, digits and dashes`;
+  if (!slugOk) return `"${slug}" isn't an operation path: use the path under plans/ without .md`;
   if (!planStepWords.includes(step)) return (setupSteps as readonly string[]).includes(step) ? `${step} belongs to a backend's setup: record it with --setup BACKEND` : `${step} belongs to inline work: record it with --quick`;
   const refused = earlierTransition(current, step);
   if (refused !== undefined) return refused;
@@ -119,7 +119,7 @@ test("a claim fits, and its tries move, as the inline code decided, for every st
     const ruled = rules.planClaimRefusal(true, "refunds", step, current ?? "", kind === undefined ? 0 : tries[kind], count !== undefined, count ?? 0, backend, Boolean(note?.trim()));
     assert.equal(ruled || undefined, earlierPlanClaim(true, "refunds", step, current, tries, count, backend, note), JSON.stringify([step, current, count, backend, note]));
   }
-  assert.equal(rules.planClaimRefusal(false, "Refunds", "plan.intent", "", 0, false, 0, false, false), earlierPlanClaim(false, "Refunds", "plan.intent", undefined, { review: 0, attack: 0 }, undefined, false, undefined));
+  assert.equal(rules.planClaimRefusal(false, "../refunds", "plan.intent", "", 0, false, 0, false, false), earlierPlanClaim(false, "../refunds", "plan.intent", undefined, { review: 0, attack: 0 }, undefined, false, undefined));
   for (const step of words) for (const tried of [false, true]) {
     const earlierSetup = !(setupSteps as readonly string[]).includes(step) ? `a backend's setup records only ${["setup.install", "setup.connect", "setup.ready"].join(", ")}, not ${step}` : tried ? `${step} counts no tries, so it takes no --try` : undefined;
     assert.equal(rules.setupClaimRefusal(step, tried) || undefined, earlierSetup, step);

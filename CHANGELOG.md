@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.0.7] - 2026-12-16
+
+PDD Kit 0.0.7 puts each operation’s guarantees and supporting research side by side in your project’s module hierarchy.
+
+**Breaking change:** Move existing plans to `plans/` and their evidence to `research/`. Keep the status, answers and diagrams on each operation plan. Use its path below `plans/` without `.md` for progress commands.
+
+- **Find a guarantee by module.** Start at `plans/__plan__.md` or `research/__research__.md`. Follow the links from each operation to its evidence, proof strategy and shared definitions. ([#685](https://github.com/githubnext/pdd-kit/pull/685))
+- **Keep reviews with the operation.** Plan checks resolve shared glossaries and account for tests across related pages. The approval prompt points to the operation you’re reviewing. ([#685](https://github.com/githubnext/pdd-kit/pull/685))
+
 ## [0.0.6] - 2026-12-16
 
 PDD Kit 0.0.6 updates how agents resume work after a plan review and choose independent reviewers.

@@ -98,7 +98,7 @@ test("a status line is coloured in a terminal, with ASCII marks for a dumb one o
   const payload = droidPayload(root);
   assert.equal(
     await statusLine("droid", call(payload, terminal(homeFolder), root)),
-    "⊢ PDD refunds ▓▓▓▓▓▓▓░░░░░ 56% · \x1b[1;33mWaiting for you: approve the plan to start proving (.pdd-kit/plans/refunds/plan.md)\x1b[22;39m\n",
+    "⊢ PDD refunds ▓▓▓▓▓▓▓░░░░░ 56% · \x1b[1;33mWaiting for you: approve the plan to start proving (plans/refunds.md)\x1b[22;39m\n",
   );
   await seed(root, planAt("plan.spec"));
   assert.equal(await statusLine("droid", call(payload, terminal(homeFolder, { TERM: "dumb" }), root)), "PDD refunds ##---------- 19% - Writing and checking the contracts - Next: reviewers check them\n");

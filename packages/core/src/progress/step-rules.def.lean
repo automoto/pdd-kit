@@ -49,7 +49,7 @@ method isStep (word : String) returns (res : Bool)
 
 method transitionRefusal (current : String) (next : String) returns (res : String)
   ensures ensures_1: (res = "" ↔ Pure.isPlanningStep next ∨ next = "approved" ∧ current = "plan.ready" ∨ Pure.isProvingStep next ∧ (current = "approved" ∨ Pure.isProvingStep current) ∨ Pure.isResultStep next ∧ Pure.isProvingStep current ∨ Pure.isShippingStep next ∧ (current = "proved" ∨ Pure.isShippingStep current) : Prop)
-  ensures ensures_2: (res = (if Pure.isPlanningStep next then "" else if next = "approved" then if current = "plan.ready" then "" else "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and decisions.md to say Status: ready to prove" else if Pure.isProvingStep next then if current = "approved" ∨ Pure.isProvingStep current then "" else "proving starts only after the person approves the plan: record approved once they say to prove it" else if Pure.isResultStep next then if Pure.isProvingStep current then "" else "a proof's result follows proving: record prove.implement first" else if Pure.isShippingStep next then if current = "proved" ∨ Pure.isShippingStep current then "" else "shipping follows a passing proof: record proved first" else "pdd-kit has no step " ++ next) : Prop)
+  ensures ensures_2: (res = (if Pure.isPlanningStep next then "" else if next = "approved" then if current = "plan.ready" then "" else "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and start with Status: ready to prove" else if Pure.isProvingStep next then if current = "approved" ∨ Pure.isProvingStep current then "" else "proving starts only after the person approves the plan: record approved once they say to prove it" else if Pure.isResultStep next then if Pure.isProvingStep current then "" else "a proof's result follows proving: record prove.implement first" else if Pure.isShippingStep next then if current = "proved" ∨ Pure.isShippingStep current then "" else "shipping follows a passing proof: record proved first" else "pdd-kit has no step " ++ next) : Prop)
   do
     return Pure.transitionRefusal current next
 
@@ -87,7 +87,7 @@ method finishesMilestone (step : String) returns (res : Bool)
 
 method planClaimRefusal (slugOk : Bool) (slug : String) (step : String) (current : String) (previousTries : Int) (tryGiven : Bool) (count : Int) (backendGiven : Bool) (noteGiven : Bool) returns (res : String)
   ensures ensures_1: (res = "" ↔ slugOk ∧ Pure.isPlanStep step ∧ Pure.transitionRefusal current step = "" ∧ (if Pure.tryKindOf step ≠ "" then tryGiven ∧ Pure.tryRefusal (Pure.tryKindOf step) previousTries count = "" else ¬(tryGiven)) ∧ (step ≠ "plan.backend" ∨ backendGiven) ∧ (step ≠ "blocked" ∧ step ≠ "failed" ∨ noteGiven) : Prop)
-  ensures ensures_2: (res = (if ¬(slugOk) then "\"" ++ slug ++ "\" isn't a plan's slug: it names the plan's folder under .pdd-kit/plans, in lowercase letters, digits and dashes" else if ¬(Pure.isPlanStep step) then if Pure.isSetupStep step then step ++ " belongs to a backend's setup: record it with --setup BACKEND" else step ++ " belongs to inline work: record it with --quick" else if Pure.transitionRefusal current step ≠ "" then Pure.transitionRefusal current step else if Pure.tryKindOf step ≠ "" ∧ ¬(tryGiven) then step ++ " counts tries: give the try with --try N" else if Pure.tryKindOf step ≠ "" ∧ Pure.tryRefusal (Pure.tryKindOf step) previousTries count ≠ "" then Pure.tryRefusal (Pure.tryKindOf step) previousTries count else if Pure.tryKindOf step = "" ∧ tryGiven then step ++ " counts no tries, so it takes no --try" else if step = "plan.backend" ∧ ¬(backendGiven) then "plan.backend names the backend the plan chose: give it with --backend BACKEND" else if (step = "blocked" ∨ step = "failed") ∧ ¬(noteGiven) then step ++ " says why: give the reason with --note TEXT" else "") : Prop)
+  ensures ensures_2: (res = (if ¬(slugOk) then "\"" ++ slug ++ "\" isn't an operation path: use the path under plans/ without .md" else if ¬(Pure.isPlanStep step) then if Pure.isSetupStep step then step ++ " belongs to a backend's setup: record it with --setup BACKEND" else step ++ " belongs to inline work: record it with --quick" else if Pure.transitionRefusal current step ≠ "" then Pure.transitionRefusal current step else if Pure.tryKindOf step ≠ "" ∧ ¬(tryGiven) then step ++ " counts tries: give the try with --try N" else if Pure.tryKindOf step ≠ "" ∧ Pure.tryRefusal (Pure.tryKindOf step) previousTries count ≠ "" then Pure.tryRefusal (Pure.tryKindOf step) previousTries count else if Pure.tryKindOf step = "" ∧ tryGiven then step ++ " counts no tries, so it takes no --try" else if step = "plan.backend" ∧ ¬(backendGiven) then "plan.backend names the backend the plan chose: give it with --backend BACKEND" else if (step = "blocked" ∨ step = "failed") ∧ ¬(noteGiven) then step ++ " says why: give the reason with --note TEXT" else "") : Prop)
   do
     return Pure.planClaimRefusal slugOk slug step current previousTries tryGiven count backendGiven noteGiven
 
@@ -194,7 +194,7 @@ method spotApprovalFromReady  returns (res : String)
     return Pure.spotApprovalFromReady
 
 method spotApprovalElsewhere  returns (res : String)
-  ensures ensures_1: (res = "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and decisions.md to say Status: ready to prove" : Prop)
+  ensures ensures_1: (res = "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and start with Status: ready to prove" : Prop)
   do
     return Pure.spotApprovalElsewhere
 
@@ -314,7 +314,7 @@ method spotClaimNoteForBlocked  returns (res : String)
     return Pure.spotClaimNoteForBlocked
 
 method spotClaimBadSlug  returns (res : String)
-  ensures ensures_1: (res = "\"Refunds\" isn't a plan's slug: it names the plan's folder under .pdd-kit/plans, in lowercase letters, digits and dashes" : Prop)
+  ensures ensures_1: (res = "\"../refunds\" isn't an operation path: use the path under plans/ without .md" : Prop)
   do
     return Pure.spotClaimBadSlug
 

@@ -71,7 +71,7 @@ test("the manual reads a request to verify as formal verification of the impleme
   for (const [prompt, next] of [
     ["help verify this codebase", /Formal verification of the implementation.*`pdd-plan`.*`pdd-prove`/],
     ["verify this repo by running tests only", /empirical evidence, with no formal claim/],
-    ["plan only: how would we verify this codebase?", /A plan and nothing else/],
+    ["plan only: how would we verify this codebase?", /Plan documentation only: paired plans and research.*No formal source edits, setup or proving/],
     ["explain only: what does the current proof guarantee?", /changing nothing/],
   ] as const) {
     const row = examples.find(line => line.includes(`"${prompt}"`));
@@ -137,7 +137,7 @@ test("only a pending review of the written plan waits on the person, and an answ
   assert.match(plan, /after each answer[^]*?`pdd-kit tool progress ref`[^]*?doesn't change [^.]*step/i);
   assert.match(plan, /`plan\.spec` [^.]*contract/i);
   assert.match(plan, /`plan\.write` [^.]*revis/i);
-  assert.match(plan, /`Status: ready to prove`[^]*?`pdd-kit tool progress record <slug> plan\.ready`/);
+  assert.match(plan, /`Status: ready to prove`[^]*?`pdd-kit tool progress record <key> plan\.ready`/);
   assert.match(plan, /`approved` only [^.]*explicitly [^.]*prove/i);
   assert.match(plan, /`pdd-kit tool progress show --format json`/);
   assert.match(await skill("create-plan-artifact"), /after [^.]*answer[^.]*`pdd-plan`[^.]*progress/i);
@@ -148,7 +148,7 @@ test("an answered review with uncommitted source lines stays with the agent unti
   const handoff = plan.slice(plan.indexOf("### After an answer"), plan.indexOf("## Report"));
   assert.match(handoff, /before [^.]*delegat[^.]*`pdd-kit tool progress show --format json`/i);
   assert.match(handoff, /`plan\.write` [^.]*pin[^.]*links/i);
-  assert.match(handoff, /`pdd-kit tool plan check [^`]+`[^]*?`Status: ready to prove`[^]*?`pdd-kit tool progress record <slug> plan\.ready`/);
+  assert.match(handoff, /`pdd-kit tool plan check plans\/<key>\.md`[^]*?`Status: ready to prove`[^]*?`pdd-kit tool progress record <key> plan\.ready`/);
   assert.match(handoff, /before [^.]*report[^.]*`waitingOn`/i);
   const artifact = await skill("create-plan-artifact");
   assert.match(artifact, /existing commit [^.]*lines/i);
@@ -215,17 +215,38 @@ test("proving never bends the approved spec, takes no unchecked step, and goes o
   assert.match(await skill("pdd-plan"), /An open question leaves the plan unapproved with its recorded assumption, and never blocks proving\./);
 });
 
-test("the agent keeps the plan folder itself: plan.md, decisions.md with the plan's status, and plan.assets/", async () => {
-  const plan = await skill("pdd-plan");
-  assert.match(plan, /`\.pdd-kit\/plans\/<slug>\/plan\.md`/);
-  assert.match(plan, /`decisions\.md`: a `Status:` line first, `draft` or `ready to prove`/);
-  assert.match(plan, /Set the status to `ready to prove` only after `pdd-kit tool plan check` passes, both reviewers approved in the same round/);
-  assert.match(plan, /Never store credentials or tokens in plan files\./);
-  assert.match(await skill("pdd-prove"), /read `plan\.md` and `decisions\.md`\. A status other than `ready to prove` means the plan wasn't approved/);
-  assert.match(await skill("pdd-kit-manual"), /You write that folder yourself/);
-  for (const name of ["pdd-plan", "pdd-prove", "pdd-kit-manual", "create-plan-artifact"]) {
-    assert.doesNotMatch(await skillWithReferences(name), /state\.json|notes\.md/, `${name}: no file nothing writes`);
+test("planning and proving follow the same operation key and read decisions on the plan itself", async () => {
+  for (const name of ["pdd-plan", "pdd-prove", "pdd-kit-manual"]) {
+    const text = await skill(name);
+    assert.match(text, /`plans\/<key>\.md`/);
+    assert.match(text, /`research\/<key>\.md`/);
+    assert.match(text, /`pdd-kit tool progress record <key> <step>`/);
+    assert.match(text, /(?:below|under) `plans\/` without `\.md`/);
   }
+  const plan = await skill("pdd-plan");
+  assert.match(plan, /`## Decisions` in `plans\/<key>\.md`[^]*?`Status: draft`/);
+  assert.match(plan, /Set the status to `ready to prove` only after `pdd-kit tool plan check` passes, both reviewers approved in the same round/);
+  assert.match(plan, /Never store credentials or tokens in plan files or research\./);
+  assert.match(await skill("pdd-prove"), /first-line status, `## Decisions`[^]*?A status other than `ready to prove` means the plan wasn't approved/);
+  for (const name of ["pdd-plan", "pdd-prove", "pdd-setup", "pdd-ship", "pdd-voice", "pdd-kit-manual", "create-plan-artifact"]) {
+    assert.doesNotMatch(await skillWithReferences(name), /state\.json|notes\.md|\.pdd-kit\/plans|decisions\.md|plan\.assets|<slug>/, name);
+  }
+});
+
+test("readable plans mirror the target modules and migrate evidence without dropping operations", async () => {
+  const artifact = await skillWithReferences("create-plan-artifact");
+  assert.match(artifact, /plans\/__plan__\.md[^.]*research\/__research__\.md/);
+  assert.match(artifact, /one pair per caller-visible entrypoint/i);
+  assert.match(artifact, /identical relative paths and casing/i);
+  assert.match(artifact, /re-exports and aliases/i);
+  assert.match(artifact, /intermediate workspace folders, packages and leaves/i);
+  assert.match(artifact, /upstream APIs to target entrypoints/i);
+  assert.match(artifact, /nearest common owner/i);
+  assert.match(artifact, /preserve human wording, decisions, review status, figures, evidence and guarantees/i);
+  assert.match(artifact, /real implementation traces/i);
+  assert.match(artifact, /adversarial scenario[^.]*security/i);
+  assert.match(artifact, /walk each tree from its own root/i);
+  assert.match(artifact, /broken links, orphaned documents, missing or duplicate entrypoints and remaining coverage gaps/i);
 });
 
 test("before deciding a tool can't take a construct, the agent reads the tool's source at the installed version and probes it", async () => {

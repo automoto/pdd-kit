@@ -1,10 +1,18 @@
+Status: draft
+
 # Loan Renewal Specification
+
+| Author(s) | Tags |
+| --- | --- |
+| Library | `loans`, `renewal`, `dates` |
 
 # Summary
 
 - **What it does:** a member renews a loan.
 - **Entrypoints:**
   - `POST /loans/{id}/renew` → `renew_loan`: The loan page asks to renew a loan.
+
+## Decisions
 
 # Entrypoints
 

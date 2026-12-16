@@ -152,7 +152,7 @@ same plain words. One short line per color reads faster than one sentence that l
 | Status update | What you need from the reader first, written as the asks themselves, each naming who acts. Then a line or two for each piece of work: where it stands and what it waits on. No dates nobody gave. |
 | Question to the person | The invariant it decides as a statement, its versions as options, and what the plan assumes until someone answers, as the next section says. |
 | A call you made yourself | The call in one sentence, why, and a long-maintained project that does the same in that case when you know one well. The person can override it. Say so once. |
-| Plan prose | The Summary, headings, each entrypoint's one-sentence Description, each invariant's title, Gherkin and Glossary entries only: the effect a caller sees, in the engineer's terms, one fact per sentence. The formal spec, diagrams and folds carry the rest, with no other prose. |
+| Plan prose | One operation's observable guarantees, conditions, effects, decisions and open questions, in the engineer's terms. State one fact per sentence. Link the research for the reasoning and proof strategy. |
 
 ## Questions to the person
 
@@ -176,7 +176,7 @@ it in the chat, or with your agent's own question prompt when it has one, so the
 > Robotic: "I have completed the planning phase and generated a comprehensive specification for your review.
 > Please let me know if you would like any modifications."
 >
-> Plain: "The plan is in `.pdd-kit/plans/refunds/plan.md`: refunds close 30 days after capture. The rounding rule
+> Plain: "The plan is in `plans/refunds/issue_refund.md`: refunds close 30 days after capture. The rounding rule
 > is still open. Until someone answers, the plan assumes round-half-up. The proofs don't check the card store. They
 > assume it stores what it's given."
 

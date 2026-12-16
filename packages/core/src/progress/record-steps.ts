@@ -1,7 +1,5 @@
-import { join } from "node:path";
-
-import { evidenceRefusal, planFolder } from "./evidence.ts";
-import { applyClaim, changeProgress, claimRefusal, keepsProgress, readProgress, readProjectFile, type ProgressRecord, type StepClaim, type StepTarget } from "./progress-record.ts";
+import { evidenceRefusal } from "./evidence.ts";
+import { applyClaim, changeProgress, claimRefusal, keepsProgress, planFile, readProgress, readProjectFile, type ProgressRecord, type StepClaim, type StepTarget } from "./progress-record.ts";
 import { isStep } from "./progress-rules.ts";
 import { gateStep, planGate } from "./step-rules.ts";
 
@@ -42,7 +40,7 @@ export async function recordGateSteps(root: string, run: GateRun, signal?: Abort
   const at = new Date().toISOString();
   await changeProgress(root, async current => {
     if (run.gate === "plan check") {
-      const text = await readProjectFile(root, join(planFolder(root, run.slug), "plan.md")).catch(() => undefined);
+      const text = await readProjectFile(root, planFile(root, run.slug)).catch(() => undefined);
       if (text !== run.text) return { refused: "the project's plan is not the plan that passed" };
     }
     let record = current;

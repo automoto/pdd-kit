@@ -27,7 +27,7 @@ const labels = { old: "What it should do, and how to check it", plan: "Contracts
 
 async function record(cwd, agent, rows) {
   const folder = join(cwd, ".pdd-kit", "state");
-  const plans = join(cwd, ".pdd-kit", "plans", "demo");
+  const plans = join(cwd, "plans");
   await mkdir(folder, { recursive: true });
   await mkdir(plans, { recursive: true });
   const data = { version: 1, setup: [], plans: [] };
@@ -39,7 +39,8 @@ async function record(cwd, agent, rows) {
     data.active = { kind: "plan", slug: "demo" };
     const history = rows.filter(t => t !== "answer").map(t => ({ step: t === "old" ? "plan.intent" : "plan.spec", at }));
     data.plans.push({ slug: "demo", step: "plan.spec", tries: { review: 0, attack: 0 }, backends: [], history });
-    await writeFile(join(plans, "decisions.md"), rows.includes("answer") ? `- **Mode.** **Answer:** fast. ${link(agent, "answer")}\n` : "");
+    const answer = rows.includes("answer") ? `- **Mode.** **Answer:** fast. ${link(agent, "answer")}\n` : "";
+    await writeFile(join(plans, "demo.md"), `Status: draft\n\n## Decisions\n\n${answer}`);
   }
   await writeFile(join(folder, "next"), JSON.stringify(data));
   await rename(join(folder, "next"), join(folder, "progress.json"));

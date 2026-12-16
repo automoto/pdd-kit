@@ -3,7 +3,8 @@ name: pdd-plan
 description: >
   Plan formal verification before anyone proves code: settle intent, write each unit's contracts and SPOTs on
   the code itself (or a model under models/), check them, get reviewers on other model families, and write the
-  plan. Use for new projects and migrations as well as to define or revise contracts on existing code.
+  operation plans and research. Use for new projects and migrations as well as to define or revise contracts
+  on existing code.
 license: MIT
 ---
 
@@ -14,11 +15,13 @@ mean, and says it tightly enough that a wrong implementation can't pass, before 
 a proof. Planning writes the plan, the target project's skeleton where needed, the specs, SPOTs and
 models. Leave implementation and proofs to `pdd-prove`. Never claim the code is correct during planning.
 
-For an explicit "plan only" request, use `create-plan-artifact` to write just the readable plan instead.
+For an explicit "plan only" request, use `create-plan-artifact` to write just the documentation instead.
 Don't set up tools or edit source.
 
-Record each step for the person as you reach it, with
-`pdd-kit tool progress record <slug> <step>` (`pdd-kit-manual`, Show the person where the run is):
+Start with the [module map](../create-plan-artifact/references/layout.md). Identify each operation's key:
+its path under `plans/` without `.md`, preserving casing. For example, `plans/payments/issue_refund.md`
+uses `payments/issue_refund`. Record each step per operation as you reach it, with
+`pdd-kit tool progress record <key> <step>` (`pdd-kit-manual`, Show the person where the run is):
 
 | When | Step |
 | --- | --- |
@@ -48,8 +51,9 @@ tool description).
   answer is then the property the spec states, not one case the spec must generalize. One well-chosen
   question beats several. [pdd-voice](../pdd-voice/SKILL.md#questions-to-the-person) shows how such a question
   reads. Ask the person in the chat, or with your agent's question prompt when it has one. Record each
-  question, its options and the answer, or the assumption while nobody answers, in
-  `.pdd-kit/plans/<slug>/decisions.md`. Right after each answer, run `pdd-kit tool progress ref` and put
+  question, its options and the answer, or the assumption while nobody answers, under `## Decisions`
+  in `plans/<key>.md`. Start new plans with `Status: draft`. Mark only actual answers with `**Answer:**`.
+  Right after each answer, run `pdd-kit tool progress ref` and put
   the link it prints at the end of that answer, so the person can reopen the chat where they answered.
 - Decide everything else yourself, including which backend checks each unit and what is trusted. Name
   how a popular, long-maintained project handles the same case (only one you know well or checked;
@@ -64,6 +68,8 @@ Decide which module owns each responsibility and where callers will find it. For
 common practice for the language, framework and kind of application. Use the framework's starter or
 widely used projects as guides. For a migration, follow the target project's conventions wherever they
 exist. Create only the missing manifest, source modules and declarations the project needs to build.
+Mirror that target layout in `plans/` and `research/`, not the upstream layout. For migrations, maintain
+[a separate coverage map](../create-plan-artifact/references/layout.md#map-the-operations-before-writing).
 
 Prove a unit in place when its language has a backend whose tool accepts the code, because that proof is
 about the code that ships. Otherwise model it in TLA+ if it is a state machine or a protocol between several
@@ -83,7 +89,8 @@ construct the code uses (async code, a framework's types, a macro), read its sou
 version (`pdd-kit tool <backend> source` checks it out and prints where its tests and refusals live), then
 probe the construct with the installed tool in a copy of the project that has the code's dependencies. An
 error about an import or a crate it can't find is about the probe's setup, not the construct. Cite the
-test, the source line or the probe's error in the plan.
+test, the source line or the probe's error in the operation's research. Link to it from the plan.
+Build the pair as you work. Keep observations and proposed properties distinct from agreed behavior.
 
 ## 3. Write the spec, its SPOTs, and any model
 
@@ -119,6 +126,8 @@ often has the invariant or spec shape you need.
   so have them written from the intent by someone who hasn't read the spec draft, such as another model.
 - **Model.** When the backend checks a model, have it written from the code by someone who hasn't seen
   the property to prove, so it models what the code does rather than what everyone hopes it does.
+  For existing code, validate correspondence with real implementation traces. Record the abstraction,
+  assumptions and limits in research under the behavior's owner, not the tool.
 - **Each entrypoint as itself.** Each entrypoint in scope (a route handler, a command, a screen's
   component) is specified and proven as itself. Its contract states everything it does for its caller,
   and the proof covers its own body, async code included. A proven core it calls doesn't cover the code
@@ -126,7 +135,7 @@ often has the invariant or spec shape you need.
   of backend, by the engineer or an earlier plan, settles the tool and leaves this rule as it is. A
   method written there that would leave the entrypoint a wrapper (a thin shell over a proven core) is not
   behavior the engineer chose: plan the entrypoint itself, and say in the plan where it departs. When the
-  tool refuses one construct in the entrypoint, cite its error and plan a change to that construct alone.
+  tool refuses one construct in the entrypoint, link the research on its error and plan a change to that construct alone.
 - **Trusted pieces.** What the entrypoint calls outside verification (the database, the network, the
   framework, the browser, bindings, outside libraries) gets a contract the entrypoint's proof relies on,
   even one that says only "it returns" when the proof needs nothing more, so a reader sees it was
@@ -156,7 +165,7 @@ findings with evidence (command, exit code, output).
 
 [Choose review models](../pdd-kit-manual/SKILL.md#choose-review-models) from the current catalog, preferring
 the latest in each family unless the person requests otherwise. Start each reviewer as a sub-agent when
-your agent has them. Give it the plan folder, the formal files and the code, never your conclusions.
+your agent has them. Give it the relevant plan and research pages, the formal files and the code, never your conclusions.
 Without sub-agents, run each review in a separate session, of another agent when one is installed, or ask
 the person to start one. When you can't get two independent reviewers, say so: the plan is then not reviewed.
 Fix the findings and review again. The plan is approved when both approve in the same round with no
@@ -165,16 +174,18 @@ a review.
 
 ## 6. Write the plan
 
-Write it with `create-plan-artifact` at `.pdd-kit/plans/<slug>/plan.md`, or the path the person asked for,
-and put its intent review to the engineer. Show the module boundaries alongside the contracts so the
-engineer can review both together. Keep the plan folder up to date yourself:
+Use `create-plan-artifact` to finish one pair per caller-visible entrypoint. Show the engineer the module
+boundaries alongside the contracts in the intent review:
 
-- `plan.md`: link each contract to the actual source files and symbols in the target project.
-- `decisions.md`: a `Status:` line first, `draft` or `ready to prove`, then each question with its options and
-  the answer and its chat link, or the assumption the plan makes until someone answers.
-- `plan.assets/`: any picture the plan shows.
+- `plans/<key>.md`: link each contract to the actual source files and symbols in the target project.
+  State functional and security guarantees, with captioned inline diagrams and Gherkin. Keep the status,
+  choices, assumptions, review answers and chat links on this page.
+- `research/<key>.md`: connect evidence to each guarantee. Link directly to its `## Proof strategy` from
+  the plan. Put shared reasoning at the nearest common owner, not in another copy on each page.
+- `__plan__.md` and `__research__.md`: maintain paired indexes from both roots to every leaf.
+  [Validate navigation and coverage programmatically](../create-plan-artifact/references/layout.md#validate-and-report).
 
-Never store credentials or tokens in plan files. Set the status to `ready to prove` only after
+Never store credentials or tokens in plan files or research. Set the status to `ready to prove` only after
 `pdd-kit tool plan check` passes, both reviewers approved in the same round, and every invariant holds its
 formal spec or model and tests. An open question leaves the plan unapproved with its recorded assumption, and
 never blocks proving.
@@ -183,7 +194,7 @@ never blocks proving.
 
 Save the answer and its link as in step 1. `pdd-kit tool progress ref` makes the link but doesn't change
 the recorded step. Before starting or delegating more work, run `pdd-kit tool progress show --format json`.
-Compare the plan's step and `waitingOn` with `decisions.md` and the last answer, including when resuming.
+Compare the operation's step and `waitingOn` with its `## Decisions` and the last answer, including when resuming.
 Don't repeat an answered question or rewind a plan that's already proving.
 
 - **Change the intent:** keep the plan in draft. Record `plan.spec` when changing contracts, then check
@@ -193,9 +204,9 @@ Don't repeat an answered question or rewind a plan that's already proving.
 - **Matches my intent:** record the work that remains immediately. Use `plan.write` while pinning source links
   or updating the draft, `plan.check` for checks and `plan.review --try <round>` for another review.
   If the source isn't committed, follow [the link instructions](../create-plan-artifact/SKILL.md#how-to-write-one)
-  now, not after implementation. Run `pdd-kit tool plan check .pdd-kit/plans/<slug>/plan.md` on the final plan.
-  Once the readiness conditions above hold, start `decisions.md` with `Status: ready to prove` and run
-  `pdd-kit tool progress record <slug> plan.ready`. Record `approved` only when the person explicitly asks
+  now, not after implementation. Run `pdd-kit tool plan check plans/<key>.md` on the final plan.
+  Once the readiness conditions above hold, start the operation plan with `Status: ready to prove` and run
+  `pdd-kit tool progress record <key> plan.ready`. Record `approved` only when the person explicitly asks
   to prove this plan. Confirming intent alone isn't that request.
 
 Check each command's exit status. A refusal leaves the previous step on screen. Report the missing evidence,
@@ -205,6 +216,7 @@ Writing and intent review share a percentage. Check the label, not just the numb
 
 ## Report
 
+Include the [navigation and coverage counts](../create-plan-artifact/references/layout.md#validate-and-report).
 Say what was planned, the spec files, the check command and its result, both reviewers' verdicts, each
 open question with its assumption, and the assumed decisions, and end with that factual summary. Never
 say the code is verified or the plan approved unless the evidence above says so. Write the report, each

@@ -4,7 +4,7 @@ import { chatLink, chatPlaceHere, parseChatReference, placeTime } from "./chat-p
 import { coreReaders, findChatPlace, readerContext } from "./chat-find.ts";
 import { previewFound, previewSpans, previewOf, type Preview } from "./chat-preview.ts";
 import { planDecisions } from "./decisions.ts";
-import { changeProgress, declarePlans, isSlug, progressRoot, readProgress, RecordBusy, RecordUnreadable, type ProgressRecord, type StepClaim, type StepTarget } from "./progress-record.ts";
+import { changeProgress, declarePlans, isPlanKey, progressRoot, readProgress, RecordBusy, RecordUnreadable, type ProgressRecord, type StepClaim, type StepTarget } from "./progress-record.ts";
 import { withClaim } from "./record-steps.ts";
 import { isStep } from "./progress-rules.ts";
 import { focusPlan, layoutRows, progressChecklist, progressChecklistRows, progressLine, progressPercent, progressWaitingOn, terminalStyle, type BackendTitles, type ChecklistRow, type Openable } from "./render.ts";
@@ -33,10 +33,10 @@ export const progressRecordHelp: ToolHelp = {
     "The skills run it at each step; people read progress with pdd-kit tool progress show. It writes .pdd-kit/state/progress.json, which ignores itself in git, under a lock, and prints the new status line.",
     "A plan's steps: plan.intent, plan.backend, plan.spec, plan.check, plan.review, plan.write, plan.intent-review, plan.ready, approved, prove.implement, prove.attack, prove.repair, proved, blocked, failed, ship.build, ship.ci, ship.done. A backend's setup: setup.install, setup.connect, setup.ready. Inline work: quick.checking, quick.done.",
     "pdd-kit's gates record the steps their own result shows when they pass: pdd-kit tool plan check records plan.check, BACKEND trust (tlc for tla) proved, BACKEND trust-gate --check ship.done, and BACKEND ready setup.ready, each only where the step follows the plan's or setup's and its evidence holds. Repeating the gate does not record that step twice. Use progress show before recording a step yourself.",
-    "Some steps need evidence. plan.ready: the plan passes pdd-kit tool plan check and decisions.md starts with Status: ready to prove. approved: the plan is at plan.ready. proved: each of the plan's backends passed pdd-kit tool BACKEND trust (tlc for tla) on the files as they are now. ship.done: each backend's trust gate is current. setup.ready: pdd-kit tool BACKEND ready passed.",
+    "Some steps need evidence. plan.ready: the plan passes pdd-kit tool plan check and starts with Status: ready to prove. approved: the plan is at plan.ready. proved: each of the plan's backends passed pdd-kit tool BACKEND trust (tlc for tla) on the files as they are now. ship.done: each backend's trust gate is current. setup.ready: pdd-kit tool BACKEND ready passed.",
   ],
   arguments: [
-    { term: "<plan>", description: "The plan's slug: its folder under .pdd-kit/plans." },
+    { term: "<plan>", description: "The operation's case-sensitive path under plans/ without .md, such as billing/refund." },
     { term: "<step>", description: "The step the run reached." },
   ],
   options: [
@@ -48,12 +48,12 @@ export const progressRecordHelp: ToolHelp = {
     projectOption,
   ],
   exitCodes: exitCodes("Recorded; stdout is the new status line, then the step's chat mark."),
-  example: "pdd-kit tool progress record refunds plan.check",
-  expectedOutput: "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Checking the contracts · Next: reviewers check them\nChat mark: pk3c91e07a",
+  example: "pdd-kit tool progress record billing/refund plan.check",
+  expectedOutput: "⊢ PDD billing/refund ▓▓░░░░░░░░░░ 19% · Checking the contracts · Next: reviewers check them\nChat mark: pk3c91e07a",
 };
 
 export const progressRefHelp: ToolHelp = {
-  summary: "Prints a link to this moment in the chat, for a skill to put beside the person's answer in decisions.md.",
+  summary: "Prints a link to this moment in the chat, for a skill to put beside the person's answer under ## Decisions in the plan.",
   usage: "pdd-kit tool progress ref",
   details: [
     "Run it right after the person answers a question. The link names the agent's session from the shell's environment, the time, and a new marker. Every agent keeps a command's output as printed, so pdd-kit tool progress open finds the exact message later by that marker.",
@@ -69,11 +69,11 @@ export const progressPlansHelp: ToolHelp = {
   summary: "Records the plans a request needs, in the order they will be planned.",
   usage: "pdd-kit tool progress plans <plan>…",
   details: ["Plans it already has keep their place; new ones go after them, in the order given. The status line then says which plan of how many is moving."],
-  arguments: [{ term: "<plan>…", description: "Each plan's slug: its folder under .pdd-kit/plans." }],
+  arguments: [{ term: "<plan>…", description: "Each operation's case-sensitive path under plans/ without .md." }],
   options: [projectOption],
   exitCodes: exitCodes("Recorded; stdout is the status line."),
-  example: "pdd-kit tool progress plans refunds ledger payouts",
-  expectedOutput: "⊢ PDD refunds (1 of 3) ░░░░░░░░░░░░ 0% · Not started",
+  example: "pdd-kit tool progress plans billing/refund billing/charge",
+  expectedOutput: "⊢ PDD billing/refund (1 of 2) ░░░░░░░░░░░░ 0% · Not started",
 };
 
 const formats = ["line", "checklist", "json"] as const;
@@ -106,7 +106,7 @@ export const progressOpenHelp: ToolHelp = {
   summary: "Prints what a step or an answered question shows of its chat: the question and answer, or the steps, then the messages around it.",
   usage: "pdd-kit tool progress open <number|pdd-chat:…> [--expect <digest>] [--width <n>]",
   details: [
-    "The number is the one pdd-kit tool progress show --format checklist --links prints after chat or time only. A pdd-chat: link is one a skill wrote in decisions.md.",
+    "The number is the one pdd-kit tool progress show --format checklist --links prints after chat or time only. A pdd-chat: link is one a skill wrote under ## Decisions in a plan.",
     "It reads the agent's chat on this machine through the agent's public way to read it, and never changes it. When the chat can't be read, it says why, and how to reopen the session in its agent.",
     "In Codex, the output of a command you run with ! also goes to the model.",
   ],
@@ -263,9 +263,9 @@ async function plans(args: readonly string[], io: Io, titles: BackendTitles): Pr
     return 2;
   }
   const { words, options } = split(read.args, new Set());
-  const bad = words.find(word => !isSlug(word));
+  const bad = words.find(word => !isPlanKey(word));
   if (words.length === 0 || bad !== undefined) {
-    io.err(`${bad === undefined ? "Name the plans, in order" : `"${bad}" isn't a plan's slug: lowercase letters, digits and dashes`}: ${command} <plan>…\nRun ${command} --help for an example.\n`);
+    io.err(`${bad === undefined ? "Name the plans, in order" : `"${bad}" isn't an operation path: use the path under plans/ without .md`}: ${command} <plan>…\nRun ${command} --help for an example.\n`);
     return 2;
   }
   try {

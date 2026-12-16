@@ -12,6 +12,6 @@ method spotClarifying  returns (res : String)
     return Pure.spotClarifying
 
 method spotApproval  returns (res : String)
-  ensures ensures_1: (res = "Waiting for you: approve the plan to start proving (.pdd-kit/plans/refunds/plan.md)" : Prop)
+  ensures ensures_1: (res = "Waiting for you: approve the plan to start proving (plans/refunds.md)" : Prop)
   do
     return Pure.spotApproval

@@ -123,10 +123,11 @@ async function eachAtMost<T, R>(items: readonly T[], limit: number, work: (item:
 }
 
 const outsideState = [".", ":(exclude).pdd-kit"];
+const isPlanDocument = (path: string) => path.startsWith("plans/") && path.endsWith(".md");
 
 /**
- * One SHA-256 over every file of the project git doesn't ignore, by mode and content, leaving out .pdd-kit (plans and
- * state). Each file is named by its mode and git blob id: git's index gives them for a file git sees unchanged, and only
+ * One SHA-256 over every file of the project git doesn't ignore, by mode and content, leaving out .pdd-kit and Markdown
+ * plans. Each file is named by its mode and git blob id: git's index gives them for a file git sees unchanged, and only
  * the files git lists as modified or untracked are read (see blobIdOf), streamed, so the cost follows what changed and a
  * file whose content is the same gets the same id however its timestamps moved. Undefined when the project isn't a git
  * repository, or git's listing of it, or a file it lists, can't all be read, so no receipt can match files it didn't read.
@@ -138,8 +139,10 @@ export async function worktreeState(root: string, signal?: AbortSignal): Promise
     const changed = readNulList(await gitOutput(root, ["ls-files", "-z", "--modified", "--others", "--exclude-standard", "--", ...outsideState], signal));
     if (index.unread.length > 0 || changed.unread.length > 0) return undefined;
     const algorithm = index.records[0]?.object.length === 64 ? "sha256" : "sha1";
-    for (const entry of index.records) ids.set(`${entry.path}\0${entry.stage}`, `${entry.mode} ${entry.object}`);
-    const paths = [...new Set(changed.records)];
+    for (const entry of index.records) {
+      if (!isPlanDocument(entry.path)) ids.set(`${entry.path}\0${entry.stage}`, `${entry.mode} ${entry.object}`);
+    }
+    const paths = [...new Set(changed.records)].filter(path => !isPlanDocument(path));
     const blobs = await eachAtMost(paths, hashingAtOnce, path => blobIdOf(root, path, algorithm));
     paths.forEach((path, at) => ids.set(`${path}\u00000`, blobs[at]!));
   } catch (error) {
@@ -159,7 +162,7 @@ export async function worktreeState(root: string, signal?: AbortSignal): Promise
  */
 export async function inFingerprint(root: string, paths: readonly string[], signal?: AbortSignal): Promise<boolean> {
   if (paths.length === 0) return true;
-  if (paths.some(path => path === "" || path === ".pdd-kit" || path.startsWith(".pdd-kit/"))) return false;
+  if (paths.some(path => path === "" || path === ".pdd-kit" || path.startsWith(".pdd-kit/") || isPlanDocument(path))) return false;
   try {
     // Only whether each path is listed matters, so the listing is matched name for name, and a name it can't decode simply
     // matches none of them.

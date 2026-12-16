@@ -53,8 +53,8 @@ To change a skill, edit it in `apps/skills/core/`, then do steps 3 and 4.
 - **`description`:** a string of at most 1,024 characters: what the skill does and when to use it.
 - **Other fields:** only `license`, `compatibility` (a string of at most 500 characters), `metadata` (a map of strings) and `allowed-tools`. Every skill sets `license`: `MIT`, or the upstream license.
 - **Length:** `SKILL.md` stays under 500 lines. Move detail into `references/`, one level below the skill.
-- **Words every agent follows:** no tool, command syntax or markup that only one agent has. Write "ask the person", "start an independent reviewer as a sub-agent when your agent has them", or "record it in `decisions.md`". Every integration provides `ast_grep`, `pdd-kit tool …` and the `pldb` tools, so they are allowed. [`tests/support/skills.ts`](../../tests/support/skills.ts) lists the single-agent terms that fail the test.
-- **Plans** live in `.pdd-kit/plans/<slug>/`. Questions go to the person in the agent's chat.
+- **Words every agent follows:** no tool, command syntax or markup that only one agent has. Write "ask the person", "start an independent reviewer as a sub-agent when your agent has them", or "record it under Decisions in the entrypoint plan". Every integration provides `ast_grep`, `pdd-kit tool …` and the `pldb` tools, so they are allowed. [`tests/support/skills.ts`](../../tests/support/skills.ts) lists the single-agent terms that fail the test.
+- **Plans and research:** Follow the target project's modules under `plans/` and `research/`. Each entrypoint gets one [matching pair of pages](../../packages/core/docs/readable-plan.md#find-the-plan). Ask questions in the agent's chat and keep the answers in the plan.
 - **No version claims:** never say what a formal language or tool supports at a version, and never name a pinned version. Say how to check the installed tool: run it on a small probe, or read its source.
 - **Links:** a relative link reaches a file, and a named heading, inside `apps/skills/`. An agent gets only that folder.
 

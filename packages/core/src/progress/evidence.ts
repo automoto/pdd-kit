@@ -1,4 +1,4 @@
-import { join, posix } from "node:path";
+import { dirname, join, posix } from "node:path";
 
 import { containedFolder } from "../backends/contained-writes.ts";
 import { leanBase } from "../backends/lemmascript/lean-modules.ts";
@@ -7,46 +7,34 @@ import { gateBackends, trustGateFolderOf, trustGateState, type GateBackend } fro
 import { checkPlan } from "../plans/plan-check.ts";
 import { printedPath } from "../workflows/lib/printed-path.ts";
 import { shownPath } from "../workflows/lib/repository-paths.ts";
-import { planFormalLinks } from "../plans/plan-shape.ts";
+import { planFormalLinks, planStatus } from "../plans/plan-shape.ts";
 import { linkedFiles } from "../plans/plan-tests.ts";
 import { planVerdict } from "../plans/plan-verdict-rules.ts";
-import { readProjectFile, type PlanProgress, type ProgressRecord, type StepClaim } from "./progress-record.ts";
+import { planFile, readProjectFile, type PlanProgress, type ProgressRecord, type StepClaim } from "./progress-record.ts";
 import { crateBoundary, inFingerprint, readReceipt, stemOf, worktreeState } from "./receipts.ts";
 import { allCovered, checkedConfig, currentProof, evidenceNeeded, proofToolOf, receiptProblem, sourceCovers } from "./step-rules.ts";
-
-export const planFolder = (root: string, slug: string) => join(root, ".pdd-kit", "plans", slug);
 
 /** The text of the project's file `path`, read never through a link (see readProjectFile); undefined when it can't be. */
 const readText = (root: string, path: string) => readProjectFile(root, path).catch(() => undefined);
 
-const firstLine = (text: string) => text.replace(/\r\n?/g, "\n").split("\n").find(line => line.trim() !== "")?.trim();
-
-/** Why the plan isn't ready to prove: its check doesn't pass, or decisions.md doesn't say it is ready. */
 async function readyRefusal(root: string, slug: string, signal?: AbortSignal): Promise<string | undefined> {
-  const folder = planFolder(root, slug);
-  const planPath = join(folder, "plan.md");
+  const planPath = planFile(root, slug);
   const shown = shownPath(root, planPath);
   const plan = await readText(root, planPath);
   if (plan === undefined) return `there is no ${shown} to approve: write the plan with create-plan-artifact first`;
-  const check = await checkPlan(plan, signal, { tests: { repo: root, planDir: folder } });
+  const check = await checkPlan(plan, signal, { tests: { repo: root, planDir: dirname(planPath), planPath } });
   const verdict = planVerdict(check.misses.length, check.shape.length, check.unread.length, check.untested === undefined);
   if (verdict !== "passes") return `${shown} doesn't pass its check (${verdict === "fails" ? "it has problems to fix" : "some of it couldn't be read"}): run pdd-kit tool plan check ${shown}, fix what it names, then record plan.ready again`;
-  const decisions = await readText(root, join(folder, "decisions.md"));
-  const status = decisions === undefined ? undefined : firstLine(decisions);
-  if (!/^Status:\s*ready to prove\.?$/i.test(status ?? "")) return `${shownPath(root, join(folder, "decisions.md"))} doesn't start with "Status: ready to prove", which pdd-plan writes once both reviewers approve and the plan check passes`;
+  if (planStatus(plan) !== "ready to prove") return `${shown} doesn't start with "Status: ready to prove", which pdd-plan writes once both reviewers approve and the plan check passes`;
   return undefined;
 }
 
-/**
- * The files the plan proves: those its plan.md's formal specs link, resolved as plan check resolves them. Or why they
- * can't be known: plan.md can't be read, or the project's files can't be listed, or it links none.
- */
 async function provedFiles(root: string, slug: string, signal?: AbortSignal): Promise<{ files: string[] } | { refused: string }> {
-  const folder = planFolder(root, slug);
-  const shown = shownPath(root, join(folder, "plan.md"));
-  const plan = await readText(root, join(folder, "plan.md"));
+  const planPath = planFile(root, slug);
+  const shown = shownPath(root, planPath);
+  const plan = await readText(root, planPath);
   if (plan === undefined) return { refused: `pdd-kit can't read ${shown}, whose formal specs link the files the proof is of` };
-  const files = await linkedFiles(planFormalLinks(plan), { repo: root, planDir: folder }, signal);
+  const files = await linkedFiles(planFormalLinks(plan), { repo: root, planDir: dirname(planPath) }, signal);
   if (files === undefined) return { refused: `pdd-kit can't list the project's files to find the ones ${shown}'s formal specs link` };
   if ("missing" in files) return { refused: `a formal spec in ${shown} links a file pdd-kit can't find in the project: ${printedPath(files.missing)}` };
   if (files.length === 0) return { refused: `${shown}'s formal specs link no file of the project, so pdd-kit can't tell which files the proof ran on: link each file the plan proves` };

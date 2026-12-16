@@ -185,7 +185,9 @@ Start your coding agent in your project folder, then ask:
 Verify my codebase.
 ```
 
-Your agent loads PDD Kit, reads your code and tests, and asks you when it needs more context. For one small pure function it works inline. For larger code it writes a plan artifact in `.pdd-kit/plans/` for you to approve, installs the needed proof tool on first use, and proves the code.
+Your agent loads PDD Kit, reads your code and tests, and asks you when it needs more context. For one small pure function it works inline. For larger projects, it writes one plan and one research page per entrypoint, organized by module. It installs each proof tool on first use and proves the code after you approve the plan.
+
+Start at `plans/__plan__.md` for the guarantees or `research/__research__.md` for the evidence and proof strategies. See PDD Kit's own [plans](plans/__plan__.md) and [research](research/__research__.md) for an example.
 
 For [a new project or migration](docs/getting-started/demos.md#new-projects-and-migrations), you can review the module layout and contracts together. Your agent adds missing signatures where the code will ship and keeps existing function bodies. After plan approval, it finishes and proves the code in those same files.
 
@@ -248,7 +250,7 @@ flowchart LR
     revA --> gate{"Both approve<br/>in one round?"}
     revB --> gate
     gate -- "findings" --> spec
-    gate -- "yes" --> write["Write the plan<br/>.pdd-kit/plans/"]
+    gate -- "yes" --> write["Write the plan and research<br/>plans/ and research/"]
 ```
 
 </details>

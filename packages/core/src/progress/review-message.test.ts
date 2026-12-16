@@ -10,7 +10,7 @@ export function spotClarifying(): string {
 }
 
 // pdd_spot: Approval links to the plan being reviewed.
-//@ ensures \result === "Waiting for you: approve the plan to start proving (.pdd-kit/plans/refunds/plan.md)"
+//@ ensures \result === "Waiting for you: approve the plan to start proving (plans/refunds.md)"
 export function spotApproval(): string {
   return reviewMessage("plan.ready", "refunds");
 }
@@ -24,5 +24,5 @@ export function refuteWaiting(): string {
 
 test("only approval asks for action and names the plan", () => {
   assert.equal(spotClarifying(), "Clarifying your intent");
-  assert.equal(spotApproval(), "Waiting for you: approve the plan to start proving (.pdd-kit/plans/refunds/plan.md)");
+  assert.equal(spotApproval(), "Waiting for you: approve the plan to start proving (plans/refunds.md)");
 });

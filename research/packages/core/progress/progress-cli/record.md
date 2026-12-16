@@ -1,0 +1,44 @@
+# `pdd-kit tool progress record`: evidence and limits
+
+[Module](__research__.md) · [Plan](../../../../../plans/packages/core/progress/progress-cli/record.md) · [Invariants](../../../../../plans/packages/core/progress/progress-cli/record.md#invariants)
+
+[Current implementation](../../../../../packages/core/src/progress/progress-cli.ts) · [`runProgress` at the reference revision](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/progress-cli.ts#L349-L370)
+
+## Evidence
+
+The original plan singles out this case: ship.ci is a step.
+
+## Proof strategy
+
+Generate step sequences including skipped approval, repeated tries and changed source files. Compare the saved history and any refusal with the transition rules. A prior receipt cannot justify different inputs.
+
+Check the [quoted contracts](../../../../../plans/packages/core/progress/progress-cli/record.md#formal-spec) against their linked definitions. The contracts cover the named rules, not every caller or system dependency.
+
+**Trust boundary:** Supply a valid target, step and required evidence. Readiness does not authorize proving without the person’s approval.
+
+[PDD Kit scope and limits](../../../../verification-scope.md) · [PDD Kit: show where verification stands, in every agent's terminal](../verification-progress.md) · [PDD Kit terms](../../../../../plans/glossary.md)
+
+## Source revisions
+
+- [`runProgress`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/progress-cli.ts#L349-L370) in `packages/core/src/progress/progress-cli.ts`
+- [`isStep`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L66-L70) in `packages/core/src/progress/step-rules.ts`
+- [`transitionRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L77-L100) in `packages/core/src/progress/step-rules.ts`
+- [`tryRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L123-L132) in `packages/core/src/progress/step-rules.ts`
+- [`waitingOn`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L135-L144) in `packages/core/src/progress/step-rules.ts`
+- [`milestoneOf`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L147-L160) in `packages/core/src/progress/step-rules.ts`
+- [`finishesMilestone`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L163-L167) in `packages/core/src/progress/step-rules.ts`
+- [`planClaimRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L175-L196) in `packages/core/src/progress/step-rules.ts`
+- [`setupClaimRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L199-L206) in `packages/core/src/progress/step-rules.ts`
+- [`quickClaimRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L209-L216) in `packages/core/src/progress/step-rules.ts`
+- [`triesAfter`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L225-L232) in `packages/core/src/progress/step-rules.ts`
+- [`evidenceNeeded`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L239-L250) in `packages/core/src/progress/step-rules.ts`
+- [`receiptProblem`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L257-L266) in `packages/core/src/progress/step-rules.ts`
+- [`recordedWorktree`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L269-L274) in `packages/core/src/progress/step-rules.ts`
+- [`covers`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L281-L287) in `packages/core/src/progress/step-rules.ts`
+- [`gateStep`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L295-L307) in `packages/core/src/progress/step-rules.ts`
+- [`currentProof`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L310-L315) in `packages/core/src/progress/step-rules.ts`
+- [`allCovered`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L318-L330) in `packages/core/src/progress/step-rules.ts`
+- [`backendGate`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L340-L352) in `packages/core/src/progress/step-rules.ts`
+- [`planGate`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L355-L361) in `packages/core/src/progress/step-rules.ts`
+- [`sourceCovers`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/progress/step-rules.ts#L364-L378) in `packages/core/src/progress/step-rules.ts`
+- [`checkedConfig`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/progress/step-rules.ts#L381-L388) in `packages/core/src/progress/step-rules.ts`

@@ -1,10 +1,9 @@
 ---
 name: create-plan-artifact
 description: >
-  Write, revise or explain the readable plan that turns a formal spec into promises an engineer can approve, in
-  any backend. Use it whenever a plan is written, revised or corrected, or someone asks what a term like TCB
-  means, what a contract says, what a proof guarantees, or why something is
-  trusted.
+  Write, revise, migrate or validate modular specification plans and supporting research. Use it for readable
+  plans, paired research, reorganizing verification docs or explaining a contract, a proof's guarantees, a term
+  like TCB or why something is trusted, in any backend.
 license: MIT
 ---
 
@@ -50,61 +49,70 @@ and asks one question: "Is this what my code must do?" Every word of it, and all
    until approved; the hand-off says how many.
 9. **Write from the target modules.** Use the signatures and contracts `pdd-plan` put there, even for new
    functions. Leave implementation and proofs to `pdd-prove`. For a request for the readable plan alone,
-   change only the plan. Before the formal source exists, mark code `// proposed` and formal parts "Not written yet".
+   change only the documentation. Before the formal source exists, mark code `// proposed` and formal parts "Not written yet".
 
 ## The shape
 
-Every plan has this shape from its first draft on. Its only prose is the Summary and each entrypoint's
-Description, and its only code is the formal spec or model, inside the folds. Elsewhere an explanation goes into a title, a Gherkin line or
-the Glossary, and an assumption into the Trusted Computing Base. A plan calls SPOTs, the examples the checker
-proves from the spec alone, tests.
+Read [Plans and research by module](references/layout.md) before choosing paths. Start at `plans/__plan__.md`
+and `research/__research__.md`. Mirror the target project's modules, with indexes at every level. Write one pair
+per caller-visible entrypoint: `plans/<key>.md` for the promises, `research/<key>.md` for the evidence and
+proof strategy. Both pages link to each other, their own index and the shared material they use.
 
+An operation plan has this shape from its first draft. Call SPOTs tests. These examples follow from the spec alone.
+
+- `Status: draft` first. Only [the readiness checks](../pdd-plan/SKILL.md#6-write-the-plan) allow `Status: ready to prove`.
 - `# <Thing> Specification`, then an `Author(s) | Tags` table (the engineer whose intent it is; three to five tags).
-- `# Summary`: two bullets: what it does, and the entrypoints, each its heading's text, a colon and its Description.
-- `# Entrypoints`: a numbered heading per entrypoint of the real code, `## 1. …`, as its caller sees it, linked,
+- `# Summary`: two bullets: what it does, and the entrypoint, its heading's text, a colon and its Description.
+  Follow with navigation, including a direct link to `#proof-strategy` in research, scope, preconditions,
+  postconditions, observable effects and security boundaries. Put answers and open questions under `## Decisions`.
+- `# Entrypoints`: one heading, `## 1. …`, as the caller sees it, linked to the implementing source,
   then `- **Description:** <one sentence on what it does for its caller>`. Then `### Formal Spec` holds its own fold,
   "Formal spec": its whole contract, each promise's comment its invariant's sentence; `### Formal Model` holds "Formal
   model" for a TLA+ model. Then `### Invariants`, one fold each, titled with that sentence (200 characters at most):
-  its diagram, any kind that fits the rule, then `**Formal spec**` and `**Formal model**` as they apply,
+  its inline diagram and caption, then `**Formal spec**` and `**Formal model**` as they apply,
   then `**Tests**`. Each fold is a closed `<details>`, its title in `<summary>`. An open question about an
   invariant is one `Still open:` line in its fold.
-- **Tests**: every test of the unit, each SPOT and refuted claim in its tests files, is a Gherkin scenario under
+- **Tests**: cover each functional and security invariant with concrete examples. Include adversarial scenarios for
+  security guarantees. Across the unit's pages every test, SPOT and refuted claim has a Gherkin scenario under
   the invariant it checks, in its own `<details><summary>Scenario: <name></summary>`, tagged with its evidence and name: `@test @proved @spot_x` against a formal
   spec, `@test @checked @spot_x` against a model, `@test @refuted @refuted_x` for a test that states a wrong
   result, which the proof must show can't happen, `@planned` until its check runs. A formal group
   with no `@test` scenario quotes what the proofs assume.
-- **Formal groups**: `**Formal spec**` ("specs" for several entrypoints) opens with the entrypoint's full
+- **Formal groups**: `**Formal spec**` opens with the entrypoint's full
   signature and whole contract, then the helper contracts, spec functions and lemmas it relies on, each a link and
   its code, with this invariant's comment alone. `**Formal model**` holds the TLA+ model.
 - **Figures**: each diagram or image has a `**Caption:**` line right under it, in plain words, naming its colors.
-- `# Glossary`: one fold, `<details><summary>Glossary</summary>`: "Shared vocabulary for humans and agents.", `##` clusters of `**Term**:` entries, then
+- `# Glossary`: relative links to shared glossaries, one per line, or one local fold,
+  `<details><summary>Glossary</summary>`: "Shared vocabulary for humans and agents.", `##` clusters of `**Term**:` entries, then
   `## Relationships`, `## Flagged ambiguities` and `## Trusted Computing Base`, each assumption linking its contract.
 
 A part not written yet holds one line, "Not written yet", and a plan ready to prove has every part
-written. `pdd-kit tool plan check <plan.md>` checks the shape and, in the plan's repository, that every test has
-its scenario. A plan that fails it isn't ready to prove.
+written. `pdd-kit tool plan check plans/<key>.md` checks the plan's shape and scenarios against the unit's tests.
+A plan that fails this check isn't ready to prove. Check the documentation trees separately.
 
 ## How to write one
 
-1. Read rule 1's sources and what the engineer asked and decided.
-2. Fill [references/template.md](references/template.md) from them; [references/sections.md](references/sections.md) explains each part.
-3. Follow [references/writing.md](references/writing.md) and [pdd-voice](../pdd-voice/SKILL.md).
-4. For concurrent or shared state, read [references/concurrency.md](references/concurrency.md) first.
-5. Write `.pdd-kit/plans/<slug>/plan.md`, or the path the person asked for, with each link to code at a commit on
+1. Read rule 1's sources and what the engineer asked and decided. Inventory the operations and map their owners.
+2. For concurrent or shared state, read [references/concurrency.md](references/concurrency.md) first.
+3. Write the [research and module indexes](references/layout.md#write-the-pair). Separate observations from hypotheses and intent.
+4. Fill [the template](references/template.md) for each operation. Follow [sections](references/sections.md),
+   [writing](references/writing.md) and [pdd-voice](../pdd-voice/SKILL.md).
+5. Write `plans/<key>.md` with each link to code at a commit on
    the repository's host (GitHub, Azure DevOps `version=GC<sha>`, GitLab, Bitbucket). Reuse an existing commit
    only if it contains the exact lines. Otherwise link the local files and name the symbols in the draft.
-6. Run `pdd-kit tool plan check <plan.md>` before asking for intent review. If uncommitted lines prevent
+6. Run `pdd-kit tool plan check plans/<key>.md` before asking for intent review. If uncommitted lines prevent
    readiness, name the files and explain why. If the person wants only a draft or asked for no commits,
    keep local links. Otherwise, if you need permission for a local commit, ask once and offer to keep a draft
    instead. Respect a refusal. When authorized, commit only the reviewed changes. Leave unrelated changes
    alone, even if staged. Never invent a commit. Never push without permission. Keep it a draft until you can
    pin the links to the matching commit. After pinning, rerun the check.
-7. Read it as a newcomer, check the list below, and hand back its path with promises, open items, assumptions, and exclusions.
+7. Read the pair as a newcomer, check the list below, then [validate both trees and report the counts](references/layout.md#validate-and-report).
+   Hand back the paths with promises, open items, assumptions and exclusions.
 
 ## Revising a plan
 
-Update the plan in place and keep its decisions and promises. Content a member added, such as a
-diagram, stays where they put it, anywhere in the plan; a paragraph a member wrote keeps its words and gets a
+Update the pair together. For an older layout, [map the existing material before moving it](references/layout.md#migrate-without-losing-intent).
+Preserve each member's contributions with the relevant operation. A paragraph a member wrote keeps its words and gets a
 `**Note:**` label. When an answer settles an open question, its invariant's title states the chosen
 behavior and the "Still open" line leaves the plan. A plan in an older shape (`##` sections, `#### Invariant:`
 headings, "See tests" cards, test counts, five Summary bullets, no Descriptions or diagrams, descriptive paragraphs,
@@ -120,8 +128,8 @@ After writing or materially revising the plan, ask the intent review: "Does this
 meant?" (60 characters or less; cover behavior, conditions, scope and trust limits in the body) with
 these choices: **Matches my intent**, **Change the intent** (name the promise to change), **Explain or
 simplify** (another example or a diagram, with the same promises), **Review the formal spec**. Ask it in the
-chat, or with your agent's question prompt when it has one, and record the answer in the plan folder's
-`decisions.md`. After the answer, follow `pdd-plan`’s [progress handoff](../pdd-plan/SKILL.md#after-an-answer)
+chat, or with your agent's question prompt when it has one, and record the answer under `## Decisions` in the
+operation plan. After the answer, follow `pdd-plan`’s [progress handoff](../pdd-plan/SKILL.md#after-an-answer)
 before continuing. Saving a decision doesn't advance the bar. When nobody can answer,
 leave the review open and say so in the hand-off; the plan stays labelled not reviewed, and work goes on.
 "This makes sense" is comprehension, not confirmation. Once the engineer confirms, the plan is the
@@ -140,8 +148,8 @@ the plan's wording is wrong, offer a one-line fix, and edit the plan when asked.
 
 ## Check before handing it back
 
-1. Are the `#` sections present, in order: Summary, Entrypoints, Glossary, each entrypoint numbered?
-2. Is the Summary its two bullets, each entrypoint's entry its Description word for word?
+1. Do status, title and table precede Summary, Entrypoints and Glossary, with exactly one operation?
+2. Do the Summary bullets repeat the Description correctly, followed by navigation, scope and Decisions?
 3. Does the plan specify each entrypoint itself and say what remains unproven? Its own fold shows its
    linked full signature and whole contract, and each outside call is a trusted piece.
 4. Is each invariant a closed fold under its entrypoint's `### Invariants`, titled with one plain sentence, opening
@@ -149,13 +157,13 @@ the plan's wording is wrong, offer a one-line fix, and edit the plan when asked.
 5. Does every promise the engineer gave have an invariant: formally checked, tested, or trusted?
 6. Does each invariant have tests with real values, tagged with their evidence, and a formal group per check
    holding the entrypoint's whole contract and the spec it uses, every hypothesis kept?
-7. Is every test of the unit, each SPOT and refuted claim, a scenario tagged with its own name?
+7. Across the unit's pages, is every SPOT and refuted claim a scenario tagged with its own name?
 8. Does every claim keep its exact status, and every outcome link its source or read as "Still open"?
 9. Does a formal model appear exactly when an invariant is checked through a TLA+ model of its code?
 10. Does each trusted piece have its Trusted Computing Base entry, linking its contract, and a test per clause?
 11. Does each computer use test have its storyboard, each figure its caption, each tag an honest status, and
     each link to code its commit?
-12. Is the Glossary folded, in its format, defining test and each name a shown contract uses?
+12. Does the local or linked Glossary define test and each name a shown contract uses?
 13. Does every sentence keep to Simplified Technical English: one fact, active voice, at most 25 words,
     only words that carry meaning ([writing.md](references/writing.md#check-the-words) has the list)?
-14. Does `pdd-kit tool plan check` pass?
+14. Do the plan check, navigation and coverage checks pass? Does the research explain why each invariant matters and how to check it?

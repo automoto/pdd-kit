@@ -100,6 +100,9 @@ as a property of the model.
 
 The `\*` comment above each invariant or property that states one of the plan's invariants is that invariant's
 sentence, word for word, as the plan titles its fold, so the plan quotes the model in the plan's own words.
+Document guarantees by [the operations they describe](../create-plan-artifact/references/layout.md#write-the-pair),
+not under a tool name. If several operations use this model, explain its abstraction, assumptions, transitions,
+replay evidence and limits once in research at their nearest common owner.
 
 SPOTs pin small concrete behaviors: with two clients and one key, a write acknowledged to one is read by the other. Each
 is a TLC property in `<Module>Spots.tla` with its own small configuration, and its negation must give a counterexample.

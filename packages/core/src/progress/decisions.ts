@@ -1,9 +1,6 @@
-import { join } from "node:path";
-
 import { chatLinkSpans, chatPlacesIn, type ChatPlace } from "./chat-place.ts";
-import { readProjectFile } from "./progress-record.ts";
+import { isPlanKey, planFile, readProjectFile } from "./progress-record.ts";
 
-/** One answered question in a plan's decisions.md: its title, its text with the links taken out, and where it was answered. */
 export interface Decision { title: string; text: string; place?: ChatPlace }
 
 /** `text` with each link to the chat taken out. */
@@ -43,7 +40,7 @@ function listItems(markdown: string): string[] {
 }
 
 /**
- * The answered questions of a decisions.md, in order: each list item that gives an **Answer:** or links to the chat.
+ * The answered questions of a Decisions section, in order: each list item that gives an **Answer:** or links to the chat.
  * The title is the item's leading bold words, without their last full stop.
  */
 export function decisionsIn(markdown: string): Decision[] {
@@ -57,8 +54,20 @@ export function decisionsIn(markdown: string): Decision[] {
   });
 }
 
-/** The answered questions of plan `slug` in the project at `root`; none when it has no decisions.md. */
 export async function planDecisions(root: string, slug: string): Promise<Decision[]> {
-  const text = await readProjectFile(root, join(root, ".pdd-kit", "plans", slug, "decisions.md")).catch(() => undefined);
-  return text === undefined ? [] : decisionsIn(text);
+  if (!isPlanKey(slug)) return [];
+  const text = await readProjectFile(root, planFile(root, slug)).catch(() => undefined);
+  if (!text) return [];
+  const { planBlocks } = await import("../plans/contract-names.ts");
+  const answers: Decision[] = [];
+  let inDecisions = false;
+  for (const block of planBlocks(text.replace(/\r\n?/g, "\n"))) {
+    if (block.kind === "heading" && block.level <= 2) {
+      if (inDecisions || block.title === "Entrypoints") break;
+      inDecisions = block.level === 2 && block.title === "Decisions";
+    } else if (inDecisions && block.kind === "text" && !block.folded) {
+      answers.push(...decisionsIn(block.text));
+    }
+  }
+  return answers;
 }

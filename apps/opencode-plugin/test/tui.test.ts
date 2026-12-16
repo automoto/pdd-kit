@@ -150,7 +150,7 @@ test("what needs the person is in the theme's warning colour, a stopped run in i
   const cleanup = plugin.setup({ location: { directory: project.folder }, renderer: terminal(200), theme: openCode2Theme, keymap: { layer() {} }, ui: { slot: ({ append, render }: { append: string; render: () => unknown }) => { claims.set(append, render); return () => {}; } } } as never);
   t.after(cleanup);
   await eventually(() => views[1]!.line, { signal: t.signal });
-  assert.equal(claims.get("home.footer.status")!(), "muted: ⊢ PDD refunds ▓▓▓▓▓▓▓░░░░░ 56% · <warning>Waiting for you: approve the plan to start proving (.pdd-kit/plans/refunds/plan.md)</>");
+  assert.equal(claims.get("home.footer.status")!(), "muted: ⊢ PDD refunds ▓▓▓▓▓▓▓░░░░░ 56% · <warning>Waiting for you: approve the plan to start proving (plans/refunds.md)</>");
 
   project.record("blocked", "the spec needs a decision");
   await eventually(() => views[1]!.line?.tone === "stopped", { signal: t.signal });

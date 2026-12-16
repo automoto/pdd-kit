@@ -1,9 +1,8 @@
 # How the words read
 
 Part of the [create-plan-artifact](../SKILL.md) skill: how every sentence of a plan, and of an answer about a
-spec, reads. A plan has few sentences: the Summary's bullets, each heading and its Description, each invariant's title,
-each Gherkin line, each Glossary entry, and each `Still open:` line. Each one carries what a paragraph used to,
-so each one counts.
+spec, reads. State scope and decisions in the operation plan. Keep the evidence and reasoning in the linked
+research page. Each sentence should help the engineer judge the guarantee.
 
 ## The reader
 
@@ -213,7 +212,7 @@ one fix:
 | --- | --- |
 | A name with no Glossary entry | Add its entry, with a value. |
 | A title that needs a paragraph to make sense | Rewrite the title, or split the invariant. |
-| A paragraph anywhere outside the Summary | Move its fact into a title, a Gherkin line, a comment the formal source carries or the Glossary. |
+| An explanation in an invariant fold | State its guarantee in the title or a Gherkin line. Move definitions to the Glossary and reasoning to research. |
 | A thing named by its role ("the shared crate") | Its name or path, and a Glossary entry. |
 | A term of art or a process word | A plain word, or a Glossary entry. |
 | A sentence read twice | Split it: one fact, at most 25 words. |

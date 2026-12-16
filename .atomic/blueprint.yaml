@@ -23,7 +23,9 @@ knowledge:
       npm run sync:skill-copies
       node --import ./packages/core/test/support/hermetic.ts --test --test-force-exit packages/core/test/progress.test.ts tests/workflow-guidance.test.ts tests/skills.test.ts tests/plugins.test.ts
   - name: plan
-    contents: node bin/pdd-kit.mjs tool plan check .pdd-kit/plans/pdd-kit/plan.md
+    contents: |
+      node --test tests/modular-plans.test.ts
+      node bin/pdd-kit.mjs tool plan check plans/packages/core/progress/view/progress-panel.md
   - name: lemmascript
     contents: |
       pdd-kit tool lemmascript install

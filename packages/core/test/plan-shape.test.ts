@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { palSource } from "../src/backends/pulse-c/sources.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { checkPlan, planCheckMessage, planFails } from "../src/plans/plan-check.ts";
-import { planTestProblems } from "../src/plans/plan-tests.ts";
+import { inPlanTree, planTestProblems } from "../src/plans/plan-tests.ts";
 import { planShapeMessage, planShapeProblems, planTests, shapeProblemKinds, type ShapeProblem } from "../src/plans/plan-shape.ts";
 import { withToolSource } from "./support/tool-source.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
@@ -361,6 +361,118 @@ test("a plan in create-plan-artifact's shape passes both checks", { skip: needsN
   assert.equal(planFails(check), false, planCheckMessage(check));
 });
 
+const operation = (change: Partial<typeof parts> = {}) => `Status: draft\n\n${plan(change)}`
+  .replace("# Entrypoints", "## Decisions\n\n- **Due date.** **Answer:** Allow renewal on the due day.\n\n# Entrypoints");
+
+test("an operation can use its module's and its parent's glossaries without losing the checks on terms and trust", { skip: needsNativeAddon }, async t => {
+  const repo = await loanRepository({
+    "plans/glossary.md": `# Glossary\n\n${glossaryCard}`,
+    "plans/Loans/terms.md": `# Glossary\n\n${parts.glossary}`,
+  });
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  const planDir = join(repo, "plans", "Loans");
+  const tests = { repo, planDir, planPath: join(planDir, "renew.md") };
+  const page = operation({ glossary: "[Glossary](terms.md)\n[Glossary](../glossary.md)" });
+  const check = (text: string) => checkPlan(text, undefined, { tests });
+  const result = await check(page);
+  assert.equal(planFails(result), false, planCheckMessage(result));
+  assert.deepEqual((await check(page.replace("[Glossary](terms.md)\n", ""))).misses.map(miss => miss.name), ["renew_post"]);
+  await writeFile(join(planDir, "terms.md"), `# Glossary\n\n${parts.glossary.replace(commit, "main")}`);
+  assert.ok((await check(page)).shape.some(({ problem }) => problem === "link-ref"));
+  assert.equal(planFails(await check(operation())), false);
+  assert.equal(planFails(await check(operation().replace("Status: draft", "Status: unknown"))), true);
+  const another = operation().replace("# Glossary", "## 2. Other\n\n# Glossary");
+  assert.ok((await check(another)).shape.some(({ problem }) => problem === "operation"));
+  assert.ok((await check(operation().replace("## Decisions", ""))).shape.some(({ problem }) => problem === "operation"));
+});
+
+test("quoted headings in the plan and shared definitions do not start a glossary", { skip: needsNativeAddon }, async t => {
+  const repo = await loanRepository({ "plans/glossary.md": `# Glossary\n\n${parts.glossary}` });
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  const planDir = join(repo, "plans");
+  const tests = { repo, planDir, planPath: join(planDir, "renew.md") };
+  const glossary = "[Glossary](glossary.md)";
+  const example = "# Glossary\n[Glossary](missing.md)";
+  for (const quoted of ["# Glossary", example]) {
+    const summary = `${parts.summary}\n\n\`\`\`wireframe\n${quoted}\n\`\`\`\n\n**Caption:** An example heading.`;
+    const result = await checkPlan(operation({ summary, glossary }), undefined, { tests });
+    assert.equal(planFails(result), false, planCheckMessage(result));
+  }
+  for (const quoted of [`~~~~markdown\n${example}\n~~~~`, fold("Example", example)]) {
+    await writeFile(join(planDir, "glossary.md"), `${quoted}\n\n# Glossary\n\n${parts.glossary}`);
+    const result = await checkPlan(operation({ glossary }), undefined, { tests });
+    assert.equal(planFails(result), false, planCheckMessage(result));
+  }
+});
+
+test("a relative plan path outside the named repository is not one of its operations", () => {
+  assert.equal(inPlanTree({ repo: join(repoRoot, "packages"), planPath: "plans/renew.md" }), false);
+});
+
+test("a shared glossary cannot come from outside plans or through a link", { skip: needsNativeAddon }, async t => {
+  const repo = await loanRepository({ "outside.md": `# Glossary\n\n${parts.glossary}` });
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  const planDir = join(repo, "plans");
+  await mkdir(planDir);
+  const tests = { repo, planDir, planPath: join(planDir, "renew.md") };
+  const paths = ["../outside.md", "missing.md", "%2e%2e/outside.md"];
+  if (process.platform !== "win32") {
+    await symlink(join(repo, "outside.md"), join(planDir, "terms.md"));
+    paths.push("terms.md");
+  }
+  for (const path of paths) {
+    const result = await checkPlan(operation({ glossary: `[Glossary](${path})` }), undefined, { tests });
+    assert.ok(result.shape.some(({ problem }) => problem === "glossary-link"), path);
+    assert.ok(planCheckMessage(result).includes(path));
+  }
+});
+
+test("a shared test file needs one scenario per test across the operations, not a copy in every page", { skip: needsNativeAddon }, async t => {
+  const renew = operation({ spec: spec(formalSpec(), proved.replace(/\n@test @proved @spot_overdue_refused[^]*/, "\n```")) });
+  const refuse = operation({ spec: spec(formalSpec(), proved.replace(/@test @proved @spot_renew[^]*?@spot_overdue_refused/, "@test @proved @spot_overdue_refused")) })
+    .replaceAll("renew_loan", "refuse_loan");
+  const repo = await loanRepository({ "plans/Loans/renew.md": renew, "plans/Overdue/refuse.md": refuse });
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  const planDir = join(repo, "plans", "Loans");
+  const tests = { repo, planDir, planPath: join(planDir, "renew.md") };
+  const check = () => checkPlan(renew, undefined, { tests });
+  const result = await check();
+  assert.equal(planFails(result), false, planCheckMessage(result));
+  await writeFile(join(planDir, "notes.md"), "# Notes\n\n@test @proved @spot_overdue_refused\n");
+  await writeFile(join(repo, "plans/Overdue/refuse.md"), refuse.replaceAll("loans.rs", "books.rs").replaceAll("RenewQueue.tla", "BookQueue.tla"));
+  assert.deepEqual((await check()).shape, [
+    { at: "plan", problem: "test-missing", found: "spot_overdue_refused", expected: "tests/loans.rs:5" },
+  ]);
+});
+
+test("an operation's uniquely named test identifies its tests file even when another file repeats a test name", { skip: needsNativeAddon }, async t => {
+  const repo = await loanRepository({
+    "tests/holds.rs": "verus! {\nproof fn spot_overdue_refused() {}\nproof fn spot_hold_expires() {}\n}\n",
+    "tests/loans.rs": "verus! {\nproof fn spot_renew_on_day_3() {}\nproof fn spot_overdue_refused() {}\nproof fn spot_renew_twice() {}\n}\n",
+  });
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  const planDir = join(repo, "plans", "Loans");
+  const tests = { repo, planDir, planPath: join(planDir, "renew.md") };
+  const result = await checkPlan(operation(), undefined, { tests });
+  assert.deepEqual(result.shape, [
+    { at: "plan", problem: "test-missing", found: "spot_renew_twice", expected: "tests/loans.rs:4" },
+  ]);
+});
+
+test("an operation's named model property identifies the module that owns a repeated SPOT name", { skip: needsNativeAddon }, async t => {
+  const repo = await loanRepository({
+    "models/RenewCases.tla": "RefutedAppliedTwice == FALSE\nSpotSpecAcceptsGood == TRUE\n",
+    "models/HoldCases.tla": "SpotSpecAcceptsGood == TRUE\nSpotHoldExpires == TRUE\n",
+  });
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  const planDir = join(repo, "plans", "Loans");
+  const tests = { repo, planDir, planPath: join(planDir, "renew.md") };
+  const refuted = disclosure("@test @refuted @RefutedAppliedTwice\nScenario: a renewal is applied twice\n  Given renewal r-1\n  When  it is applied twice\n  Then  TLC rejects the trace");
+  const model = parts.model.replace("@AppliedOnce", "@SpotSpecAcceptsGood").replace("**Tests**", `**Tests**\n\n${refuted}`);
+  const result = await checkPlan(operation({ model }), undefined, { tests });
+  assert.equal(planFails(result), false, planCheckMessage(result));
+});
+
 test("a draft, a proposed entrypoint, an open question, a stub still to prove and a contract on two entrypoints all pass", { skip: needsNativeAddon }, async () => {
   assert.deepEqual(await problems(plan({ spec: fold(titles.spec, "Not written yet.") })), []);
   const proposed = entrypoint.replace(/ {4}requires[^]*```$/, "```").replace("```rust\n", "```rust\n// proposed\n");
@@ -686,10 +798,12 @@ test("a plan written from create-plan-artifact's template passes plan check", { 
     ["# <Plan title>", "# Loan Renewal Specification"],
     ["| <author>   | `<tag>`, `<tag>`, …     |", "| ana        | `loans`, `renewal`      |"],
     ["<one line: what the code does for its callers, in their words>", "a member renews a loan, which moves its due date."],
-    ["  - <each entrypoint exactly as its `##` heading writes it after the number, `→` and function included, links as code spans>: <its description, word for word as its **Description:** says it>", [
-      "  - `POST /loans/{id}/renew` → `renew_loan`: The loan page asks to renew a loan.",
-      "  - `GET /loans/{id}` → `loan_status`: The loan page shows a loan and its due day.",
-    ].join("\n")],
+    ["  - <entrypoint exactly as the heading writes it, links as code spans>: <its description, word for word>", "  - `POST /loans/{id}/renew` → `renew_loan`: The loan page asks to renew a loan."],
+    ["<relative path to research>", "../../research/loans/renew.md"],
+    ["<Scope, preconditions, postconditions, observable effects and security boundaries. Link shared evidence and definitions.>", "Only the borrower can renew a loan. An overdue loan keeps its due date."],
+    ["<Question>", "When is a loan overdue?"],
+    ["<Options and consequences.>", "Allow renewal on the due day or end renewals a day earlier."],
+    ["<Choice and chat link.>", "Allow renewal on the due day."],
     ["## 1. `<entrypoint as its caller sees it>` → [`<function>`](<permalink to the function's lines at its commit>)", `## 1. \`POST /loans/{id}/renew\` → [\`renew_loan\`](${at("src/loans.rs")}#L12-L40)`],
     ["- **Description:** <one sentence, ending with a period: what this entrypoint does for its caller, in their words>", "- **Description:** The loan page asks to renew a loan."],
     ["[`<file>:<a>-<b>`](<permalink to the lines at their commit>)\n\n```<language>\n<signature>\n    // <an invariant of this entrypoint, word for word>\n    <clause>\n    // <another invariant of this entrypoint, word for word>\n    <clause>\n```", `${link("src/loans.rs", "12-20")}\n\n${entrypoint}`],
@@ -728,11 +842,6 @@ test("a plan written from create-plan-artifact's template passes plan check", { 
       ].join("\n")),
       parts.unit,
     ].join("\n\n")],
-    ["## 2. `<next entrypoint>` → [`<function>`](<permalink to the function's lines at its commit>)", `## 2. \`GET /loans/{id}\` → [\`loan_status\`](${at("src/loans.rs")}#L50-L60)`],
-    ["- **Description:** <its one sentence>", "- **Description:** The loan page shows a loan and its due day."],
-    ["<its subsections and folds, the same shape>", `### Invariants\n\n${fold("The loan page shows the due day the loan has", sketch("The page asks for loan l-1 and shows due on day 24."), "**Tests**", [
-      "```gherkin", "@unit @planned", "Scenario: a loan due on day 24 shows day 24", "  Given loan l-1 is due on day 24", "  When  the loan page asks for l-1", "  Then  it shows due on day 24", "```",
-    ].join("\n"))}`],
     ["## <Term cluster>\n\n**<Term>**:\n<One or two sentences on what it IS, using other glossary terms in **bold**, at the level of the domain.>\n_Avoid_: <other words for the same thing>", [
       "## Loans", "", "**Loan**:", "One book lent to one **member**, due on a day such as day 24.", "_Avoid_: borrowing, checkout", "",
       "**`renew_post`**:", "The result of a **renewal**: a loan due on day 10 and renewed on day 3 is due on day 24.",
