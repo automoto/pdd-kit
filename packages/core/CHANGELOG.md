@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.0.8] - 2026-12-17
+
+### Added
+
+- `pdd-kit tool lean install` installs Lean and Lake for new native Lean projects. It checks release archives against pinned checksums and leaves LemmaScript's Lean toolchain unchanged. ([#690](https://github.com/githubnext/pdd-kit/pull/690))
+
+### Changed
+
+- For native `.lean` files, `pdd-kit tool backend` now points you to Lean and Lake instead of suggesting tests alone. The command doesn't run a proof. ([#690](https://github.com/githubnext/pdd-kit/pull/690))
+- TLA+ checks and trace replay now find models beside their source. Use `pdd-kit tool tla knowledge` with the model's `.tla` path to refresh your CI commands. Existing projects can keep their current paths. ([#690](https://github.com/githubnext/pdd-kit/pull/690))
+
 ## [0.0.7] - 2026-12-16
 
 ### Breaking Changes

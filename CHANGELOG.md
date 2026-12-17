@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.0.8] - 2026-12-17
+
+PDD Kit 0.0.8 lets you start a verified project in Lean and keeps executable models beside the code they describe.
+
+- **Start in Lean.** New projects and migrations from scratch default to Lean when neither you nor the destination specifies a language. `pdd-kit tool lean install` installs Lean and Lake without changing the toolchain LemmaScript uses for TypeScript. ([#690](https://github.com/githubnext/pdd-kit/pull/690))
+- **Keep models with their code.** TLA+ checks and trace replay now find `.model/` folders beside the source. Existing projects can keep their previous layout. ([#690](https://github.com/githubnext/pdd-kit/pull/690))
+- **Review plans directly.** Intent questions include the paths to the plan and its research, even after revisions. ([#691](https://github.com/githubnext/pdd-kit/pull/691))
+- **Agent compatibility.** The Atomic extension targets Atomic 0.12.11. The Pi extension tests now use Pi 1.10.0 with the patched `semver` 7.8.6 development dependency. ([#690](https://github.com/githubnext/pdd-kit/pull/690), [#687](https://github.com/githubnext/pdd-kit/pull/687))
+- **Dependency updates.** Structural search uses `ast-grep-core` 0.51.4, and the OpenCode plugin uses `js-yaml` 5.6.0. ([#686](https://github.com/githubnext/pdd-kit/pull/686), [#687](https://github.com/githubnext/pdd-kit/pull/687))
+
 ## [0.0.7] - 2026-12-16
 
 PDD Kit 0.0.7 puts each operation’s guarantees and supporting research side by side in your project’s module hierarchy.

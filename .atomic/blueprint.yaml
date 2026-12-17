@@ -22,6 +22,11 @@ knowledge:
     contents: |
       npm run sync:skill-copies
       node --import ./packages/core/test/support/hermetic.ts --test --test-force-exit packages/core/test/progress.test.ts tests/workflow-guidance.test.ts tests/skills.test.ts tests/plugins.test.ts
+  - name: dependencies
+    contents: |
+      npm ls semver --all
+      After changing the Pi semver override, npm update semver --ignore-scripts --no-audit --no-fund refreshes the nested lock entry that npm install alone can retain.
+      cd packages/natives && cargo test --workspace --locked
   - name: atomic
     contents: node --import ./packages/core/test/support/hermetic.ts --test --test-force-exit apps/atomic-extension/test/extension.test.ts
   - name: tla

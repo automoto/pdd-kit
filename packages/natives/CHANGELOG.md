@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.0.8] - 2026-12-17
+
+### Changed
+
+- Structural code search now uses `ast-grep-core` 0.51.4. ([#686](https://github.com/githubnext/pdd-kit/pull/686))
+
 ## [0.0.1] - 2026-12-13
 
 ### Fixed

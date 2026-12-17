@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.0.8] - 2026-12-17
+
+### Changed
+
+- New projects and migrations from scratch default to Lean when neither you nor the destination specifies a language. New Lean libraries use a root module beside its module directory, not a copy of the upstream workspace. Existing targets keep their language and layout. ([#690](https://github.com/githubnext/pdd-kit/pull/690))
+- Intent review questions now show where to read the plan and its supporting research, including after revisions. ([#691](https://github.com/githubnext/pdd-kit/pull/691))
+- Agents now put TLA+ files and replay tests beside the code they describe, for example `src/queue/Lease.model/` next to `src/queue/lease.ts`. Shared protocols get one model at their nearest common source owner. ([#690](https://github.com/githubnext/pdd-kit/pull/690))
+
 ## [0.0.7] - 2026-12-16
 
 ### Breaking Changes

@@ -14,7 +14,7 @@ name = "pdd_kit_natives"
 
 [dependencies]
 pdd-kit-natives-kernel = { path = "kernel" }
-ast-grep-core = "=0.51.3"
+ast-grep-core = "=0.51.4"
 cap-fs-ext = "=4.0.3"
 cap-std = "=4.0.3"
 tree-sitter-language = "0.1.9"
