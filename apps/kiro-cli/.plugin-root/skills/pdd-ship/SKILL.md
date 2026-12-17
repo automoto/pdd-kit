@@ -98,6 +98,10 @@ infrastructure or deploy to a substitute target, and verify the deployed result 
 
 Write it as [pdd-voice](../pdd-voice/SKILL.md) says, in [words a newcomer to the project follows](../pdd-voice/SKILL.md#words-from-inside-the-tools).
 
+Lead with the release outcome. [Show the system](../pdd-voice/SKILL.md#show-the-system) as built, from
+user action through the shipped entrypoint to the visible result. Label unchecked boundaries. Distinguish
+measured performance and accessibility results from proposed targets and untested platforms.
+
 - **Scope and evidence:** each command run, its directory, exit code and key output line.
 - **Build and CI wiring:** how the release artifact calls the verified code, what CI installs, and which step gates the proof.
 - **Usage:** the run command or the library import and call, even when the request didn't ask: shipping

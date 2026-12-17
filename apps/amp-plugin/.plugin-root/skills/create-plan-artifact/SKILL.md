@@ -1,8 +1,8 @@
 ---
 name: create-plan-artifact
 description: >
-  Write, revise, migrate or validate modular specification plans and supporting research. Use it for readable
-  plans, paired research, reorganizing verification docs or explaining a contract, a proof's guarantees, a term
+  Write, revise, migrate or validate modular specification plans and supporting research. Use for system
+  diagrams, guided intent reviews, reorganizing docs or explaining a contract, a proof's guarantees, a term
   like TCB or why something is trusted, in any backend.
 license: MIT
 ---
@@ -58,13 +58,18 @@ and `research/__research__.md`. Mirror the target project's modules, with indexe
 per caller-visible entrypoint: `plans/<key>.md` for the promises, `research/<key>.md` for the evidence and
 proof strategy. Both pages link to each other, their own index and the shared material they use.
 
+[Show the system](../pdd-voice/SKILL.md#show-the-system) before the details. For a new project or port,
+include the [architecture proposal](../pdd-plan/references/architecture.md) even for a plan-only request.
+Keep options and their sources in research. Put the intended behavior in the plan.
+
 An operation plan has this shape from its first draft. Call SPOTs tests. These examples follow from the spec alone.
 
 - `Status: draft` first. Only [the readiness checks](../pdd-plan/SKILL.md#6-write-the-plan) allow `Status: ready to prove`.
 - `# <Thing> Specification`, then an `Author(s) | Tags` table (the engineer whose intent it is; three to five tags).
 - `# Summary`: two bullets: what it does, and the entrypoint, its heading's text, a colon and its Description.
-  Follow with navigation, including a direct link to `#proof-strategy` in research, scope, preconditions,
-  postconditions, observable effects and security boundaries. Put answers and open questions under `## Decisions`.
+  Follow with navigation, including a direct link to `#proof-strategy` in research. Add a small system diagram
+  and caption showing where this operation fits. State scope, preconditions, postconditions, observable effects
+  and security boundaries. Put answers and open questions under `## Decisions`.
 - `# Entrypoints`: one heading, `## 1. …`, as the caller sees it, linked to the implementing source,
   then `- **Description:** <one sentence on what it does for its caller>`. Then `### Formal Spec` holds its own fold,
   "Formal spec": its whole contract, each promise's comment its invariant's sentence; `### Formal Model` holds "Formal
@@ -124,19 +129,29 @@ engineer sees it before it is final.
 
 ## Review the plan with the engineer
 
-After writing or materially revising a plan, ask whether it matches the engineer's intent. Include the
-actual repository-relative paths to the plan and research **in the question itself**, before the choices.
-Preserve the exact file names and casing. Where links work, use the paths as the clickable text.
-The question may open without the previous message. For example:
+For unresolved intent, [illustrate each useful variant](../pdd-voice/SKILL.md#questions-to-the-person)
+with the same example. After writing or materially revising the plan, confirm the selected behavior.
+Don't reopen settled choices. On re-review lead with what changed.
 
-> Does this plan match what you meant?
+Give a short walkthrough **in the question itself** before the choices. The person should be able to
+answer without opening a file. Keep the title under 60 characters. Show one small diagram, the normal
+result, the important exception and any assumption that changes the answer. Use the caption to explain
+what the choice means instead of reading the diagram back. For example:
+
+> Does this refund rule match what you meant?
+>
+> `$10 left → refund $10 → $0 left`
+>
+> `$10 left → request $12 → refuse → $10 left`
+>
+> A request over the balance fails in full. We assume the stored balance is correct.
+>
 > Plan: `plans/Refunds/Limit/issue_refund.md`
-> Research: `research/Refunds/Limit/issue_refund.md`
-> Refunds above the remaining balance fail without changing the charge. The proof assumes the stored balance is correct.
 
-Keep the title under 60 characters. Put paths, behavior, conditions, scope and trust limits in the body.
-If there's only one question field, include them there. For a group of operations, name the scope and
-link the nearest shared `__plan__.md` and `__research__.md` indexes. Repeat the paths on each re-review.
+Include only the actual repository-relative plan path. Preserve casing and use the path as link text
+where supported. For a group, name the operations and link the nearest shared `__plan__.md` index.
+In a single-field prompt put everything in that field. Repeat the plan path on each re-review.
+Omit the research path from the question. The plan still links to its evidence and proof strategy.
 
 Offer **Matches my intent**, **Change the intent** (name the promise to change), **Explain or simplify**
 (another example or a diagram, with the same promises), and **Review the formal spec**. Use the agent's
@@ -152,15 +167,15 @@ the plan as confirmed.
 When someone asks what a term means, what a contract guarantees, or why something is trusted, the first sentence
 answers the question they asked, in terms of their code: the clause, call or value it is about and what it means
 ("`now_ms` isn't checked by the proofs: Verus assumes its promise `now >= previous` without checking the body").
-Then say what the checker proved, what is not proven yet, what is only tested, what the proofs assume without
-checking, and what breaks if that assumption is wrong, each with an example. Contrast the spec with what the shipped
+Show where that rule acts in the system with a compact diagram. Use one example to distinguish what the
+checker proved, what is only tested, what remains open and what depends on an assumption. Contrast the spec with what the shipped
 code does (machine types, overflow, errors), say whether you ran a check, and link the lines. When the answer shows
 the plan's wording is wrong, offer a one-line fix, and edit the plan when asked.
 
 ## Check before handing it back
 
 1. Do status, title and table precede Summary, Entrypoints and Glossary, with exactly one operation?
-2. Do the Summary bullets repeat the Description correctly, followed by navigation, scope and Decisions?
+2. Do the Summary bullets repeat the Description correctly, followed by navigation, the system view, scope and Decisions?
 3. Does the plan specify each entrypoint itself and say what remains unproven? Its own fold shows its
    linked full signature and whole contract, and each outside call is a trusted piece.
 4. Is each invariant a closed fold under its entrypoint's `### Invariants`, titled with one plain sentence, opening

@@ -27,6 +27,10 @@ Status: draft
 
 [Plan](__plan__.md) · [Research](<relative path to research>) · [Proof strategy](<relative path to research>#proof-strategy)
 
+<a compact system diagram: caller, entrypoint, decision, effects and visible outcomes>
+
+**Caption:** <what this path guarantees and where the guarantee stops>
+
 <Scope, preconditions, postconditions, observable effects and security boundaries. Link shared evidence and definitions.>
 
 ## Decisions

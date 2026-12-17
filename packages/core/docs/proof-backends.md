@@ -86,7 +86,11 @@ Every backend has `mutate`, `differential`, and `spec-quality` (see [Spec qualit
 
 ## What PDD Kit adds to your repository
 
-In-place backends keep contracts, invariants, and proof hints on your own functions, in your own files. Keep each TLA+ model beside the code it describes. For example, put `src/queue/Lease.model/` next to `src/queue/lease.ts`. For shared behavior, use the nearest common source owner. PDD Kit adds these files:
+In-place backends keep contracts, invariants, and proof hints on your own functions, in your own files. Keep each TLA+ model beside the code it describes. For example, put `src/queue/Lease.model/` next to `src/queue/lease.ts`. For shared behavior, use the nearest common source owner.
+
+A standalone specification belongs in the source tree, even if nothing calls it yet. Name it for the behavior it describes. For example, a ticketing service can define a seat hold in `src/tickets/SeatHold.model/SeatHold.tla`. A check of that model doesn't establish how a future service behaves.
+
+PDD Kit adds these files:
 
 | Backend | Spec module (one for each crate or project) | SPOTs | Other files |
 | --- | --- | --- | --- |

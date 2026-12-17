@@ -41,6 +41,10 @@ Record only missing steps, in order. On a refusal, stop the sequence. Read the e
 prerequisite before retrying. If an answered review is still active, follow [the planning handoff](../pdd-plan/SKILL.md#after-an-answer).
 Don't use `blocked` during planning. It records a result only after proving starts.
 
+[Show the system](../pdd-voice/SKILL.md#show-the-system) as approved. Trace the public call through the
+real implementation, including refusals and the boundary where each effect happens. Keep proposed
+features out of the proof unless the approved contract includes them.
+
 Read `plans/<key>.md`, including its first-line status, `## Decisions` and linked Glossary. Follow the
 proof strategy in `research/<key>.md` and its shared evidence. Prove the actual linked formal files.
 A status other than `ready to prove` means the plan wasn't approved: say so in the report,
@@ -55,7 +59,11 @@ your best judgment where it records none, and list every judgment call and assum
 
 ## 2. Implement and prove
 
-Work in the same modules the plan links. Implement only the missing bodies. Prove existing implementations
+Work in the same modules the plan links. Reuse each [standalone specification](../pdd-plan/SKILL.md#standalone-specifications)
+by name, not a second definition. If only a property of the spec is in scope, prove that property without
+inventing a host application or claiming anything about an implementation.
+
+For implementation work, implement only the missing bodies. Prove existing implementations
 in place. Write the proofs and remove all planning stubs and their temporary markers. Keep the contracts
 and SPOTs exactly as approved. Never copy the code into a separate folder such as `verified/`.
 
@@ -131,6 +139,10 @@ the verified code.
 
 Keep proof results and counterexamples in the affected operation's research. Refresh the plan's evidence tags
 without changing intent. If documentation changed, [validate both trees](../create-plan-artifact/references/layout.md#validate-and-report).
+
+After the verdict, give the updated system diagram and its most important limit. Compare actual
+coverage with the [proposed proof scope](../pdd-plan/references/architecture.md#minimize-what-must-be-trusted).
+Name the remaining assumptions. Keep performance and accessibility observations separate from proof results.
 
 Lead with the outcome: **pass** (each entrypoint proven as itself, attacked, and integrated, with each
 command and exit code), **blocked** (a concrete blocker such as missing source or a contract the code

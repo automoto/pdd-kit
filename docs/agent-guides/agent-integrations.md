@@ -60,6 +60,8 @@ Every integration draws the same status line from `.pdd-kit/state/progress.json`
 | Amp | Amp's CLI status line, through an experimental API, and the palette command `PDD Kit: pdd-status` for the checklist in a dialog | When the record changes, and on `session.start`, `tool.result` and `agent.end` | `index.ts` |
 | Kiro CLI | Only in the chat: the line `pdd-kit tool progress record` prints | Each recorded step | None: a power's hook output reaches only the model |
 
+Atomic and Pi pass the current project folder after every tool call. If the folder changes, PDD Kit follows the new location. When the original folder disappears or is replaced and the host still reports the old path, the live line in Atomic, Pi, OpenCode and Amp asks the person to reload from the current project folder.
+
 Atomic, Pi, OpenCode and Amp hide the completed bar five seconds after PDD Kit records `ship.done`, even when idle. Claude Code, Copilot CLI, Droid and Codex hide it on the first refresh at or after that deadline. This leaves chat messages and `/pdd-status` intact.
 
 A plugin can't set the status line of Claude Code, Copilot CLI or Droid, so setup edits the person's own settings, and only after a yes (see [Claude Code](#claude-code)).

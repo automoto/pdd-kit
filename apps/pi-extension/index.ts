@@ -96,8 +96,8 @@ export default function pddKit(pi: ExtensionAPI): void {
     },
   });
 
-  pi.on("tool_execution_end", async () => {
-    await progress.refresh();
+  pi.on("tool_execution_end", async (_event, ctx) => {
+    await progress.refresh(ctx.cwd);
   });
 
   pi.on("session_shutdown", () => {

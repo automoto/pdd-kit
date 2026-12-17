@@ -800,6 +800,12 @@ test("a plan written from create-plan-artifact's template passes plan check", { 
     ["<one line: what the code does for its callers, in their words>", "a member renews a loan, which moves its due date."],
     ["  - <entrypoint exactly as the heading writes it, links as code spans>: <its description, word for word>", "  - `POST /loans/{id}/renew` → `renew_loan`: The loan page asks to renew a loan."],
     ["<relative path to research>", "../../research/loans/renew.md"],
+    ["<a compact system diagram: caller, entrypoint, decision, effects and visible outcomes>", [
+      "```mermaid", "flowchart LR", '    Member --> Page --> Renew["renew_loan"]',
+      '    Renew -->|Allowed| Save["Save and show the new date"]',
+      '    Renew -->|Overdue| Refuse["Keep the old date"]', "```",
+    ].join("\n")],
+    ["<what this path guarantees and where the guarantee stops>", "A renewal moves the due date by 14 days. The proof assumes the store saves the new date."],
     ["<Scope, preconditions, postconditions, observable effects and security boundaries. Link shared evidence and definitions.>", "Only the borrower can renew a loan. An overdue loan keeps its due date."],
     ["<Question>", "When is a loan overdue?"],
     ["<Options and consequences.>", "Allow renewal on the due day or end renewals a day earlier."],

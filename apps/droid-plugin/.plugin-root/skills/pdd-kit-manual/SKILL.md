@@ -1,8 +1,9 @@
 ---
 name: pdd-kit-manual
 description: >
-  Start here for a new verified project or migration, even without a target language, or when someone wants code, a UI or behavior verified but hasn't said how: "verify this", "prove it
-  works", which tool fits or whether it can be verified, tests-only, plan-only or explain-only asks, and
+  Start here for a new verified project, migration, standalone spec, system overview, architecture options or feature
+  proposals, even without a target language. Use for "verify this", "prove it works", which tool fits,
+  whether code or a UI can be verified, tests-only, plan-only or explain-only asks, and
   questions about what verification covers or its limits. A request that names its backend, model or step
   goes to that skill instead.
 license: MIT
@@ -11,6 +12,9 @@ license: MIT
 # Guide a verification request
 
 Start from the behavior the user wants. You don't need an existing source file.
+Always [show the system](../pdd-voice/SKILL.md#show-the-system) in the reply, including inline,
+tests-only and explain-only work. Trace what the user sees, not the verification workflow. Use one
+short text diagram for a small question. Don't create files just to illustrate an answer.
 
 For a new project or a migration from scratch, **default to Lean** if the user hasn't specified a target
 language and the destination doesn't already establish one. Use the language the user requests or the
@@ -34,6 +38,12 @@ frontend or hard to fit.
 
 Explicit limits win: "tests only", "plan only" and "explain only" mean that work and nothing more, and
 "quickly", "inline" or "no workflow" means working inline.
+
+For a new project or migration, first present an [architecture proposal](../pdd-plan/references/architecture.md)
+with an end-to-end diagram, tradeoffs and features drawn from comparable projects. Do this before setup
+or scaffolding. For design advice on an existing system, compare patterns that fit its language and
+framework. For an architecture-only request, give the proposal in chat and stop. A proposal isn't
+permission to add features, write code or start a proof.
 
 ## Choose the path
 
@@ -72,6 +82,12 @@ case-sensitive path below `plans/` without `.md`. For `plans/payments/issue_refu
 
 - `pdd-kit tool progress record <key> <step>` records a plan's step and prints the new status line. Show
   that line to the person when the step changes, since some agents have no status line of their own.
+- Keep the bar current. Record real transitions as they happen, including after answers and handoffs.
+  On resume, after a project rename or if the bar looks stale, run `pdd-kit tool progress show --format json`
+  in the current project. Compare the active key, step and `waitingOn` with the work and the latest answer.
+  Use the current plan path if a module moved. Never invent a step, copy approvals or edit the record by hand.
+  If the record is current but the bar isn't, tell the person to reload the session in the current project
+  folder. Don't repeat unchanged status messages.
 - A refused step names the evidence it needs, such as a plan check that fails. Fix that and record the
   step again; never record a different step to get past a refusal.
 - A request that needs several plans: `pdd-kit tool progress plans <key>…`, in the order you'll plan them.
@@ -116,6 +132,10 @@ people run is the code that was proven:
 - The SPOTs and their refuted variants are the project's own tests, marked `pdd_spot`, which the verifier proves
   and the test runner runs.
 
+Treat a [standalone spec](../pdd-plan/SKILL.md#standalone-specifications) like regular production code.
+Use the owning source module and a domain name, even when there's no implementation yet. A spec-only
+request doesn't authorize implementing the application. A plan-only request changes documentation only.
+
 Don't add a parallel crate, package or folder for verification. Keep each TLA+ model in `<Module>.model/`
 beside the code that owns the behavior. Nothing new goes under `verified/`. Existing projects keep verifying.
 Never copy code into a folder of its own and have the host import a proven core from there.
@@ -128,8 +148,8 @@ reasoning at the nearest common owner. Never put credentials or tokens in these 
 
 ## Explain results and limits
 
-Report what was proven, what was tested, what the proofs assume without checking, and what is not proven
-yet, in the plain, answer-first style of [pdd-voice](../pdd-voice/SKILL.md) and in
+Show the path with the actual outcomes. Report what was proven, what was tested, what the proofs assume
+without checking, and what is not proven yet, in the plain, answer-first style of [pdd-voice](../pdd-voice/SKILL.md) and in
 [words a newcomer to the project follows](../pdd-voice/SKILL.md#words-from-inside-the-tools).
 
 - **The bar for a proof.** Proving succeeds only when two adversaries on different models fail to break

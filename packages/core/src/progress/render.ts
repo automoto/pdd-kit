@@ -137,6 +137,10 @@ export function progressWaitingOn(record: ProgressRecord): WaitingOn {
 /** The status line's prefix in the style's glyph set: ASCII terminals get the name alone. */
 const prefixOf = (style: RenderStyle) => style.ascii ? "PDD" : linePrefix;
 
+export function projectReloadLine(width?: number, style: RenderStyle = {}): string {
+  return fitText(plainDots(`${prefixOf(style)} · Reload from the current project folder`, style), width, style);
+}
+
 /**
  * The progress as one status line. Given a `width`, it gives up detail in order until it fits: first what comes next,
  * then the bar (the percentage stays), and only then cuts the words, ending in an ellipsis.

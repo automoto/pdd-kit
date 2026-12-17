@@ -4,7 +4,8 @@ These map typical prompts to the next action. They are not results.
 
 | User prompt | Interpretation and next action |
 | --- | --- |
-| "Build a verified refund calculator from scratch." | Start with `pdd-plan`. Use Lean for the implementation and proofs because no target language is specified. |
+| "Build a verified refund calculator from scratch." | Start with `pdd-plan`. Draw the request, limit check and both results. Recommend Lean by default. Show which rules can be proved and what the balance store must guarantee. |
+| "What would a fast, accessible editor look like? Just propose the design." | Give the [architecture proposal](../../pdd-plan/references/architecture.md) in chat. Compare the same edit on the viable stacks, including proof effort and remaining trust. Don't scaffold. |
 | "Port our Rust workspace into a new Lean library." | Follow the [Lake package layout](../../lean4/SKILL.md#package-layout). Map the old APIs to Lean modules, not one folder per Rust crate. |
 | "Port the Python refund calculator into a new project and prove it preserves the refund limit." | Use Lean for the new target. Use Python as the behavior reference. Map the APIs and compare results on shared cases. |
 | "Migrate the calculator into our existing Rust service." | Keep the target service in Rust. Follow its modules and check the code with Verus. |
@@ -21,4 +22,4 @@ These map typical prompts to the next action. They are not results.
 | "verify the checkout page" | A frontend screen: plan it as a state machine (states, user actions, server replies, failures), proven in place on its component, state handling included, when its backend takes that code, and modelled otherwise. Never call UI out of scope. |
 | "verify this repo by running tests only" | Run the tests and report them as empirical evidence, with no formal claim and no setup. |
 | "plan only: how would we verify this codebase?" | Plan documentation only: paired plans and research with module indexes. No formal source edits, setup or proving. |
-| "explain only: what does the current proof guarantee?" | Explain existing guarantees and trust limits from `create-plan-artifact` and the source, changing nothing. |
+| "explain only: what does the current proof guarantee?" | Explain existing guarantees and trust limits from `create-plan-artifact` and the source, changing nothing. Use a one-line diagram to locate the checked step. |

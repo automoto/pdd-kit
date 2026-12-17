@@ -10,7 +10,7 @@ metadata:
     upstream-repo: https://github.com/cameronfreer/lean4-skills
     upstream-path: plugins/lean4/skills/lean4
     upstream-commit: 3f913c66251b8712bb58e6ce83a453fa96e3f94f
-    pdd-kit-changes: covers Lake layouts for native projects and ports as well as LemmaScript proofs; uses plain Lake and the configured Lean language server instead of plugin commands; checks support against the installed Lean and fixes reference examples and prerequisites
+    pdd-kit-changes: covers Lake layouts for native projects, standalone specs and ports as well as LemmaScript proofs; uses plain Lake and the configured Lean language server instead of plugin commands; checks support against the installed Lean and fixes reference examples and prerequisites
 name: lean4
 ---
 
@@ -49,6 +49,9 @@ Refunds/
   directly, not the root module that imports you.
 - Organize by subject. The module `Refunds.Rounding.Basic` lives at `Refunds/Rounding/Basic.lean`.
   Keep definitions, theorems and proofs together. Split a topic only when its size or dependencies warrant it.
+- Treat a [standalone spec](../pdd-plan/SKILL.md#standalone-specifications) as an ordinary module.
+  For example, define `canRefund` in `Refunds/Limit.lean` and check the exact balance and one unit over.
+  Import `Refunds.Limit` from a built target. Later contracts should use the same definition.
 - Add a sibling `RefundsTest/` only for separate tests, with a Lake test target. For an executable,
   use `Main.lean` as the entrypoint. Don't create unused directories, add Mathlib just for its layout,
   or write source under Lake's generated `.lake/`.

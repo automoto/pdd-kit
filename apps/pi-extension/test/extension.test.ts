@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, delimiter, join } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -80,7 +80,7 @@ describe("PDD Kit for Pi", () => {
     assert.deepEqual(drawn, []);
   });
 
-  test("the footer clears only PDD Kit's item after completion, follows new work and clears at shutdown", async t => {
+  test("the footer clears only PDD Kit's item after completion, follows new work after a rename and clears at shutdown", async t => {
     const project = join(scratch, "progress-project");
     await mkdir(join(project, ".pdd-kit", "state"), { recursive: true });
     const record = (step: string) => JSON.stringify({ version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step, tries: { review: 0, attack: 0 }, backends: [], history: [{ step, at: "2026-12-11T10:00:00.000Z" }] }] });
@@ -101,8 +101,10 @@ describe("PDD Kit for Pi", () => {
     t.mock.timers.tick(1);
     await eventually(() => status.get("pdd-kit") === undefined, { signal: t.signal });
     assert.deepEqual([...status.keys()], ["pdd-kit"]);
-    await writeFile(join(project, ".pdd-kit", "state", "progress.json"), record("plan.check"));
-    await extension.fire("tool_execution_end", {});
+    const renamed = join(scratch, "renamed-project");
+    await rename(project, renamed);
+    await writeFile(join(renamed, ".pdd-kit", "state", "progress.json"), record("plan.check"));
+    await extension.fire("tool_execution_end", { cwd: renamed });
     assert.equal(status.get("pdd-kit"), "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Checking the contracts · Next: reviewers check them");
     await extension.fire("session_shutdown", {});
     assert.equal(status.get("pdd-kit"), undefined);

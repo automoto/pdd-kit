@@ -4,7 +4,7 @@ description: >
   Find and cite programming-languages and verification papers through pdd-kit's pldb server to ground a
   spec, model, proof, attack or review in invariants, spec shapes and pitfalls others found. Use whenever
   someone asks for related work, prior art, papers, citations or precedent for code being verified, or how
-  widely used projects build the same component.
+  widely used projects build the same component. Compare similar products when proposing architecture and features.
 license: MIT
 ---
 
@@ -74,6 +74,24 @@ What to look for depends on the stage:
 | Proving | the invariants, ghost state, and lemma decomposition used for the data structure or algorithm |
 | Attacking | known attacks on this kind of code and bugs found in similar verified components |
 | Reviewing | a plan's claims about guarantees and limits, against the literature |
+
+## Compare user experiences
+
+When advising the person directly, [show the system](../pdd-voice/SKILL.md#show-the-system) and mark
+where the comparison changes a decision. Lead with the implication, not a bibliography.
+
+For a new system or migration, find widely used projects that solve the same user problem, not just
+projects written in the same language. Prefer two with different approaches when available. Check the
+specific task in first-party documentation, source, release notes or a reproducible example. Product
+behavior needs product evidence, not a paper title or a popularity claim.
+
+- Link each observation to the source you checked. Distinguish visible behavior from guesses about internals.
+- Explain what problem the practice solves, where it fits poorly, and what to adopt, adapt or defer here.
+  Include failure recovery and accessibility, not just the happy path.
+- Translate the idea into a candidate correctness or security property and a case that would distinguish it.
+  Record the source and limitations in research. A precedent is not a requirement or a proof.
+- If sources are unavailable, say what you couldn't verify. Offer clearly labeled design hypotheses
+  without invented examples, links, benchmarks or claims about another product.
 
 ## Nudge toward proven practice
 

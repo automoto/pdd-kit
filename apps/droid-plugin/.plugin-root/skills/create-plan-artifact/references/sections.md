@@ -56,6 +56,10 @@ Two bullets, in this order, so anyone on the team finds each answer in the same 
 ```
 
 After the bullets, [link the local index, counterpart, proof strategy and shared material](layout.md#connect-every-level).
+Then [show the system](../../pdd-voice/SKILL.md#show-the-system) along this operation's path, with an
+inline diagram and `**Caption:**`. Don't add a third bullet or a new section. Link the wider map when
+several operations share it. This overview doesn't replace the diagram for each invariant.
+
 State the scope, what the caller must supply, what the operation returns or changes and what it leaves alone,
 including failures and security boundaries. Use the team's words ("the worker keeps the job for 30 seconds" rather
 than "the worker holds a lease"). Name what isn't covered. Each invariant's fold shows its own formal spec or model

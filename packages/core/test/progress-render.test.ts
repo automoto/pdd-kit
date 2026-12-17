@@ -2,7 +2,7 @@ import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
@@ -296,6 +296,40 @@ test("switching projects or stopping the display retires the old completion and 
   display.stop();
   await pending;
   assert.equal(status.at(-1), undefined, "a delayed read after shutdown cannot redraw");
+});
+
+test("a moved project requests a reload until the host reports the new folder, then follows its record", async t => {
+  const root = await projectWith(t, planAt("refunds", "plan.spec"));
+  const moved = `${root}-renamed`;
+  t.after(() => rm(moved, { recursive: true, force: true }));
+  const display = progressDisplay();
+  t.after(display.stop);
+  const status: (string | undefined)[] = [];
+  await display.start(root, { setStatus: (_key, text) => status.push(text) });
+  assert.match(status.at(-1)!, /refunds/);
+  await rename(root, moved);
+  await eventually(() => status.length > 1, { signal: t.signal });
+  assert.match(status.at(-1)!, /Reload.*project folder/);
+  await mkdir(join(root, ".pdd-kit", "state"), { recursive: true });
+  await writeFile(progressFile(root), JSON.stringify(planAt("other", "plan.ready")));
+  await display.refresh(root);
+  assert.match(status.at(-1)!, /Reload/);
+  await display.refresh(moved);
+  assert.match(status.at(-1)!, /refunds.*Writing/);
+  await writeFile(progressFile(moved), JSON.stringify(planAt("billing", "plan.check")));
+  await eventually(() => status.at(-1)?.includes("billing"), { signal: t.signal });
+  assert.ok(status.every(text => !text?.includes("other")));
+});
+
+test("removing only the progress record clears the footer without asking to reload", async t => {
+  const root = await projectWith(t, reviewing());
+  const display = progressDisplay();
+  t.after(display.stop);
+  const status: (string | undefined)[] = [];
+  await display.start(root, { setStatus: (_key, text) => status.push(text) });
+  await rm(progressFile(root));
+  await display.refresh();
+  assert.equal(status.at(-1), undefined);
 });
 
 test("a display fits the status line to its terminal's width, and fits it again when the terminal is resized", async t => {

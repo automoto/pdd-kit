@@ -1,4 +1,5 @@
 import { unwatchFile, watchFile } from "node:fs";
+import { lstat } from "node:fs/promises";
 
 import type { ProofBackend } from "../backends/types.ts";
 import { progressFile, progressRoot, readProgress, RecordUnreadable, type PlanProgress } from "./progress-record.ts";
@@ -7,7 +8,7 @@ import { chatLink, type Agent } from "./chat-place.ts";
 import { previewFound, previewSpans, previewOf, type Preview } from "./chat-preview.ts";
 import type { ChatReader } from "./chat-readers/reader.ts";
 import { planDecisions, type Decision } from "./decisions.ts";
-import { checklistRows, focusPlan, layoutRows, linePrefix, terminalStyle, progressChecklist, progressGroups, progressLine, progressNowNext, progressPercent, progressTitle, type BackendTitles, type ChecklistRow, type Openable, type ProgressGroup, type RenderStyle, type Tone } from "./render.ts";
+import { checklistRows, focusPlan, layoutRows, linePrefix, terminalStyle, progressChecklist, progressGroups, progressLine, progressNowNext, progressPercent, progressTitle, projectReloadLine, type BackendTitles, type ChecklistRow, type Openable, type ProgressGroup, type RenderStyle, type Tone } from "./render.ts";
 
 /** The short name people know each backend by: its title up to the first comma, such as Verus. */
 export const backendTitles = (backends: readonly ProofBackend[]): BackendTitles =>
@@ -105,7 +106,7 @@ export interface ProgressDisplay {
   /** Draws the progress of the project `cwd` is in on `surface`, and redraws it whenever the record changes. */
   start(cwd: string, surface: ProgressSurface | ShowStatus): Promise<void>;
   /** Draws it again now, as after a tool ran. */
-  refresh(): Promise<void>;
+  refresh(cwd?: string): Promise<void>;
   /** Stops redrawing and clears what it drew. */
   stop(): void;
 }
@@ -130,46 +131,81 @@ function keyedStatus(surface: ProgressSurface, terminal?: ProgressTerminal): Sho
   };
 }
 
+async function folderIdentity(root: string): Promise<string | undefined> {
+  const folder = await lstat(root, { bigint: true }).catch(() => undefined);
+  return folder && `${folder.dev}:${folder.ino}`;
+}
+
+async function displayProject(cwd: string) {
+  const root = await progressRoot(cwd).catch(() => cwd);
+  const identity = await folderIdentity(root);
+  const reload: RenderView = (width, style) => ({ root, line: projectReloadLine(width, style), checklist: [], groups: [], nowTone: "attention" });
+  const read = async () => {
+    if (identity !== undefined && identity === await folderIdentity(root)) {
+      const view = await passiveSnapshot(root);
+      if (identity === await folderIdentity(root)) return view;
+    }
+    return { delay: -1, render: reload };
+  };
+  return { root, read };
+}
+
+function followProject(cwd: string, show: ShowStatus, terminal?: ProgressTerminal) {
+  const project = displayProject(cwd);
+  let unwatch: (() => void) | undefined;
+  let timer: NodeJS.Timeout | undefined;
+  let generation = 0;
+  const draw = async () => {
+    const mine = ++generation;
+    const { root, read } = await project;
+    if (mine !== generation) return;
+    if (!unwatch) {
+      unwatch = watchProgress(root, redraw);
+      terminal?.on("resize", redraw);
+    }
+    const view = await read().catch(() => undefined);
+    if (mine !== generation) return;
+    clearTimeout(timer);
+    if (view !== undefined && view.delay > 0) timer = setTimeout(redraw, view.delay).unref();
+    show(view?.render);
+  };
+  const redraw = () => {
+    if (unwatch) void draw();
+  };
+  const stop = () => {
+    generation++;
+    clearTimeout(timer);
+    if (!unwatch) return;
+    unwatch();
+    unwatch = undefined;
+    terminal?.off("resize", redraw);
+    show(undefined);
+  };
+  return { cwd, show, draw, stop };
+}
+
 /**
  * A display of the status line. Given the `terminal`, it fits the line to the terminal's width, giving up what comes
  * next and then the bar before it cuts any words, and fits it again when the terminal is resized.
  */
 export function progressDisplay(terminal?: ProgressTerminal): ProgressDisplay {
-  let current: { root: string; show: ShowStatus; unwatch: () => void } | undefined;
-  let timer: NodeJS.Timeout | undefined;
-  let generation = 0;
-  const draw = async () => {
-    if (current === undefined) return;
-    const mine = ++generation;
-    const view = await passiveSnapshot(current.root).catch(() => undefined);
-    if (mine !== generation) return;
-    clearTimeout(timer);
-    if (view !== undefined && view.delay > 0) timer = setTimeout(redraw, view.delay).unref();
-    current.show(view?.render);
-  };
-  const redraw = () => void draw();
-  const stop = () => {
-    generation++;
-    if (current === undefined) return;
-    clearTimeout(timer);
-    current.unwatch();
-    terminal?.off("resize", redraw);
-    current.show(undefined);
-    current = undefined;
+  let current: ReturnType<typeof followProject> | undefined;
+  const follow = (cwd: string, show: ShowStatus) => {
+    current?.stop();
+    current = followProject(cwd, show, terminal);
+    return current.draw();
   };
   return {
-    async start(cwd, surface) {
-      stop();
-      const mine = generation;
-      const root = await progressRoot(cwd).catch(() => cwd);
-      if (generation !== mine) return;
-      const show = typeof surface === "function" ? surface : keyedStatus(surface, terminal);
-      current = { root, show, unwatch: watchProgress(root, redraw) };
-      terminal?.on("resize", redraw);
-      await draw();
+    start: (cwd, surface) => follow(cwd, typeof surface === "function" ? surface : keyedStatus(surface, terminal)),
+    async refresh(cwd) {
+      if (!current) return;
+      if (cwd && cwd !== current.cwd) return follow(cwd, current.show);
+      await current.draw();
     },
-    refresh: draw,
-    stop,
+    stop() {
+      current?.stop();
+      current = undefined;
+    },
   };
 }
 

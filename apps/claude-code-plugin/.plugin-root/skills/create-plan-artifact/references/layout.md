@@ -2,6 +2,8 @@
 
 A caller should be able to start at either root and find the same operation. `plans/` says what must hold.
 `research/` says why, how to establish it and where the evidence stops. Keep both at the repository root.
+Use the code's logical structure for both trees. Follow a user journey in the diagram, not in the folder
+names. A new view of the system doesn't need a new documentation hierarchy.
 
 ## Map the operations before writing
 
@@ -28,6 +30,13 @@ second operation. Don't carry `crates/` or `src/` over from a Rust source tree.
    `plans/<key>.md` and `research/<key>.md`. The key includes the owner path. Disambiguate names using their
    real owner or API, not a counter. Link re-exports and aliases to that pair. A private helper, invariant,
    proof obligation or test isn't another operation. Sharing state doesn't merge operations.
+
+For a [standalone spec](../../pdd-plan/SKILL.md#standalone-specifications), start from its production
+source module just as you would for implemented code. A public `canRefund` in `Refunds/Limit.lean`
+gets `Refunds/Limit/can_refund.md` below both roots. Link a private predicate from its consumers
+instead of giving it an invented API. If the spec defines a protocol, use its public actions and logical
+owner, not the checker, configuration files or `.model` suffix. For a plan-only request, mark the
+source path as proposed.
 
 Examples of owners below **both** roots, not folders to copy:
 
@@ -64,6 +73,22 @@ invariant's rationale. For example, from `plans/games/fair/tickets/reserve_seat.
 [Proof strategy](../../../../research/games/fair/tickets/reserve_seat.md#proof-strategy) · [Glossary](../glossary.md)
 ```
 
+When a journey crosses modules, show it once in the nearest common owner's `__plan__.md`. Use a
+small captioned map with links to the relevant child modules. Link the design comparison from the
+matching `__research__.md`. Keep the proposal, sources, tradeoffs and candidate properties in the
+owning research page, not in the index.
+
+For example, a web form and an API might both take part in a booking. Follow the code on each side:
+
+```text
+Source                                Same key under plans/ and research/
+apps/web/src/Rooms/BookingForm.tsx  →  apps/web/Rooms/BookingForm/submit.md
+services/api/src/Rooms/Reserve.ts   →  services/api/Rooms/Reserve/reserve.md
+```
+
+**Caption:** The form submits the request. The API reserves the room. Each public operation keeps its
+own pair. The root indexes connect the two branches. Don't collect them under a new `booking/` folder.
+
 Share a definition, assumption, property catalog or model explanation once at the nearest common owner.
 Link it from the owning index and every dependent page. Create a shared page only when it serves a purpose.
 
@@ -79,7 +104,8 @@ On the research page, start with the same API name and links. Write only what ap
 
 - **Observations:** identify source revisions, reference implementations and behavior callers can observe.
   Cite relevant prior work at the point it informs a choice.
-- **Rationale:** for each candidate property, connect evidence to the plan invariant it supports or challenges.
+- **Rationale:** trace the feature or failure to the responsible entrypoint, then to the property and its check.
+  Keep optional ideas distinct from agreed behavior. For each candidate property, connect evidence to the plan invariant it supports or challenges.
   Give edge cases, counterexamples and rejected alternatives. Label observations, intended guarantees,
   hypotheses, confirmed defects and open questions separately.
 - **Proof strategy:** use the heading `## Proof strategy`. Explain the formalization, proof steps, assumptions,
@@ -115,7 +141,8 @@ change a guarantee to make the migration easier. Surface conflicts and unassigne
 Run the plan check on each operation. Also use a script to check the following against the independent
 inventory. Plan syntax alone can't establish coverage.
 
-1. Compare both index sets to the expected module paths, including both roots. Check casing and operation order.
+1. Compare both index sets to the code's logical modules, including both roots. Check casing and operation order.
+   Matching trees can both be wrong. Trace each operation back to its owning source or proposed declaration.
 2. Compare each tree's operation paths and identifiers to the inventory, one pair per entrypoint. Reconcile
    all guarantees, scenarios, decisions and contributions against the migration map.
 3. Walk each tree from its own root. Check parent, child, operation, counterpart and dependency links in both

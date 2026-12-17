@@ -95,8 +95,8 @@ export default function pddKit(atomic: ExtensionAPI): void {
     },
   });
 
-  atomic.on("tool_execution_end", async () => {
-    await progress.refresh();
+  atomic.on("tool_execution_end", async (_event, ctx) => {
+    await progress.refresh(ctx.cwd);
   });
 
   atomic.on("session_shutdown", () => {

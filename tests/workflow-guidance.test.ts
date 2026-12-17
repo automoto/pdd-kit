@@ -156,6 +156,18 @@ test("specs and proofs go in place: one spec module per crate or package, a TRUS
   assert.match(plan, /\*\*Never `verified\/`\.\*\* Nothing new goes there/);
 });
 
+test("standalone specs have production owners and domain names before a caller exists", async () => {
+  for (const name of ["pdd-kit-manual", "pdd-setup", "pdd-prove", "lean4", "tla", "create-plan-artifact"]) {
+    assert.match(await skillWithReferences(name), /pdd-plan\/SKILL\.md#standalone-specifications/, name);
+  }
+  const plan = await skill("pdd-plan");
+  assert.match(plan, /standalone spec as production source/i);
+  assert.match(plan, /verification target includes it/i);
+  assert.match(await skill("lean4"), /`canRefund` in `Refunds\/Limit\.lean`/);
+  assert.match(await skillWithReferences("create-plan-artifact"), /`Refunds\/Limit\/can_refund\.md` below both roots/);
+  assert.match(await skill("tla"), /SeatHold\.model\/SeatHold\.tla.*Don't invent source lines or replay evidence/);
+});
+
 test("nobody is asked which backend or tool checks the code, and a question asks only what changes what the code must do", async () => {
   const plan = await skill("pdd-plan");
   assert.match(plan, /Read the code, its tests, docs, issues, commit history and earlier sessions before asking anyone\./);
@@ -166,13 +178,50 @@ test("nobody is asked which backend or tool checks the code, and a question asks
   assert.match(await skill("pdd-kit-manual"), /never ask which backend or tool checks the code/);
 });
 
-test("the intent question shows where to read the plan and evidence, including on re-review", async () => {
+test("each workflow shows the journey through the system, even for a small inline answer", async () => {
+  for (const name of ["pdd-kit-manual", "pdd-plan", "create-plan-artifact", "pdd-setup", "pdd-prove", "pdd-ship", "pl-research"]) {
+    assert.match(await skill(name), /pdd-voice\/SKILL\.md#show-the-system/, name);
+  }
+  const voice = await skill("pdd-voice");
+  assert.match(voice, /caller's action to the result[^.]*see/i);
+  assert.match(voice, /refusal or recovery path/i);
+  assert.match(voice, /single function, one line/i);
+});
+
+test("design proposals weigh stack-specific tradeoffs and turn feature ideas into candidate guarantees", async () => {
+  for (const name of ["pdd-kit-manual", "pdd-plan", "create-plan-artifact"]) {
+    assert.match(await skill(name), /architecture proposal\]\([^)]*references\/architecture\.md\)/, name);
+  }
+  const guide = await skillWithReferences("pdd-plan");
+  assert.match(guide, /framework version[^.]*maintained example/i);
+  assert.match(guide, /performance, accessibility[^.]*proof effort/i);
+  assert.match(guide, /two scopes even in a short proposal/i);
+  assert.match(guide, /correctness rule and a security rule.*concrete denial/i);
+  assert.match(guide, /don't count proof text, tests or a model as verified production code/i);
+  assert.match(guide, /entrypoint, contract or model, concrete scenarios and proof strategy/i);
+  assert.match(guide, /optional features in research until the person accepts/i);
+  assert.match(await skill("pl-research"), /link each observation to the source[^.]*checked/i);
+});
+
+test("clarification compares the same case visually and confirmation links only the plan, including on re-review", async () => {
+  const voice = await skill("pdd-voice");
+  assert.match(voice, /same concrete starting state and input for each option/i);
+  assert.match(voice, /branch per variant[^.]*diagram/i);
   const artifact = await skill("create-plan-artifact");
   const review = artifact.slice(artifact.indexOf("## Review the plan with the engineer"), artifact.indexOf("## Answer questions"));
-  assert.match(review, /repository-relative paths.*in the question itself.*before the choices/i);
-  assert.match(review, /Plan: `plans\/([^`]+\.md)`.*Research: `research\/\1`/);
-  assert.match(review, /group of operations.*`__plan__\.md` and `__research__\.md`/);
-  assert.match(await skill("pdd-plan"), /intent review question.*`plans\/<key>\.md` and `research\/<key>\.md`.*asking again/);
+  assert.match(review, /walkthrough .*in the question itself.*before the choices/i);
+  assert.match(review, /→[^>]*→.*Plan: `plans\/[^`]+\.md`/);
+  assert.match(review, /group[^.]*`__plan__\.md`/);
+  assert.match(review, /repeat the plan path on each re-review/i);
+  assert.doesNotMatch(review, /research\/|__research__\.md/i);
+  assert.match(await skill("pdd-plan"), /intent review question.*only the actual plan path `plans\/<key>\.md`.*asking again/);
+});
+
+test("a stale bar calls for checking the current project before reloading, not guessing progress", async () => {
+  const manual = await skill("pdd-kit-manual");
+  assert.match(manual, /project rename[^.]*`pdd-kit tool progress show --format json` in the current project/i);
+  assert.match(manual, /active key, step and `waitingOn`/);
+  assert.match(manual, /record is current[^.]*reload the session/i);
 });
 
 test("only a pending review of the written plan waits on the person, and an answer isn't permission to prove", async () => {
@@ -283,6 +332,8 @@ test("readable plans mirror the target modules and migrate evidence without drop
   assert.match(artifact, /plans\/__plan__\.md[^.]*research\/__research__\.md/);
   assert.match(artifact, /one pair per caller-visible entrypoint/i);
   assert.match(artifact, /identical relative paths and casing/i);
+  assert.match(artifact, /trace each operation back to its owning source or proposed declaration/i);
+  assert.match(artifact, /journey crosses modules[^.]*nearest common owner/i);
   assert.match(artifact, /re-exports and aliases/i);
   assert.match(artifact, /intermediate workspace folders, packages and leaves/i);
   assert.match(artifact, /upstream APIs to target entrypoints/i);

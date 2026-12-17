@@ -1,7 +1,7 @@
 ---
 name: tla
 description: >
-  Use TLA+ and TLC to model, check and audit protocols beside the code that implements them (services,
+  Use TLA+ and TLC to model, check and audit standalone protocols and protocols beside their source (services,
   nodes, workers, browser tabs, lossy-network retries) and state machines no in-place backend takes,
   like a double submit. Use for the TLA+ work itself (specs, configs, TLC traces, fairness, trace
   replay); plan and prove stages start in pdd-plan or pdd-prove.
@@ -33,8 +33,13 @@ refines the model.
 Put `<Module>.model/` beside the source that owns the behavior. Use the unit's PascalCase name for
 `<Module>`. For `src/queue/lease.ts`, put `Lease.tla` in `src/queue/Lease.model/`. The folder
 keeps the files TLC reads together and lets CI find the unit without treating unrelated `.cfg` files as checks.
-For a shared protocol, use the nearest common source owner. For a protocol without an implementation,
-choose its logical home in the target project. Don't create a separate model tree.
+For a shared protocol, use the nearest common source owner. Don't create a separate model tree.
+
+Treat a [standalone protocol](../pdd-plan/SKILL.md#standalone-specifications) as a source module.
+For example, use `src/tickets/SeatHold.model/SeatHold.tla` and `SeatHoldSpec.tla` for a ticket hold.
+Name its actions `HoldSeat` and `ReleaseSeat`, not `Step1` and `Step2`. Without an implementation,
+mark the proposed transitions as synthetic. Check the model and report its bounds. Don't invent source
+lines or replay evidence. Check real traces once the implementation exists.
 
 Check existing units where they are. When asked to migrate, move the whole unit beside its source.
 Bring any top-level `crosscheck/<Module>/` into the unit as `crosscheck/`. Update imports, manifest

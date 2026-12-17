@@ -1,10 +1,10 @@
 ---
 name: pdd-plan
 description: >
-  Plan formal verification before anyone proves code: settle intent, write each unit's contracts and SPOTs on
-  the code itself or in a model beside it, check them, get reviewers on other model families, and write the
-  operation plans and research. Use for projects and migrations from scratch, even without a target language,
-  and to define or revise contracts on existing code.
+  Plan verified software before implementation. Show the system, compare architectures and propose features
+  for new projects and migrations, even without a target language. Derive functional and security invariants,
+  write contracts and SPOTs on the code or a model beside it, check them, get independent reviews and write
+  the operation plans and research. Use also for standalone specifications and contracts on existing code.
 license: MIT
 ---
 
@@ -20,8 +20,11 @@ Lean when no target language is specified. Honor an explicit target language or 
 an existing target project's language. A migration's source language describes the old implementation,
 not the destination. Don't ask the user to choose a language. Record a default as an assumption.
 
-For an explicit "plan only" request, use `create-plan-artifact` to write just the documentation instead.
-Don't set up tools or edit source.
+Before setup or scaffolding, [show the system](../pdd-voice/SKILL.md#show-the-system) in the conversation.
+For a new project or migration, use the [architecture proposal](references/architecture.md) first. For
+existing code, trace the actual path before suggesting a change. If the person only wants options,
+stop at the proposal. For an explicit "plan only" request, use `create-plan-artifact` to write just the
+documentation. Don't set up tools or edit source.
 
 Start with the [module map](../create-plan-artifact/references/layout.md). Identify each operation's key:
 its path under `plans/` without `.md`, preserving casing. For example, `plans/payments/issue_refund.md`
@@ -42,7 +45,9 @@ uses `payments/issue_refund`. Record each step per operation as you reach it, wi
 
 Keep `plan.intent` while clarifying initial requirements. Record `plan.intent-review` only while waiting for
 the engineer to review a written plan, not for every question. [After an answer](#after-an-answer), record
-what you're doing next. Progress shows the last recorded step, not what the chat says.
+what you're doing next. Progress shows the last recorded step, not what the chat says. On a rename,
+[check the live status](../pdd-kit-manual/SKILL.md#show-the-person-where-the-run-is) from the current
+project folder. If the plan moved, update both trees and their links before using the new key.
 
 ## 1. Settle what the code must do
 
@@ -50,30 +55,42 @@ Most intent is already written down. Read the code, its tests, docs, issues, com
 sessions before asking anyone. Use `ast_grep` for structural code search before text search (see its
 tool description).
 
-- Ask only what none of those settles and what changes what the code must do. Ask it as the invariant it
-  decides, in the domain's words. Each option is one complete version of that invariant, with what
-  choosing it changes. The question says which version the plan assumes until someone answers, and why. The
-  answer is then the property the spec states, not one case the spec must generalize. One well-chosen
-  question beats several. [pdd-voice](../pdd-voice/SKILL.md#questions-to-the-person) shows how such a question
-  reads. Ask the person in the chat, or with your agent's question prompt when it has one. Record each
+Walk through a real user task and a failure with concrete values. For each proposed feature, show the
+user benefit, the design cost and the behavior it would require. Use [comparable projects](../pl-research/SKILL.md#compare-user-experiences)
+for ideas, not requirements. Keep optional features in research until the person accepts them.
+
+- Ask only what none of those settles and what changes what the code must do. In the question itself,
+  [walk through each useful variant](../pdd-voice/SKILL.md#questions-to-the-person) with one shared
+  example and a diagram. Describe the consequences in plain words. State the recommended behavior
+  and why the plan assumes it until answered. Don't send the person away to read a document.
+  Use the agent's question prompt when available, otherwise chat. The answer determines the general
+  rule, not just the example. Record each
   question, its options and the answer, or the assumption while nobody answers, under `## Decisions`
   in `plans/<key>.md`. Start new plans with `Status: draft`. Mark only actual answers with `**Answer:**`.
   Right after each answer, run `pdd-kit tool progress ref` and put
   the link it prints at the end of that answer, so the person can reopen the chat where they answered.
-- Decide everything else yourself, including which backend checks each unit and what is trusted. Name
-  how a popular, long-maintained project handles the same case (only one you know well or checked;
-  never invent one), and record the call in the plan as an assumed decision the reader can override.
+- Decide everything else yourself, including which backend checks each unit and what is trusted. When
+  a comparable project helps, cite the practice you checked. If evidence is missing, say so. In either
+  case, record the call in the plan as an assumed decision the reader can override.
   A precedent explains a call; it never takes an entrypoint out of the proof (step 3).
   Never ask which formal language, backend or tool to use.
 - With nobody to ask (a batch run, or a session nobody watches), record the assumption and go on.
 
 ## 2. Choose the target layout and each unit's backend
 
+[Compare patterns in the target stack](references/architecture.md#choose-a-pattern-that-fits-the-stack)
+where a choice affects the user. Show who owns state, where a change takes effect and how failures reach
+callers. Compare viable designs on performance, accessibility, ease of development, proof effort and
+[what remains trusted](references/architecture.md#minimize-what-must-be-trusted). Show options for
+proving most of the shipped code and reducing assumptions. Treat unmeasured speed and coverage as goals.
+
 Decide which module owns each responsibility and where callers will find it. For a new project, follow
 common practice for the language, framework and kind of application. Use the framework's starter or
 widely used projects as guides. For a migration, follow the target project's conventions wherever they
 exist. Create only the missing manifest, source modules and declarations the project needs to build.
-Mirror that target layout in `plans/` and `research/`, not the upstream layout. For migrations, maintain
+Mirror the target's logical modules in `plans/` and `research/`, not the upstream layout. Give each
+operation the same path under both roots. Use links to show how the modules work together, not a
+second set of folders organized by user journey. For migrations, maintain
 [a separate coverage map](../create-plan-artifact/references/layout.md#map-the-operations-before-writing).
 
 For native Lean, follow [Native Lean projects](../lean4/SKILL.md#native-lean-projects) for setup,
@@ -103,7 +120,26 @@ error about an import or a crate it can't find is about the probe's setup, not t
 test, the source line or the probe's error in the operation's research. Link to it from the plan.
 Build the pair as you work. Keep observations and proposed properties distinct from agreed behavior.
 
+### Standalone specifications
+
+Treat a standalone spec as production source, even before it has a caller. Find the module that owns
+the rule or create the domain module where a maintainer would look for it. Follow local naming,
+visibility, imports and test conventions. Name the behavior, not the verification task. For example,
+put `canRefund` in `Refunds/Limit.lean`, not `Spec1.lean` in a separate verification tree.
+
+Write a checkable definition of the inputs, decisions and effects. Check that the project's normal
+verification target includes it. Keep required backend file names and give the declarations inside
+them domain names. Reuse the definition when the implementation arrives. Don't invent a runtime
+wrapper, expose a private rule or ship proof-only code just to make it reachable. For documentation
+only, describe its intended source path and symbol without creating them.
+
 ## 3. Write the spec, its SPOTs, and any model
+
+Follow the [path from feature to invariant](references/architecture.md#from-feature-to-invariant).
+For each in-scope operation, derive functional correctness from the outcome and security from who can
+see or change what. State the exact result, effects and unchanged state, including on refusal. Map each
+rule to its owning entrypoint, contract or model, concrete scenarios and proof strategy. Flag gaps rather
+than treating an unchecked component as proven.
 
 The proof must be about the code people run, and the project should keep its own shape. So formal text
 goes into the user's code and its existing test layout, never into a parallel copy:
@@ -144,10 +180,10 @@ often has the invariant or spec shape you need.
   fold, as `create-plan-artifact` and the backend's skill say.
 - **SPOTs.** Small concrete behaviors the spec must imply. They catch a spec that says the wrong thing,
   so have them written from the intent by someone who hasn't read the spec draft, such as another model.
-- **Model.** When the backend checks a model, have it written from the code by someone who hasn't seen
-  the property to prove, so it models what the code does rather than what everyone hopes it does.
-  For existing code, validate correspondence with real implementation traces. Record the abstraction,
-  assumptions and limits in research under the behavior's owner, not the tool.
+- **Model.** For existing code, have someone who hasn't seen the property translate the implementation.
+  Validate correspondence with real implementation traces. For a standalone protocol, model the proposed
+  transitions separately from the properties. Report a design check, not evidence about an implementation.
+  Record the abstraction, assumptions and limits in research under the behavior's owner, not the tool.
 - **Each entrypoint as itself.** Each entrypoint in scope (a route handler, a command, a screen's
   component) is specified and proven as itself. Its contract states everything it does for its caller,
   and the proof covers its own body, async code included. A proven core it calls doesn't cover the code
@@ -183,6 +219,10 @@ whether the plan specifies each entrypoint itself and covers its own body, with 
 verification a trusted piece with a contract. Each runs the checker itself and either approves or reports
 findings with evidence (command, exit code, output).
 
+Give each reviewer the diagram. Have them trace a success and a refusal across it, checking every
+state change and trust boundary against the contracts. Report any missing property, unsupported claim
+or optional feature that slipped into scope.
+
 [Choose review models](../pdd-kit-manual/SKILL.md#choose-review-models) from the current catalog, preferring
 the latest in each family unless the person requests otherwise. Start each reviewer as a sub-agent when
 your agent has them. Give it the relevant plan and research pages, the formal files and the code, never your conclusions.
@@ -194,8 +234,8 @@ a review.
 
 ## 6. Write the plan
 
-Use `create-plan-artifact` to finish one pair per caller-visible entrypoint. Show the engineer the module
-boundaries alongside the contracts in the intent review:
+Use `create-plan-artifact` to finish one pair per caller-visible entrypoint. Keep the contracts and
+module boundaries available in the plan for anyone who wants the details:
 
 - `plans/<key>.md`: link each contract to the actual source files and symbols in the target project.
   State functional and security guarantees, with captioned inline diagrams and Gherkin. Keep the status,
@@ -206,8 +246,9 @@ boundaries alongside the contracts in the intent review:
   [Validate navigation and coverage programmatically](../create-plan-artifact/references/layout.md#validate-and-report).
 
 In every [intent review question](../create-plan-artifact/SKILL.md#review-the-plan-with-the-engineer),
-show where to read the plan and research. For one operation, include the actual paths to `plans/<key>.md`
-and `research/<key>.md` in the prompt, even when asking again after a revision.
+walk through the chosen outcome and the important exception. Include a small diagram and only the
+actual plan path `plans/<key>.md`, even when asking again after a revision. For a group, point to the
+shared plan index. Keep research links in the plan, not the question.
 
 Never store credentials or tokens in plan files or research. Set the status to `ready to prove` only after
 `pdd-kit tool plan check` passes, both reviewers approved in the same round, and every invariant holds its
@@ -240,6 +281,8 @@ Writing and intent review share a percentage. Check the label, not just the numb
 
 ## Report
 
+Lead with the proposed behavior and a compact end-to-end diagram. Distinguish agreed guarantees,
+assumptions and optional features. Link to the tradeoffs and evidence rather than repeating them.
 Include the [navigation and coverage counts](../create-plan-artifact/references/layout.md#validate-and-report).
 Say what was planned, the spec files, the check command and its result, both reviewers' verdicts, each
 open question with its assumption, and the assumed decisions, and end with that factual summary. Never

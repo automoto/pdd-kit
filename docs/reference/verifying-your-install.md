@@ -233,7 +233,7 @@ After the integration checks pass, start your agent in your project folder, for 
 
 All of this happens in the agent's chat:
 
-1. **Plan.** PDD Kit asks you what the code and tests leave open. Check that `plans/__plan__.md` leads to each entrypoint's plan and `research/__research__.md` leads to its evidence.
+1. **Plan.** Your agent shows how the system works and illustrates any open choices with one example. Both `plans/__plan__.md` and `research/__research__.md` follow your code's modules. The first leads to each entrypoint's plan and the second to its evidence.
 1. **Approve.** Review the guarantees and decisions. When the plan starts with `Status: ready to prove`, tell the agent to prove it.
 1. **Prove.** PDD Kit proves the code against the plan. When a check fails, your agent fixes the code or the proof, never the spec.
 1. **Report.** The agent reports each claim as proven, tested or trusted. A claim is proven only when the proof tool ran and passed.
@@ -244,7 +244,7 @@ Before your first proof, note these points:
 
 - **No extra install.** PDD Kit installs each proof tool the first time a request needs it. The `pdd-setup` skill does this when needed, so you do not run it yourself.
 - **Languages.** Verus proves Rust, LemmaScript proves TypeScript, and Pulse proves C and C#. TLA+ checks a model of a protocol or state machine. Each of these proof backends has its own skill.
-- **Approve a plan.** Read the plan, then tell the agent in the chat that you approve it.
+- **Confirm intent.** Your agent walks you through the behavior and links to the plan. Confirming the behavior doesn't start a proof. To start one, say “Prove the plan.”
 
 These words appear in the report:
 

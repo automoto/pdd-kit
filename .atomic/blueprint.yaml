@@ -33,6 +33,8 @@ knowledge:
     contents: |
       node --import ./packages/core/test/support/hermetic.ts --test --test-force-exit packages/core/test/tla-backend.test.ts packages/core/src/*/*.model/crosscheck/*.test.mjs tests/ci-proof-jobs.test.ts
       node bin/pdd-kit.mjs tool tla knowledge packages/core/src/mcp/McpRoots.model/McpRoots.tla
+      node packages/core/src/progress/StatusPanel.model/crosscheck/replay.mjs
+      For offline progress replays, put the installed pinned JRE's bin directory on PATH first. The isolated tool folders copy the TLC jar but not Java.
       The CI command uses Bash and find. Only direct .cfg files run; crosscheck inputs and negative tests stay nested.
   - name: plan
     contents: |

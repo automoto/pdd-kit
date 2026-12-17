@@ -39,7 +39,7 @@ The first line is `Status: draft` or `Status: ready to prove`. After the title, 
 
 | Section | What it holds |
 | --- | --- |
-| **Summary** | What the caller must supply, what the operation returns or changes, and its security guarantees. Links lead to the local index, research, and shared definitions. |
+| **Summary** | A diagram shows where the operation fits in the system. Check what the caller supplies, what changes, and what happens on refusal. Links lead to the local index, research, and shared definitions. |
 | **Decisions** | The questions, options, answers, and any chat links. An unresolved question names the assumption the plan makes until you answer. |
 | **Entrypoints** | One heading linked to the implementing source, a one-sentence description, the formal spec or model, and the invariants. |
 | **Glossary** | Terms and assumptions, either here or linked to a shared glossary. |
@@ -64,7 +64,7 @@ These tags give the status of the example, not of your code. `@proved` means tha
 <details>
 <summary>Exact layout rules</summary>
 
-- **Summary:** Start with two labeled bullets, **What it does** and **Entrypoints**. The one nested bullet repeats the entrypoint heading after its number, a colon, and its description word for word. Navigation and scope follow.
+- **Summary:** Start with two labeled bullets, **What it does** and **Entrypoints**. The one nested bullet repeats the entrypoint heading after its number, a colon, and its description word for word. Navigation, a captioned system diagram, and scope follow.
 - **Decisions:** This `## Decisions` subsection comes before `# Entrypoints`. Record an answer as a list item, for example `- **Rounding.** **Answer:** Round half up.`
 - **Entrypoints:** The heading starts with `## 1.` and links the name to its implementation. Next come `- **Description:** <what it does for its caller>`, `### Formal Spec`, `### Formal Model` when a model checks it, and `### Invariants`. The title of each invariant's fold has 200 characters or fewer.
 - **Formal spec:** It holds the whole contract, never cut with `...`. The comment above each promising clause is the invariant's sentence, word for word. The entrypoint's fold shows every invariant's comment, and an invariant's fold shows only its own.
@@ -82,7 +82,9 @@ These tags give the status of the example, not of your code. `@proved` means tha
 
 To change a promise, tell your agent in the chat, in plain words. For example: "The refund cap should be the charge minus earlier refunds, not the charge." Your agent revises the plan and records your answer under **Decisions**.
 
-Your agent asks you only what the code, its tests, and its history do not settle. Until you answer, the plan records the assumption it makes. Each other choice the agent made is in the plan as an assumed decision, which you can override the same way.
+Your agent asks only about behavior the code, tests, and history leave open. It shows how each choice plays out for the same example. Until you answer, the plan records the assumption it makes. You can override any assumed decision.
+
+When you review the plan, the agent walks you through the result and the important exception. The question links to the plan. For the reasoning behind a choice, follow the research link from the plan.
 
 ## When a plan is ready
 
@@ -92,7 +94,7 @@ A plan becomes ready in this order:
 2. Two independent reviewers approve the spec in the same round, with no question to you still open. Your agent starts them as separate agents on other model families. In a round, both reviewers read the same version of the plan. Your agent's report gives their verdicts.
 3. Every invariant holds its formal spec or model, and its tests. A draft, where each of these is one line, is not ready.
 4. Your agent sets `Status: ready to prove` at the top of the entrypoint plan.
-5. You read the plan. Confirming that it matches your intent is not an instruction to start proving. To approve it for proof, tell your agent: "Prove the plan." Your reply does not change the status. Your agent then proves your code against the plan.
+5. You review the proposed behavior. Confirming that it matches your intent is not an instruction to start proving. To approve it for proof, tell your agent: "Prove the plan." Your reply does not change the status. Your agent then proves your code against the plan.
 
 To see what is still missing, read the status and **Decisions**, run the [plan check](#check-a-plans-shape), and read your agent's report. An open question keeps the status at `draft`. You can still ask your agent to prove the code with the assumption that the plan records. The report then says that you did not approve the plan.
 

@@ -129,6 +129,10 @@ mirror the [target modules](../create-plan-artifact/references/layout.md) under 
 not among source modules. Keep the host building, and never
 change the host's toolchain to suit a backend.
 
+Give a [standalone spec](../pdd-plan/SKILL.md#standalone-specifications) a domain name in the
+production source tree. Include it in the project's verification target. Don't add a runtime dependency
+or a dummy implementation to check it.
+
 The backend's skill says what its spec module is and how its build leaves the proof out of what ships;
 `pdd-kit tool verus scaffold --crate <dir>` sets up a Rust crate. Keep checking existing layouts where they are.
 Move them only on request. Follow the backend's skill, including the [TLA+ migration steps](../tla/SKILL.md#the-units-folder).
@@ -143,7 +147,8 @@ leaves the host's code as it is and ties model and code by tests. Add a focused 
 calls the verified code the way the host does. Marshalling and I/O are trusted unless separately verified,
 and each trusted piece still gets a written contract, as the backend's skill shows.
 
-If no behavior is selected or the unit has no implementation yet, verify a small example instead.
+If a standalone spec exists, check it and report exactly what was checked. Otherwise, if no behavior
+is selected or the unit has no implementation yet, verify a small example instead.
 Call it a setup smoke test, not a proof of application code. Leave integration tests that need the
 missing implementation to `pdd-prove`. Don't call a planning stub from the host.
 
@@ -157,6 +162,9 @@ commands, where the proofs live, the check command and its directory, and the ho
 test commands. No walkthroughs, proof coverage, trust analysis, logs or results. For install commands,
 point to `pdd-kit tool <backend> knowledge` rather than copying the versions it prints, here or in your
 reply: a copied version goes stale when pdd-kit updates its tools.
+
+[Show the system](../pdd-voice/SKILL.md#show-the-system) in the reply, not in the setup guide. Trace the
+host call through any binding to the code being checked. Mark a proposed connection as not yet tested.
 
 In the final response, report what changed, how the host uses the verified code, each command with its
 exit code, what is trusted and unproven, and any blocker. `pdd-ship` covers wiring CI, running and
