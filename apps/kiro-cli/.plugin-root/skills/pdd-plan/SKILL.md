@@ -185,6 +185,10 @@ boundaries alongside the contracts in the intent review:
 - `__plan__.md` and `__research__.md`: maintain paired indexes from both roots to every leaf.
   [Validate navigation and coverage programmatically](../create-plan-artifact/references/layout.md#validate-and-report).
 
+In every [intent review question](../create-plan-artifact/SKILL.md#review-the-plan-with-the-engineer),
+show where to read the plan and research. For one operation, include the actual paths to `plans/<key>.md`
+and `research/<key>.md` in the prompt, even when asking again after a revision.
+
 Never store credentials or tokens in plan files or research. Set the status to `ready to prove` only after
 `pdd-kit tool plan check` passes, both reviewers approved in the same round, and every invariant holds its
 formal spec or model and tests. An open question leaves the plan unapproved with its recorded assumption, and

@@ -130,6 +130,15 @@ test("nobody is asked which backend or tool checks the code, and a question asks
   assert.match(await skill("pdd-kit-manual"), /never ask which backend or tool checks the code/);
 });
 
+test("the intent question shows where to read the plan and evidence, including on re-review", async () => {
+  const artifact = await skill("create-plan-artifact");
+  const review = artifact.slice(artifact.indexOf("## Review the plan with the engineer"), artifact.indexOf("## Answer questions"));
+  assert.match(review, /repository-relative paths.*in the question itself.*before the choices/i);
+  assert.match(review, /Plan: `plans\/([^`]+\.md)`.*Research: `research\/\1`/);
+  assert.match(review, /group of operations.*`__plan__\.md` and `__research__\.md`/);
+  assert.match(await skill("pdd-plan"), /intent review question.*`plans\/<key>\.md` and `research\/<key>\.md`.*asking again/);
+});
+
 test("only a pending review of the written plan waits on the person, and an answer isn't permission to prove", async () => {
   const plan = await skill("pdd-plan");
   assert.match(plan, /keep `plan\.intent` [^.]*clarifying/i);

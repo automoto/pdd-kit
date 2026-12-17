@@ -124,13 +124,24 @@ engineer sees it before it is final.
 
 ## Review the plan with the engineer
 
-After writing or materially revising the plan, ask the intent review: "Does this plan match what you
-meant?" (60 characters or less; cover behavior, conditions, scope and trust limits in the body) with
-these choices: **Matches my intent**, **Change the intent** (name the promise to change), **Explain or
-simplify** (another example or a diagram, with the same promises), **Review the formal spec**. Ask it in the
-chat, or with your agent's question prompt when it has one, and record the answer under `## Decisions` in the
-operation plan. After the answer, follow `pdd-plan`’s [progress handoff](../pdd-plan/SKILL.md#after-an-answer)
-before continuing. Saving a decision doesn't advance the bar. When nobody can answer,
+After writing or materially revising a plan, ask whether it matches the engineer's intent. Include the
+actual repository-relative paths to the plan and research **in the question itself**, before the choices.
+Preserve the exact file names and casing. Where links work, use the paths as the clickable text.
+The question may open without the previous message. For example:
+
+> Does this plan match what you meant?
+> Plan: `plans/Refunds/Limit/issue_refund.md`
+> Research: `research/Refunds/Limit/issue_refund.md`
+> Refunds above the remaining balance fail without changing the charge. The proof assumes the stored balance is correct.
+
+Keep the title under 60 characters. Put paths, behavior, conditions, scope and trust limits in the body.
+If there's only one question field, include them there. For a group of operations, name the scope and
+link the nearest shared `__plan__.md` and `__research__.md` indexes. Repeat the paths on each re-review.
+
+Offer **Matches my intent**, **Change the intent** (name the promise to change), **Explain or simplify**
+(another example or a diagram, with the same promises), and **Review the formal spec**. Use the agent's
+question prompt when available, otherwise chat. Record the answer under `## Decisions` in the operation plan.
+After the answer, follow `pdd-plan`’s [progress handoff](../pdd-plan/SKILL.md#after-an-answer) before continuing. Saving a decision doesn't advance the bar. When nobody can answer,
 leave the review open and say so in the hand-off; the plan stays labelled not reviewed, and work goes on.
 "This makes sense" is comprehension, not confirmation. Once the engineer confirms, the plan is the
 specification of record: when code or formal text later disagrees with it, report the disagreement and keep
