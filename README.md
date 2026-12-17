@@ -52,7 +52,7 @@ PDD Kit proves the bodies of your code in the following [supported languages](#s
   </picture>
 </p>
 
-### Security testing
+### Specification testing
 
 A proof is a certificate that the code does what its spec says. It can't show that the spec captures your intent. So, once the proof passes, adversarial agents attack your system to find gaps in your formal spec.
 
