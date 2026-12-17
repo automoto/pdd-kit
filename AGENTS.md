@@ -7,6 +7,7 @@ For setup, tests, and guides by task, see [Contributing](CONTRIBUTING.md).
 Use these rules when you change the code or skills:
 
 - **One core, thin adapters.** Put shared behavior in `packages/core` and skills in `apps/skills/core`. Keep agent names and tool versions out of shared skills.
+- **Keep TLA+ models beside their source.** Put each unit's modules, configurations and `crosscheck/` in `<Module>.model/` at the nearest common source owner.
 - **Check each agent's format against the agent.** Verify manifests, hooks, and settings against a released version.
 - **Check language support** with the pinned tool or its exact source, not documentation, memory, or lists.
 - **In `supports()`, run the tool on existing files only.** Report errors. Reject code the tool translates incorrectly.

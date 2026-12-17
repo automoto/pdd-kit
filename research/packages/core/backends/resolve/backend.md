@@ -8,6 +8,8 @@
 
 The Verus support probe collects diagnostic candidates before reporting whether the file can be translated.
 
+The [registry](../../../../../packages/core/src/backends/registry-rules.ts) supplies the expected model root. The pure check compares each place with that root, not with a fixed repository path. The [registry tests](../../../../../packages/core/test/backends-registry.test.ts) cover the source-local layout and reject a misplaced model. They also check that the registry does not treat a model folder as a backend.
+
 ## Proof strategy
 
 Compare resolution with a real tool probe on the same files. Vary aliases, test neighbors, missing paths and settings. A file extension alone is not evidence of support.

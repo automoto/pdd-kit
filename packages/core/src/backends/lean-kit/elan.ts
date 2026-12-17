@@ -12,6 +12,7 @@ import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 /** A pin's release archives, by the target each is built for. */
 type Archives = Readonly<Record<string, { file: string; sha256: string }>>;
+type LeanRelease = { version: string; toolchain: string; archives: Archives };
 
 /**
  * Each target elan and Lean may publish an archive for, with what `$system` (system.ts's systemLine) reads on the
@@ -72,7 +73,7 @@ export const unsetEverySpelling = (names: readonly string[]) => {
 
 /**
  * The lines that settle the elan home and export it as ELAN_HOME, so every later line and every elan and lake they run
- * use the one folder these lines checked, and nothing derives it again after a `cd`. elan 4.4.0 joins a present
+ * use the one folder these lines checked, and nothing derives it again after a `cd`. elan joins a present
  * ELAN_HOME, an empty one included, to the folder each of its commands runs in (`elan_home`, src/elan-utils/src/utils.rs),
  * so a relative or empty one names a different folder in each Lake package. With no ELAN_HOME the home is HOME's `.elan`.
  * The path must be absolute by the rules of the system the script runs on: it starts with `/` on Linux and macOS; under
@@ -119,14 +120,14 @@ const homeRefusals = {
  * it adds elan's bin folder to `$GITHUB_PATH`, as Windows names it on Windows, so the steps after it find `elan` and
  * `lake`. It is one command a line, so `.join("\n")` is the script.
  */
-export function elanInstallLines(): string[] {
+export function elanInstallLines(pin: LeanRelease = leanToolchainPin): string[] {
   // elan is installed only to run the pinned Lean: on a machine Lean has no build for, such as a Linux whose C library
   // is musl, it stops first, before it downloads anything.
   return [
     "set -eu",
     systemProgramLine,
     systemLine,
-    buildGuardLine(`Lean ${leanToolchainPin.version}`, Object.keys(leanToolchainPin.archives), targetsOf(leanToolchainPin.archives)),
+    buildGuardLine(`Lean ${pin.version}`, Object.keys(pin.archives), targetsOf(pin.archives)),
     "if command -v elan >/dev/null; then exit 0; fi",
     ...elanHomeLines(),
     'work="$(system_run mktemp -d)"',
@@ -147,7 +148,7 @@ export function elanInstallLines(): string[] {
 /**
  * The shell script that installs the pinned Lean toolchain, `leanToolchainPin`, where elan looks for it, so elan never
  * downloads it: elan names the toolchain `leanprover/lean4:v4.34.0` the folder `leanprover--lean4---v4.34.0` under its
- * `toolchains` (`Toolchain::from`, src/elan/toolchain.rs at elan 4.4.0), and runs a toolchain whose folder is there
+ * `toolchains` (`Toolchain::from`, src/elan/toolchain.rs), and runs a toolchain whose folder is there
  * without installing it (`exists`, `install_from_dist_if_not_installed`). The script downloads the release's zip for the
  * machine, checked as `checkedDownload` checks it, into a folder it makes beside that one, unzips it there, and moves its
  * one toolchain folder, which must hold `bin/lean`, into place: it gives the folder elan's name inside its own folder,
@@ -157,19 +158,19 @@ export function elanInstallLines(): string[] {
  * the run uses it if it holds `bin/lean`, and stops otherwise. It runs no elan, so it needs none on PATH. It is one
  * command a line, so `.join("\n")` is the script.
  */
-export function leanToolchainInstallLines(): string[] {
+export function leanToolchainInstallLines(pin: LeanRelease = leanToolchainPin): string[] {
   return [
     "set -eu",
     systemProgramLine,
     ...elanHomeLines(),
     'toolchains="$elan_dir/toolchains"',
-    `dest="$toolchains/${elanToolchainFolder(leanToolchainPin.toolchain)}"`,
+    `dest="$toolchains/${elanToolchainFolder(pin.toolchain)}"`,
     'if [ -e "$dest" ]; then exit 0; fi',
     systemLine,
     'system_run mkdir -p "$toolchains"',
     'work="$(system_run mktemp -d "$toolchains/.pdd-kit-lean.XXXXXX")"',
     "trap 'system_run rm -rf \"$work\"' EXIT",
-    ...checkedDownload(`Lean ${leanToolchainPin.version}`, `https://github.com/leanprover/lean4/releases/download/v${leanToolchainPin.version}`, leanToolchainPin.archives),
+    ...checkedDownload(`Lean ${pin.version}`, `https://github.com/leanprover/lean4/releases/download/v${pin.version}`, pin.archives),
     ...findUnzipLines(),
     unzipLine('"$work/$archive"', '"$work/lean"'),
     'set -- "$work/lean"/*',
@@ -210,17 +211,17 @@ export type PinnedToolchain = { home: string; folder: string; bin: string; lean:
  * go, and what the toolchain's own are, are toolchain-rules.ts's rules; each name is compared in upper case as Node
  * writes it.
  */
-export function pinnedLeanChildEnvironment(env: NodeJS.ProcessEnv, pinned: PinnedToolchain, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
+export function pinnedLeanChildEnvironment(env: NodeJS.ProcessEnv, pinned: PinnedToolchain, platform: NodeJS.Platform = process.platform, pin: LeanRelease = leanToolchainPin): NodeJS.ProcessEnv {
   const entries = Object.entries(env);
   const uppers = entries.map(([name]) => name.toUpperCase());
   const kept = keptVariables(uppers);
   const [pathName, path] = entries[pathIndex(uppers)] ?? ["PATH", undefined];
-  const settings = pinnedSettings(pathName, path ?? "", pinned.bin, pinned.home, leanToolchainPin.toolchain, pinned.lean, pinned.folder, platform === "win32");
+  const settings = pinnedSettings(pathName, path ?? "", pinned.bin, pinned.home, pin.toolchain, pinned.lean, pinned.folder, platform === "win32");
   return Object.fromEntries([...entries.filter((_, at) => kept[at]), ...settings.map(({ name, value }) => [name, value] as const)]);
 }
 
 /** What a check says when the pinned toolchain isn't in `folder` with an executable `bin/lean` and `bin/lake`. */
-export const missingLean = (folder: string) => `Lean ${leanToolchainPin.version} isn't where elan finds it (${folder}), so elan didn't run and downloaded nothing: install it with PDD Kit's pinned Lean install first`;
+export const missingLean = (folder: string, pin: LeanRelease = leanToolchainPin) => `Lean ${pin.version} isn't where elan finds it (${folder}), so elan didn't run and downloaded nothing: install it with PDD Kit's pinned Lean install first`;
 
 /**
  * The pinned Lean toolchain in the elan home `env` names, by the rules `elanHomeLines` applies on `platform`: the
@@ -231,7 +232,7 @@ export const missingLean = (folder: string) => `Lean ${leanToolchainPin.version}
  * toolchain's `bin` doesn't hold an executable `lean` and `lake` there under this system's names. It never falls back to a
  * lake on PATH.
  */
-export async function elanLeanInstalled(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Promise<PinnedLean | { missing: true; problem: string }> {
+export async function elanLeanInstalled(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, pin: LeanRelease = leanToolchainPin): Promise<PinnedLean | { missing: true; problem: string }> {
   const windows = platform === "win32";
   const paths = windows ? win32 : posix;
   const named = env.ELAN_HOME !== undefined ? "ELAN_HOME" : "HOME";
@@ -244,12 +245,12 @@ export async function elanLeanInstalled(env: NodeJS.ProcessEnv = process.env, pl
   if (!(windows ? /^([A-Za-z]:\\|\\\\[^\\]+\\[^\\]+)/.test(normalized) : normalized.startsWith("/"))) return refuse(`${named} ${homeRefusals.relative}`);
   if (normalized.includes(windows ? ";" : ":")) return refuse(`${named} ${homeRefusals.separator}`);
   const home = named === "ELAN_HOME" ? normalized : paths.join(normalized, ".elan");
-  const folder = paths.join(home, "toolchains", elanToolchainFolder(leanToolchainPin.toolchain));
+  const folder = paths.join(home, "toolchains", elanToolchainFolder(pin.toolchain));
   const bin = paths.join(folder, "bin");
   const program = (name: string) => paths.join(bin, windows ? `${name}.exe` : name);
   const runnable = async (path: string) => (await stat(path).catch(() => undefined))?.isFile() === true && (windows || await access(path, constants.X_OK).then(() => true, () => false));
-  if (!await runnable(program("lean")) || !await runnable(program("lake"))) return { missing: true, problem: missingLean(folder) };
-  return { lake: program("lake"), lean: program("lean"), env: pinnedLeanChildEnvironment(env, { home, folder, bin, lean: program("lean") }, platform) };
+  if (!await runnable(program("lean")) || !await runnable(program("lake"))) return { missing: true, problem: missingLean(folder, pin) };
+  return { lake: program("lake"), lean: program("lean"), env: pinnedLeanChildEnvironment(env, { home, folder, bin, lean: program("lean") }, platform, pin) };
 }
 
 export async function pinnedLeanInstalled(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Promise<PinnedLean> {

@@ -22,6 +22,8 @@ Related operations: [`pdd-kit uninstall`](../../../setup/uninstall/uninstall.md)
 
 ## Decisions
 
+For TLA+, check the configurations directly in the unit beside the owning source. The [folder selector](../../../../../packages/core/src/backends/tla/unit.ts) also accepts the two earlier layouts. The `configFolders` examples below describe those compatibility cases, not where to create a model.
+
 [Review: PDD Kit](../../../../../research/verification-scope.md#intent-review).
 
 # Entrypoints
@@ -539,7 +541,7 @@ export function trustLine(hasFiles: boolean): string {
 ```typescript
 export function configFolders(paths: string[], root: string, legacyRoot: string, unitFolder: string, legacyFolder: string): string[] {
   //@ type k nat
-  // The TLC check runs the configurations of each folder right below models/tla or verified/tla that a unit's file path names, once each in the paths' order, and of the unit's own folders when none does
+  // The legacy TLC rule selects each named unit folder once in file order, or both supplied fallback folders when no file names a unit
   //@ ensures exists(k: nat, k < paths.length && (configFolder(paths[k], root) !== "" || configFolder(paths[k], legacyRoot) !== "")) ==> \result === foldersFrom(paths, root, legacyRoot, 0, [])
   //@ ensures exists(k: nat, k < paths.length && (configFolder(paths[k], root) !== "" || configFolder(paths[k], legacyRoot) !== "")) ==> forall(f: string, (f in \result) <==> exists(k: nat, k < paths.length && f !== "" && (f === configFolder(paths[k], root) || f === configFolder(paths[k], legacyRoot))))
   //@ ensures exists(k: nat, k < paths.length && (configFolder(paths[k], root) !== "" || configFolder(paths[k], legacyRoot) !== "")) ==> forall(i: nat, forall(j: nat, i < j && j < \result.length ==> \result[i] !== \result[j]))
@@ -8987,7 +8989,7 @@ Scenario: verus-backend-rules-domain.test.ts: each rule against the expression i
 </details>
 
 <details>
-<summary>The TLC check runs the configurations of each folder right below models/tla or verified/tla that a unit's file path names, once each in the paths' order, and of the unit's own folders when none does</summary>
+<summary>The legacy TLC rule selects each named unit folder once in file order, or both supplied fallback folders when no file names a unit</summary>
 
 ```mermaid
 flowchart LR
@@ -9006,7 +9008,7 @@ flowchart LR
 ```typescript
 export function configFolders(paths: string[], root: string, legacyRoot: string, unitFolder: string, legacyFolder: string): string[] {
   //@ type k nat
-  // The TLC check runs the configurations of each folder right below models/tla or verified/tla that a unit's file path names, once each in the paths' order, and of the unit's own folders when none does
+  // The legacy TLC rule selects each named unit folder once in file order, or both supplied fallback folders when no file names a unit
   //@ ensures exists(k: nat, k < paths.length && (configFolder(paths[k], root) !== "" || configFolder(paths[k], legacyRoot) !== "")) ==> \result === foldersFrom(paths, root, legacyRoot, 0, [])
   //@ ensures exists(k: nat, k < paths.length && (configFolder(paths[k], root) !== "" || configFolder(paths[k], legacyRoot) !== "")) ==> forall(f: string, (f in \result) <==> exists(k: nat, k < paths.length && f !== "" && (f === configFolder(paths[k], root) || f === configFolder(paths[k], legacyRoot))))
   //@ ensures exists(k: nat, k < paths.length && (configFolder(paths[k], root) !== "" || configFolder(paths[k], legacyRoot) !== "")) ==> forall(i: nat, forall(j: nat, i < j && j < \result.length ==> \result[i] !== \result[j]))

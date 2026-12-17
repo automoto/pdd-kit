@@ -5,7 +5,9 @@ import { join, resolve } from "node:path";
 import { sh } from "../../shell-lines.ts";
 import { runProcess, shellQuote } from "../../workflows/lib/processes.ts";
 import { realPathAsStored } from "../../workflows/lib/repository-paths.ts";
+import { modelSuffix } from "../layout.ts";
 import type { Command } from "../types.ts";
+import { previousRoot, verifiedRoot } from "./unit.ts";
 import { tlcConfigGapsAwk } from "./config.ts";
 import { javaRuntimePin, tlaJar, tlaJarInShell, tlaToolsPin, verifiedDownload } from "./pins.ts";
 
@@ -74,48 +76,59 @@ const uncheckedRefusals = [
   `  if [ "$code" -eq 0 ] && { grep -E '^Error: ' "$out" | grep -qvxE 'Error: The behavior up to this point is:|Error: The following behavior constitutes a counter-example:' || grep -qE '^\\*\\*\\* Errors: [0-9]+$' "$out"; }; then echo "FAILED: TLC printed an error or a violation for $spec with $cfg, though it exited 0" >&2; status=1; fi`,
 ];
 
+const discoverConfigs = [
+  sh`find . -type d \\( -name .git -o -name node_modules -o -name .lake -o -name .pdd-kit -o -name .atomic -o -path '*/test/fixtures' \\) -prune -o -type d -name ${`*${modelSuffix}`} -prune -print0 > "$meta/units" || exit 1`.text,
+  sh`set -- ${previousRoot}/*/*.cfg ${verifiedRoot}/*/*.cfg`.text,
+  'while IFS= read -r -d "" folder; do',
+  '  configs=("$folder"/*.cfg)',
+  '  if [ ! -f "${configs[0]}" ]; then echo "No .cfg in $folder" >&2; exit 1; fi',
+  '  set -- "$@" "${configs[@]}"',
+  'done < "$meta/units"',
+];
+
 /**
- * TLC on every configuration `configs` (a shell glob of `.cfg` files) matches: each `<Name>.cfg` with a `<Name>.tla`
+ * TLC on the unit's `configs` glob, or all model folders in CI: each `<Name>.cfg` with a `<Name>.tla`
  * beside it, run in its folder, printing what TLC prints. The command fails when TLC fails on any of them, when a `.cfg`
  * has no module beside it, or when the glob matches none. `strict` also fails on a run whose result is unchecked, as the prove command must: a bound
  * TLC stopped at, a liveness check under symmetry or a configuration that checks nothing is never a proof. When TLC's only
  * failures are that it couldn't read the spec or the configuration (its exit status 150 or 151: a parse or semantic
  * error), it checked no property, so the command exits 125, as a check does that can't test what it was given.
  */
-export function tlcOverConfigs(configs: string, strict: boolean): Command {
-  return {
-    argv: ["sh", "-c", [
-      "set -u",
-      ...tlcRuntime,
-      // The scratch folder must exist, and its path is made absolute and physical, with no CDPATH: TLC runs from the
-      // configuration's folder. Its removal is armed with the name mktemp gave, before anything else can fail. The template
-      // names TMPDIR itself, as macOS's mktemp -d with none ignores it.
-      `made=$(mktemp -d "\${TMPDIR:-/tmp}/pdd-kit-tlc.XXXXXX") || { echo "No scratch folder could be made for TLC, so it didn't run." >&2; exit 1; }`,
-      'trap \'rm -rf "$made"\' EXIT',
-      `meta=$(CDPATH= cd -P -- "$made" && pwd -P) && [ -d "$meta" ] || { echo "No scratch folder could be made for TLC, so it didn't run." >&2; exit 1; }`,
-      "status=0",
-      "unread=0",
-      "runs=0",
-      `for cfg in ${configs}; do`,
-      '  [ -f "$cfg" ] || continue',
-      '  spec="${cfg%.cfg}.tla"',
-      '  if [ ! -f "$spec" ]; then echo "$cfg has no $spec beside it" >&2; status=1; continue; fi',
-      "  runs=$((runs + 1))",
-      '  out="$meta/out-$runs"',
-      '  echo "== TLC on $spec with $cfg"',
-      '  mkdir "$meta/tmp-$runs" || { echo "TLC\'s temporary folder $meta/tmp-$runs couldn\'t be made, so TLC didn\'t run." >&2; exit 1; }',
-      `  (cd "$(dirname "$cfg")" && java ${javaOptions.join(" ")} -Djava.io.tmpdir="$meta/tmp-$runs" -cp "$jar" tlc2.TLC -workers auto -cleanup -metadir "$meta/states-$runs" -config "$(basename "$cfg")" "$(basename "$spec")") > "$out" 2>&1`,
-      "  code=$?",
-      '  cat "$out"',
-      '  if [ "$code" -eq 150 ] || [ "$code" -eq 151 ]; then unread=1; continue; fi',
-      '  if [ "$code" -ne 0 ]; then status=1; continue; fi',
-      ...strict ? uncheckedRefusals : [],
-      "done",
-      `if [ "$runs" -eq 0 ]; then echo ${shellQuote(`No .cfg with a .tla of the same name matches ${configs}: TLC checked nothing`)} >&2; exit 1; fi`,
-      'if [ "$status" -eq 0 ] && [ "$unread" -eq 1 ]; then exit 125; fi',
-      'exit "$status"',
-    ].join("\n")],
-  };
+export function tlcOverConfigs(configs: string | undefined, strict: boolean): Command {
+  const script = [
+    "set -u",
+    ...tlcRuntime,
+    // The scratch folder must exist, and its path is made absolute and physical, with no CDPATH: TLC runs from the
+    // configuration's folder. Its removal is armed with the name mktemp gave, before anything else can fail. The template
+    // names TMPDIR itself, as macOS's mktemp -d with none ignores it.
+    `made=$(mktemp -d "\${TMPDIR:-/tmp}/pdd-kit-tlc.XXXXXX") || { echo "No scratch folder could be made for TLC, so it didn't run." >&2; exit 1; }`,
+    'trap \'rm -rf "$made"\' EXIT',
+    `meta=$(CDPATH= cd -P -- "$made" && pwd -P) && [ -d "$meta" ] || { echo "No scratch folder could be made for TLC, so it didn't run." >&2; exit 1; }`,
+    "status=0",
+    "unread=0",
+    "runs=0",
+    ...configs === undefined ? discoverConfigs : [],
+    `for cfg in ${configs ?? '"$@"'}; do`,
+    '  [ -f "$cfg" ] || continue',
+    '  spec="${cfg%.cfg}.tla"',
+    '  if [ ! -f "$spec" ]; then echo "$cfg has no $spec beside it" >&2; status=1; continue; fi',
+    "  runs=$((runs + 1))",
+    '  out="$meta/out-$runs"',
+    '  printf "== TLC on %s with %s\\n" "$spec" "$cfg"',
+    '  case "$cfg" in */*) dir=${cfg%/*} ;; *) dir=. ;; esac',
+    '  mkdir "$meta/tmp-$runs" || { echo "TLC\'s temporary folder $meta/tmp-$runs couldn\'t be made, so TLC didn\'t run." >&2; exit 1; }',
+    `  (CDPATH= cd -- "\${dir:-/}" && java ${javaOptions.join(" ")} -Djava.io.tmpdir="$meta/tmp-$runs" -cp "$jar" tlc2.TLC -workers auto -cleanup -metadir "$meta/states-$runs" -config "\${cfg##*/}" "\${spec##*/}") > "$out" 2>&1`,
+    "  code=$?",
+    '  cat "$out"',
+    '  if [ "$code" -eq 150 ] || [ "$code" -eq 151 ]; then unread=1; continue; fi',
+    '  if [ "$code" -ne 0 ]; then status=1; continue; fi',
+    ...strict ? uncheckedRefusals : [],
+    "done",
+    `if [ "$runs" -eq 0 ]; then echo ${shellQuote(`No .cfg with a .tla of the same name matches ${configs ?? "the project's model folders"}: TLC checked nothing`)} >&2; exit 1; fi`,
+    'if [ "$status" -eq 0 ] && [ "$unread" -eq 1 ]; then exit 125; fi',
+    'exit "$status"',
+  ].join("\n");
+  return { argv: configs === undefined ? ["bash", "--norc", "--noprofile", "-c", script] : ["sh", "-c", script] };
 }
 
 export const installTlaTools: Command = {

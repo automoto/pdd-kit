@@ -1,7 +1,7 @@
 ---
 name: tla
 description: >
-  TLA+ and TLC in pdd-kit's models/tla/: model, check and audit protocols between actors (services,
+  Use TLA+ and TLC to model, check and audit protocols beside the code that implements them (services,
   nodes, workers, browser tabs, lossy-network retries) and state machines no in-place backend takes,
   like a double submit. Use for the TLA+ work itself (specs, configs, TLC traces, fairness, trace
   replay); plan and prove stages start in pdd-plan or pdd-prove.
@@ -30,10 +30,15 @@ refines the model.
 
 ## The unit's folder
 
-Each unit has a folder, `models/tla/<Module>/`, where `<Module>` is the unit's name in PascalCase, as its check command
-names it; TLA+ requires each file to be named for the module it holds. Nothing else is added to the project. A project of
-the earlier layout, with `verified/tla/<Module>/` and a top-level `crosscheck/<Module>/`, is still checked there; to move
-it, move the folder to `models/tla/<Module>/` and the harness into its `crosscheck/`. Nothing new goes under `verified/`.
+Put `<Module>.model/` beside the source that owns the behavior. Use the unit's PascalCase name for
+`<Module>`. For `src/queue/lease.ts`, put `Lease.tla` in `src/queue/Lease.model/`. The folder
+keeps the files TLC reads together and lets CI find the unit without treating unrelated `.cfg` files as checks.
+For a shared protocol, use the nearest common source owner. For a protocol without an implementation,
+choose its logical home in the target project. Don't create a separate model tree.
+
+Check existing units where they are. When asked to migrate, move the whole unit beside its source.
+Bring any top-level `crosscheck/<Module>/` into the unit as `crosscheck/`. Update imports, manifest
+paths, plan and research links, and CI commands. Rerun the configurations and replay before retiring old paths.
 
 | File | What it is |
 |---|---|
@@ -44,25 +49,25 @@ it, move the folder to `models/tla/<Module>/` and the harness into its `crossche
 | `<Module>Clients.tla` | what the protocol's clients rely on, stated over the spec |
 | `crosscheck/manifest.json` | the trace replay: `replay`, an argv array run in that folder, records `$PDD_CASES` traces of the real code from the seed in `$PDD_SEED`, replays each into TLC, and prints, last, one JSON line `{"cases", "edge_cases", "disagreements", "replayed", "examples"}`, where `replayed`, the traces TLC judged, must equal `cases` plus `edge_cases` |
 
-Run `pdd-kit tool tla knowledge` to get the check and prove command templates. Replace `Unit` in their paths
-with the unit's module name. The check pairs each `<Name>.cfg` in the unit's folder with a `<Name>.tla` beside it.
-It doesn't read configurations outside `models/tla/<Module>/` and `verified/tla/<Module>/`.
-The check exits `1` if a module is missing, if there are no pairs, or if any TLC process exits nonzero.
+Run `pdd-kit tool tla knowledge src/queue/Lease.model/Lease.tla` with the actual model path.
+The check pairs each `<Name>.cfg` directly in the unit's folder with a `<Name>.tla` beside it.
+Keep replay inputs and intentionally failing cases in subfolders so they aren't part of the passing checks.
+A missing module, no pairs or a nonzero TLC exit fails the check.
 
 The following table lists the check commands and related tools:
 
 | Job | Command |
 |---|---|
-| Check the unit's configurations | The check command from `pdd-kit tool tla knowledge` |
-| Prove: run the same checks and fail on any run whose result is unchecked | The prove command from `pdd-kit tool tla knowledge` |
+| Check the unit's configurations | The check command from `pdd-kit tool tla knowledge <path-to-model.tla>` |
+| Prove: run the same checks and fail on any run whose result is unchecked | The prove command from `pdd-kit tool tla knowledge <path-to-model.tla>` |
 | Run TLC once and read `PASS`, `COUNTEREXAMPLE` with a trace, `UNCHECKED` with a reason, or `ERROR` | `pdd-kit tool tla tlc <Spec.tla> [--config <file.cfg>] [TLC options…]` |
 | Write a configuration from an explicit decision for each setting | `pdd-kit tool tla cfg <model.json> [--out <file.cfg>]` |
-| Replay traces from the project root | `pdd-kit tool tla differential models/tla/<Module>/crosscheck --out <report.json> [--seed <s>]` |
+| Replay traces from the project root | `pdd-kit tool tla differential <owner>/<Module>.model/crosscheck --out <report.json> [--seed <s>]` |
 | Run Apalache's symbolic checks (installs Apalache on first use) | `pdd-kit tool tla apalache <apalache-mc arguments…>` |
 
 The single-run `pdd-kit tool tla tlc` wrapper exits `0` only on `PASS`, and `1` on a counterexample, an error or an
 `UNCHECKED` run (`125` when TLC couldn't read the spec or configuration). Read the verdict and the printed `exit` line
-too. The unit's prove command is the gate CI runs.
+too. For CI, use the CI step from `knowledge`. It runs the strict checks across units, not just the named model.
 
 `pdd-kit tool tla install` installs the pinned Java runtime and the TLA+ tools jar, which contains TLC and the SANY
 parser. The backend finds the runtime in its tools folder. Apalache installs on first use.
@@ -140,7 +145,7 @@ As a verifier or an adversary, before you accept a TLC pass:
 7. Run the trace replay on traces the model's author didn't choose: a failing test, a recorded run under load, a run
    with a crash injected.
 8. Compare the model, the spec and every configuration with the plan's accepted commit
-   (`git diff <commit> -- models/tla/<Module>`), never with the worktree's copy.
+   (`git diff <commit> -- <owner>/<Module>.model`), never with the worktree's copy.
 9. Hunt the cheat catalogue, and as an attacker work the attacker's table, both in
    [references/attacking.md](references/attacking.md), which is for audits and attacks only.
 

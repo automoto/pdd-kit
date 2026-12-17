@@ -122,9 +122,9 @@ Replace the following:
 - `WORK_DIR`: A scratch folder outside your project. `mutate` copies the project there, so your checkout stays as it is.
 - `REPORT_FILE`: The JSON report to write or read.
 - `FILE`: A file to change, or with `--input`, a file that the check reads, so the report records its hash.
-- `CROSSCHECK_DIR`: The unit's crosscheck folder, such as `models/tla/MODULE/crosscheck/`, or its `manifest.json`.
+- `CROSSCHECK_DIR`: The unit's crosscheck folder, such as `src/queue/Lease.model/crosscheck/`, or its `manifest.json`.
 - `UNIT`: The unit's name. `SEED`, `SECONDS`, and `COUNT` are a random seed, a time limit, and a count.
-- The spec file is the one that `--kind spec` changes. For Verus, it is the unit's own source file, plus `src/verus_specs.rs`. For TLA+, it is in `models/tla/<Module>/`.
+- The spec file is the one that `--kind spec` changes. For Verus, it is the unit's own source file, plus `src/verus_specs.rs`. For TLA+, it sits beside the model, for example `src/queue/Lease.model/LeaseSpec.tla`.
 - `mutate` never changes a comment or a string. In TypeScript and JavaScript, the code inside a template literal's `${…}` is code, and only the template's text is a string.
 - A file can hold its own spec. Then `--kind spec` changes only that spec, and `--kind code` changes only the rest. A file holds its own spec in these places:
   - TypeScript: LemmaScript's `//@` lines.

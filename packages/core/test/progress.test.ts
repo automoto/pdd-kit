@@ -1041,7 +1041,7 @@ test("only a successful TLC verdict on the plan's model advances it, and a repea
 
 test("TLC needs every configuration beside a linked model to pass with its own module", native, async t => {
   const root = await project(t, true);
-  const dir = "models/tla/Example";
+  const dir = "src/refunds/Example.model";
   await mkdir(join(root, dir, "crosscheck"), { recursive: true });
   await writeFile(join(root, dir, "crosscheck", "Ignored.cfg"), "");
   await writeFile(join(root, dir, "ExampleSpec.tla"), "---- MODULE ExampleSpec ----\n====\n");

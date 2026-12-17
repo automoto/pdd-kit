@@ -399,6 +399,7 @@ test("the shipped sources are what the packages publish plus the production code
   const roots = ["bin/pdd-kit.mjs", "packages/core/bin/pdd-kit.mjs", "packages/core/node.mjs", "packages/core/register-typescript.mjs", "packages/natives/binding.mjs", "packages/natives/ensure.mjs", "packages/natives/index.js", "packages/setup/src/index.ts", "apps/claude-code-plugin/.plugin-root/scripts/pdd-kit.mjs"];
   for (const root of roots) assert.ok(files.has(root), `the guards read ${root}`);
   assert.deepEqual([...files].filter(file => file.startsWith("scripts/tools/")), [], "the tool set's build scripts are left out");
+  assert.deepEqual([...files].filter(file => file.includes(".model/")), [], "model replay harnesses stay out of shipped code");
   const wrong = [...files].filter(file => /\.test\.[cm]?[jt]s$/.test(file) || /(^|\/)tests?\//.test(file) || /\.d\.[cm]?ts$/.test(file) || file.endsWith("trust-gate-body.mjs") || file.endsWith("trust-kit/body.mjs"));
   assert.deepEqual(wrong, []);
 });

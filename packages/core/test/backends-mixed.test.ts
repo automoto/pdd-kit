@@ -64,7 +64,7 @@ test("one project mixes backends by what each unit is: a TLA+ protocol unit, a L
         ["session refresh", null],
     ]);
     assert.deepEqual(resolutions.map(resolution => resolution.why), [
-        "credential handshake is a protocol between several actors, whose guarantees hold over every interleaving its model checker explores, so it goes to tla. TLC checks its model in models/tla/CredentialHandshake, and replaying the real code's traces into TLC checks the model against the code.",
+        "credential handshake is a protocol between several actors, whose guarantees hold over every interleaving its model checker explores, so it goes to tla. TLC checks its model in src/CredentialHandshake.model, and replaying the real code's traces into TLC checks the model against the code.",
         "clamp is a pure function, which its language's own backend verifies in place. lemmascript is the default backend for javascript.",
         "session refresh is stateful or async code, which its language's own backend proves in place when its tool accepts the code. lemmascript is the default backend for javascript. lemmascript refused it: lsc gen --backend=lean refuses src/session.ts: Unsupported expression: await fetchToken(token). It names no fallback, so no backend verifies this unit: it stays a trusted boundary with tests.",
     ], "each unit gets one line: its backend and why");
@@ -89,8 +89,8 @@ test("the mixed project's verified units each run their own checker in the same 
         });
         for (const { backend, result } of ran) assert.equal(result.status, 0, `${backend}: ${result.stdout}${result.stderr}`);
         const [handshake, clamp] = ran.map(({ result }) => result.stdout);
-        assert.match(handshake!, /== TLC on models\/tla\/CredentialHandshake\/MCCredentialHandshake\.tla/);
-        assert.match(handshake!, /== TLC on models\/tla\/CredentialHandshake\/CredentialHandshakeSpots\.tla/);
+        assert.match(handshake!, /== TLC on src\/CredentialHandshake\.model\/MCCredentialHandshake\.tla/);
+        assert.match(handshake!, /== TLC on src\/CredentialHandshake\.model\/CredentialHandshakeSpots\.tla/);
         assert.equal(handshake!.match(/^Model checking completed\. No error has been found\.$/gm)?.length, 2);
         assert.match(clamp!, /Built .*clamp\.def/);
     } finally {

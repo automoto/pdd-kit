@@ -1,5 +1,6 @@
 import { backendSetupKnowledge, checkCommand, checkStep, proveCommand, shellLine, sourcesOf } from "./knowledge.ts";
 import { registry } from "./registry.ts";
+import { installNativeLean, nativeLeanHelp } from "./lean-kit/native.ts";
 import { planCall, toolStep } from "./dispatch-rules.ts";
 import { formatEntries, formatToolHelp, readOptions, UsageError, type ToolHelp } from "./tool-help.ts";
 import type { BackendGate, BackendTool, ProofBackend } from "./types.ts";
@@ -340,6 +341,7 @@ export function toolUsage(backends: readonly ProofBackend[] = registry, singleBa
 
   const commandEntries = [
     { term: "backend <file>…", description: whichSummary },
+    { term: "lean install", description: nativeLeanHelp.summary },
     { term: "plan check <plan.md>…", description: planCheckHelp.summary },
     { term: "env [--shell sh|powershell]", description: envHelp.summary },
     { term: "progress {record|plans|show|watch|status-line|hook}", description: progressSummary },
@@ -383,6 +385,23 @@ const asksForHelp = (arg: string | undefined) => arg === "-h" || arg === "--help
  */
 export async function runTool(backendId: string | undefined, name: string | undefined, args: readonly string[], io: Io, signal = new AbortController().signal, backends: readonly ProofBackend[] = registry): Promise<number> {
   if (backendId === "progress") return await runProgress(name, args, io, backendTitles(backends), signal);
+  if (backendId === "lean") {
+    if (name === undefined || asksForHelp(name) || args.some(asksForHelp)) {
+      io.out(`${formatToolHelp(nativeLeanHelp)}\n`);
+      return 0;
+    }
+    if (name !== "install" || args.length) {
+      io.err("Usage: pdd-kit tool lean install\n");
+      return 2;
+    }
+    try {
+      io.out(`Native Lean toolchain: ${await installNativeLean(signal)}\n`);
+      return 0;
+    } catch (error) {
+      io.err(`lean install failed: ${error instanceof Error ? error.message : String(error)}\n`);
+      return 1;
+    }
+  }
   const backend = backends.find(entry => entry.id === backendId);
   const step = toolStep(
     backendId !== undefined,
@@ -420,7 +439,7 @@ export async function runTool(backendId: string | undefined, name: string | unde
       io.err(`pdd-kit tool has no option ${backendId}. Run pdd-kit tool --help for its commands and backends.\n`);
       return 2;
     case "unknown-backend":
-      io.err(`pdd-kit tool has no backend or command "${backendId}". Its backends are ${backends.map(entry => entry.id).join(", ")}, and its commands are backend, plan check, env and progress. Run pdd-kit tool --help for what each does.\n`);
+      io.err(`pdd-kit tool has no backend or command "${backendId}". Its backends are ${backends.map(entry => entry.id).join(", ")}, and its commands are backend, lean install, plan check, env and progress. Run pdd-kit tool --help for what each does.\n`);
       return 2;
     case "backend-tools":
       io.out(toolUsage([backend!], true));

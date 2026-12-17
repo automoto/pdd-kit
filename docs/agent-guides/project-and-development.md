@@ -24,14 +24,14 @@ pdd-kit/
 │   └── skills/core/        # The skills (agentskills.io format), one source for every agent
 ├── packages/
 │   ├── core/               # @githubnext/pdd-kit-core: proof backends and pins, plan check, workflow helpers, the ast_grep tool, the MCP server
-│   │   ├── src/backends/   # One folder per proof backend (verus, lemmascript, pulse-c, pulse-csharp, tla), and registry.ts, which lists them
+│   │   ├── src/backends/   # Proof backends and registry.ts, which lists them
+│   │   ├── src/mcp/        # The MCP server, with McpRoots.model/ and McpProgress.model/ beside it
 │   │   └── bin/            # The pdd-kit command: pdd-kit.mjs, and the pdd-kit (sh), pdd-kit.ps1 and pdd-kit.cmd wrappers for an agent's PATH
 │   ├── setup/              # @githubnext/pdd-kit-setup: pdd-kit setup and pdd-kit uninstall, with each agent's own commands
 │   └── natives/            # @githubnext/pdd-kit-natives: the Rust napi-rs ast-grep module, with 62 grammars
 ├── bin/pdd-kit.mjs         # The pdd-kit command in a checkout (node bin/pdd-kit.mjs): runs packages/core/bin/pdd-kit.mjs
 ├── plans/                  # Guarantees by module and entrypoint, starting at __plan__.md
 ├── research/               # Evidence and proof strategies for the same modules, starting at __research__.md
-├── models/                 # Executable models and their checks
 ├── scripts/                # install.sh, install.ps1 and install.cmd, the release scripts, and build helpers
 ├── tests/                  # Tests that cover more than one package: manifests, skills, installers
 ├── docs/agent-guides/      # The topic guides; AGENTS.md is their map

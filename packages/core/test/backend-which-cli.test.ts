@@ -45,6 +45,15 @@ test("pdd-kit tool backend names the backend that takes a unit's files, by the l
     assert.match(protocol.out, /^Handshake \(server\/handshake\.go, go\): tla, on a model of the code\n/);
 });
 
+test("native Lean uses Lake directly without claiming a check or replacing a protocol model", async () => {
+    const lean = await which(["Refunds/Limit.lean"]);
+    assert.equal(lean.code, 0, lean.err);
+    assert.match(lean.out, /use Lean directly with Lake/);
+    assert.match(lean.out, /No PDD Kit backend ran or checked this file/);
+    const protocol = await which(["--subject", "protocol", "Refunds/Limit.lean"]);
+    assert.match(protocol.out, /tla, on a model of the code/);
+});
+
 test("pdd-kit tool backend checks a backend the plan or a person chose and never replaces it: a refused choice exits 1 with the tool's reason", async () => {
     const refused = await which(["--backend", "verus", "src/parse.rs"]);
     assert.equal(refused.code, 1);

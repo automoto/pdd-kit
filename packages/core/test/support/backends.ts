@@ -19,7 +19,7 @@ export function fakeBackend(overrides: Partial<ProofBackend> & Pick<ProofBackend
         supports: accepts(inPlace),
         setup: {
             pins: [],
-            layout: { root: modelRoot(overrides.id), spec: `${modelRoot(overrides.id)}/Spec`, spots: `${modelRoot(overrides.id)}/Spots`, clients: `${modelRoot(overrides.id)}/Clients`, crosscheck: `${modelRoot(overrides.id)}/crosscheck` },
+            layout: { root: modelRoot, spec: `${modelRoot}/Spec`, spots: `${modelRoot}/Spots`, clients: `${modelRoot}/Clients`, crosscheck: `${modelRoot}/crosscheck` },
             install: [],
             ready: noop,
         },

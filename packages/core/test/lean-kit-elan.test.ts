@@ -1,4 +1,4 @@
-import { temporary } from "./support/hermetic.ts";
+import { setVariables, temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -12,13 +12,48 @@ import { systemLine } from "../src/backends/system.ts";
 import { findUnzipLines, unzipLine } from "../src/backends/unzip-rules.ts";
 import { elanInstallLines, leanToolchainInstallLines, pinnedLeanEnvironment, pinnedLeanInstalled, pinnedLeanPackageLines } from "../src/backends/lean-kit/elan.ts";
 import { pinnedLeanLines } from "../src/backends/lean-kit/lean-shell.ts";
-import { elanPin, leanToolchainPin } from "../src/backends/lean-kit/pins.ts";
+import { elanPin, elanToolchainFolder, leanToolchainPin, nativeLeanPin } from "../src/backends/lean-kit/pins.ts";
+import { runTool } from "../src/backends/tool-cli.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { lemmascript, lemmascriptBootstrap } from "../src/backends/lemmascript/index.ts";
 
 const run = promisify(execFile);
 const skipWithoutShell = process.platform === "win32" ? "the fake elan-init and its archive are a shell script and a tar.gz" : false;
 const releases = `https://github.com/leanprover/elan/releases/download/v${elanPin.version}/`;
+
+test("native Lean installs separately from the release required by LemmaScript", () => {
+  const script = leanToolchainInstallLines(nativeLeanPin).join("\n");
+  assert.ok(script.includes(`https://github.com/leanprover/lean4/releases/download/v${nativeLeanPin.version}/$archive`));
+  assert.ok(script.includes(elanToolchainFolder(nativeLeanPin.toolchain)));
+  for (const { file, sha256 } of Object.values(nativeLeanPin.archives)) {
+    assert.ok(script.includes(`archive=${file} pinned=${sha256}`));
+  }
+  assert.equal(leanToolchainPin.toolchain, lscPin.lean);
+});
+
+test("lean install checks the native toolchain offline, refusing a missing or mismatched installation", { skip: skipWithoutShell }, async t => {
+  const home = temporary("pdd-kit-native-lean-");
+  const bin = join(home, "toolchains", elanToolchainFolder(nativeLeanPin.toolchain), "bin");
+  setVariables(t, { ELAN_HOME: home, ELAN_TOOLCHAIN: lscPin.lean, ATOMIC_OFFLINE: "1" });
+  const install = async (...args: string[]) => {
+    let out = "", err = "";
+    const code = await runTool("lean", "install", args, { out: text => { out += text; }, err: text => { err += text; } });
+    return { code, out, err };
+  };
+  assert.equal((await install("unexpected")).code, 2);
+  const missing = await install();
+  assert.equal(missing.code, 1);
+  assert.match(missing.err, /offline/);
+  await mkdir(bin, { recursive: true });
+  await writeFile(join(bin, "lean"), "#!/bin/sh\necho wrong\n", { mode: 0o755 });
+  await writeFile(join(bin, "lake"), `#!/bin/sh\ntest "$ELAN_TOOLCHAIN" = "${nativeLeanPin.toolchain}"\n`, { mode: 0o755 });
+  assert.equal((await install()).code, 1);
+  await writeFile(join(bin, "lean"), `#!/bin/sh\ntest "$1" = --githash && echo ${nativeLeanPin.commit}\n`);
+  assert.deepEqual(await install(), { code: 0, out: `Native Lean toolchain: ${nativeLeanPin.toolchain}\n`, err: "" });
+  assert.equal(process.env.ELAN_TOOLCHAIN, lscPin.lean);
+  await writeFile(join(bin, "lake"), "#!/bin/sh\nexit 1\n");
+  assert.equal((await install()).code, 1);
+});
 
 test("the internal CI bootstrap checks the pinned elan release archive's SHA-256 before installing the Lean toolchain", () => {
   const script = lemmascriptBootstrap[1]!.run.argv[2]!;

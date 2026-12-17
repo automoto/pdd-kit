@@ -67,6 +67,9 @@ export const whichHelp: ToolHelp = {
 const relationWords: Record<string, string> = { "in-place": "in place", model: "on a model of the code", extraction: "by extraction" };
 
 const answer = (resolution: Resolution, source: string, language: string) => {
+  if (language === "lean" && resolution.backend === null && resolution.refusedBy === undefined) {
+    return `${resolution.unit} (${source}, lean): use Lean directly with Lake.\nFor a new project, run pdd-kit tool lean install. Build the proof targets with lake --wfail build. No PDD Kit backend ran or checked this file.`;
+  }
   const what = resolution.backend === null
     ? "no backend verifies it; it stays a trusted boundary with tests"
     : `${resolution.backend}, ${relationWords[resolution.relation] ?? resolution.relation}`;

@@ -29,7 +29,25 @@ The agent loads the `pdd-kit-manual` skill, which picks one of two paths and tel
 
 ### New projects and migrations
 
-You can review the module layout and contracts together before the agent implements anything. For example, start in an empty project folder and ask:
+Start in an empty project folder and describe the behavior. For example:
+
+```text
+Build a verified refund calculator from scratch. Refuse refunds above the remaining balance.
+```
+
+With no target language specified, your agent uses Lean for both the code and the proofs. Your agent runs `pdd-kit tool lean install` and records the toolchain it prints in the new package's `lean-toolchain` file. You review the proposed modules and theorem statements before implementation. Your agent builds the package with Lake and checks the proofs with Lean.
+
+A new Lean library follows the layout of [Mathlib](https://github.com/leanprover-community/mathlib4) and [Batteries](https://github.com/leanprover-community/batteries). For example, `Refunds.lean` sits beside `Refunds/` and the Lake configuration. It imports `Refunds.Limit` from `Refunds/Limit.lean`, where the function and its proof live. A port from Rust doesn't need a `crates/` or `src/` wrapper.
+
+The same default applies when the source exists but the destination is new:
+
+```text
+Migrate the Python refund calculator into a new project. Preserve its rounding and error behavior.
+```
+
+Python describes the original code, not the target. Your agent maps the original operations to Lean modules and compares both implementations on shared examples. The Lean proofs cover the new implementation. Matching examples alone don't prove that the two implementations are equivalent.
+
+To choose another language, name it in your request:
 
 ```text
 Plan a new Rust library for refunds. Add the signature and contract for issue_refund.
@@ -38,7 +56,7 @@ Refuse amounts above the remaining balance without changing the charge.
 
 `pdd-plan` follows common practice for the language, framework and kind of application. Here it creates `Cargo.toml` and declares the refunds module in `src/lib.rs`. In `src/refunds.rs`, it writes the signature and contract for `issue_refund`. A stub marks the missing body. After plan approval, `pdd-prove` implements and proves `issue_refund` in `src/refunds.rs`.
 
-For a migration, start in the target service instead:
+If the destination already exists, start in the target service instead:
 
 ```text
 Plan the migration of refunds into this service. Add contracts for validate_refund
@@ -51,7 +69,7 @@ In the Rust example, open `plans/refunds/__plan__.md` and follow the link to `is
 
 The plan stays a draft until its source links can point to a commit with those lines. Checking the spec doesn't prove an unfinished function. To get a readable plan without source changes, say `plan only`.
 
-There's no parallel `verified/` tree. Executable models live under the repository's top-level `models/`. Their plans and research stay with the operations they describe.
+There's no parallel `verified/` tree. Executable models live beside the code they describe. Their plans and research stay with the operations they describe.
 
 ## What you see
 
@@ -73,7 +91,7 @@ PDD Kit checks its own code in CI on every commit. Browse these folders to see r
 - **By entrypoint:** Browse PDD Kit's [plans](../../plans/__plan__.md) and [research](../../research/__research__.md) by module.
 - **Rust with Verus:** [`packages/natives/kernel`](../../packages/natives/kernel) holds the verified core behind `ast_grep`.
 - **TypeScript with LemmaScript:** [`packages/core/lakefile.lean`](../../packages/core/lakefile.lean) and [`packages/setup/lakefile.lean`](../../packages/setup/lakefile.lean) list the verified TypeScript units and their Lean proofs.
-- **Protocols and state machines with TLA+:** [`models/tla`](../../models/tla) holds the TLA+ models and TLC configurations.
+- **Protocols and state machines with TLA+:** The [MCP root permissions model](../../packages/core/src/mcp/McpRoots.model/) sits next to [the server](../../packages/core/src/mcp/server.ts).
 - **GitHub Actions proof gates:** [`.github/workflows/test.yml`](../../.github/workflows/test.yml) runs the `proofs (Verus)`, `proofs (LemmaScript)` and `proofs (TLA+)` jobs on every commit.
 
 ## Commands

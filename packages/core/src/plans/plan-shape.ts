@@ -287,7 +287,7 @@ function codePlace(target: string): string {
   return url.href;
 }
 
-/** A link to code as a message names it: the file's path and its lines, such as `models/tla/Sorted.tla#L3-L5`. */
+/** A link to code as a message names it: the file's path and its lines, such as `src/Sorted.model/Sorted.tla#L3-L5`. */
 function shownPlace(target: string): string {
   const [path = "", range = ""] = target.split("#", 2);
   const azure = URL.canParse(target) ? new URL(target).searchParams.get("path")?.replace(/^\//, "") : undefined;

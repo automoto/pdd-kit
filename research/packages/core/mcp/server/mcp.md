@@ -27,6 +27,6 @@ Related operations: [`ast_grep`](../../tools/ast-grep/ast-grep.md).
 - [`runMcpServer`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/mcp/server.ts#L139-L145) in `packages/core/src/mcp/server.ts`
 - [`negotiateVersion`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/mcp/protocol-rules.ts#L4-L12) in `packages/core/src/mcp/protocol-rules.ts`
 - [`insideFolder`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/mcp/protocol-rules.ts#L19-L25) in `packages/core/src/mcp/protocol-rules.ts`
-- [`McpRootsSpec`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/models/tla/McpRoots/McpRootsSpec.tla#L37-L78) in `models/tla/McpRoots/McpRootsSpec.tla`
+- [`McpRootsSpec`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/models/tla/McpRoots/McpRootsSpec.tla#L37-L78) in `packages/core/src/mcp/McpRoots.model/McpRootsSpec.tla`
 - [`runAstGrep`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/tools/ast-grep.ts#L257-L276) in `packages/core/src/tools/ast-grep.ts`
 - [`ast_grep`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/natives/src/ast.rs#L102-L123) in `packages/natives/src/ast.rs`

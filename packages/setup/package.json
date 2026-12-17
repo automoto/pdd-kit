@@ -13,7 +13,8 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "src/"
+    "src/",
+    "!src/**/*.model/**"
   ],
   "engines": {
     "node": ">=24.20.0"

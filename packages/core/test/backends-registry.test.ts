@@ -46,7 +46,7 @@ test("a backend's claim is read as a language key: one that isn't is reported, w
     ]);
 });
 
-test("a model backend keeps everything in its own folder, models/<id>; an in-place backend has no folder: its spec is on the unit's own source and everything else in the unit's own crate or package, never under verified/ or models/", () => {
+test("a model backend keeps each model beside its source; an in-place backend has no folder: its spec is on the unit's own source and everything else in the unit's own crate or package, never under verified/ or models/", () => {
     for (const backend of registry as readonly ProofBackend[]) {
         const { root, model, env, spec, specModule, spots, clients, trust, crosscheck } = backend.setup.layout;
         const inPlace = ["verus", "lemmascript", "pulse-c", "pulse-csharp"].includes(backend.id);
@@ -55,7 +55,7 @@ test("a model backend keeps everything in its own folder, models/<id>; an in-pla
             assert.equal(spec, unitSource, backend.id);
             for (const path of [model, env, specModule, spots, clients, trust, crosscheck]) if (path !== undefined) assert.ok(path.startsWith(root), `${backend.id}: ${path}`);
         } else {
-            assert.equal(root, `models/${backend.id}`, backend.id);
+            assert.equal(root, "<owner>/<Unit>.model", backend.id);
             for (const path of [model, env, spec, spots, clients, trust, crosscheck]) if (path !== undefined) assert.ok(path.startsWith(`${root}/`), `${backend.id}: ${path}`);
         }
         assert.equal(specModule !== undefined, inPlace && backend.id !== "lemmascript", `${backend.id}: one spec module per crate or package, in place; LemmaScript states each import's contract beside it instead`);
@@ -66,10 +66,10 @@ test("a model backend keeps everything in its own folder, models/<id>; an in-pla
         "verus puts verified/verus/spots outside the unit's own <crate>",
     ]);
     const elsewhere = fakeBackend({ id: "tla" });
-    assert.deepEqual(registryProblems([{ ...elsewhere, setup: { ...elsewhere.setup, layout: { root: "verified/tla", model: "verified/tla/<Module>/<Module>.tla", spec: "models/tla/Spec", spots: "models/tla/Spots", clients: "models/tla/Clients", crosscheck: "crosscheck/<Unit>" } } }]), [
-        "tla keeps its files in verified/tla, not models/tla",
-        "tla puts verified/tla/<Module>/<Module>.tla outside models/tla",
-        "tla puts crosscheck/<Unit> outside models/tla",
+    assert.deepEqual(registryProblems([{ ...elsewhere, setup: { ...elsewhere.setup, layout: { root: "verified/tla", model: "verified/tla/<Module>/<Module>.tla", spec: "<owner>/<Unit>.model/Spec", spots: "<owner>/<Unit>.model/Spots", clients: "<owner>/<Unit>.model/Clients", crosscheck: "crosscheck/<Unit>" } } }]), [
+        "tla keeps its files in verified/tla, not <owner>/<Unit>.model",
+        "tla puts verified/tla/<Module>/<Module>.tla outside <owner>/<Unit>.model",
+        "tla puts crosscheck/<Unit> outside <owner>/<Unit>.model",
     ]);
 });
 

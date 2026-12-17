@@ -31,4 +31,4 @@ Related operations: [`pdd-kit uninstall`](uninstall/uninstall.md).
 - [`listsOurPlugin`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/setup/src/marketplace-rules.ts#L64-L78) in `packages/setup/src/marketplace-rules.ts`
 - [`keptPlugins`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/setup/src/marketplace-rules.ts#L86-L105) in `packages/setup/src/marketplace-rules.ts`
 - [`runUninstall`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/setup/src/uninstall.ts#L234-L407) in `packages/setup/src/uninstall.ts`
-- [`SetupProtocolSpec`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/models/tla/SetupProtocol/SetupProtocolSpec.tla#L25-L64) in `models/tla/SetupProtocol/SetupProtocolSpec.tla`
+- [`SetupProtocolSpec`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/models/tla/SetupProtocol/SetupProtocolSpec.tla#L25-L64) in `packages/setup/src/SetupProtocol.model/SetupProtocolSpec.tla`

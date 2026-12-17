@@ -31,7 +31,7 @@ const tlcHelp: ToolHelp = {
     { term: "2", description: "An argument or option was missing, or wasn't recognized." },
     { term: "125", description: "TLC couldn't read the spec or the configuration (its exit 150 or 151), so nothing was checked." },
   ],
-  example: "pdd-kit tool tla tlc models/tla/Handshake/MCHandshake.tla",
+  example: "pdd-kit tool tla tlc src/Handshake.model/MCHandshake.tla",
   expectedOutput: [
     "PASS: TLC explored all 42 distinct reachable states (85 generated, depth 6) and found",
     "no violation. This holds for the configuration's constants and constraints only.",
@@ -85,10 +85,10 @@ const cfgHelp: ToolHelp = {
     { term: "2", description: "An argument or option was missing, or wasn't recognized." },
   ],
   example: [
-    "pdd-kit tool tla cfg models/tla/Handshake/model.json \\",
-    "  --out models/tla/Handshake/MCHandshake.cfg",
+    "pdd-kit tool tla cfg src/Handshake.model/model.json \\",
+    "  --out src/Handshake.model/MCHandshake.cfg",
   ].join("\n"),
-  expectedOutput: "Wrote models/tla/Handshake/MCHandshake.cfg:\nSPECIFICATION Spec\nINVARIANT TypeOK\nCHECK_DEADLOCK TRUE",
+  expectedOutput: "Wrote src/Handshake.model/MCHandshake.cfg:\nSPECIFICATION Spec\nINVARIANT TypeOK\nCHECK_DEADLOCK TRUE",
 };
 
 const cfg: BackendTool = {
@@ -133,8 +133,8 @@ const apalacheHelp: ToolHelp = {
     { term: "1", description: "Installing or starting apalache-mc failed." },
     { term: "2", description: "An argument or option was missing, or wasn't recognized." },
   ],
-  example: "pdd-kit tool tla apalache check --inv=Safe --length=10 models/tla/Handshake/MCHandshake.tla",
-  expectedOutput: "$ apalache-mc check --inv=Safe --length=10 models/tla/Handshake/MCHandshake.tla\nexit 0\nThe outcome is: NoError",
+  example: "pdd-kit tool tla apalache check --inv=Safe --length=10 src/Handshake.model/MCHandshake.tla",
+  expectedOutput: "$ apalache-mc check --inv=Safe --length=10 src/Handshake.model/MCHandshake.tla\nexit 0\nThe outcome is: NoError",
 };
 
 const apalache: BackendTool = {

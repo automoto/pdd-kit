@@ -2,9 +2,9 @@
 name: pdd-plan
 description: >
   Plan formal verification before anyone proves code: settle intent, write each unit's contracts and SPOTs on
-  the code itself (or a model under models/), check them, get reviewers on other model families, and write the
-  operation plans and research. Use for new projects and migrations as well as to define or revise contracts
-  on existing code.
+  the code itself or in a model beside it, check them, get reviewers on other model families, and write the
+  operation plans and research. Use for projects and migrations from scratch, even without a target language,
+  and to define or revise contracts on existing code.
 license: MIT
 ---
 
@@ -14,6 +14,11 @@ A proof is only as good as the spec it proves. Planning makes sure the spec says
 mean, and says it tightly enough that a wrong implementation can't pass, before anyone spends effort on
 a proof. Planning writes the plan, the target project's skeleton where needed, the specs, SPOTs and
 models. Leave implementation and proofs to `pdd-prove`. Never claim the code is correct during planning.
+
+**Choose the target before mapping modules.** For a new project or migration from scratch, default to
+Lean when no target language is specified. Honor an explicit target language or framework and follow
+an existing target project's language. A migration's source language describes the old implementation,
+not the destination. Don't ask the user to choose a language. Record a default as an assumption.
 
 For an explicit "plan only" request, use `create-plan-artifact` to write just the documentation instead.
 Don't set up tools or edit source.
@@ -71,14 +76,20 @@ exist. Create only the missing manifest, source modules and declarations the pro
 Mirror that target layout in `plans/` and `research/`, not the upstream layout. For migrations, maintain
 [a separate coverage map](../create-plan-artifact/references/layout.md#map-the-operations-before-writing).
 
-Prove a unit in place when its language has a backend whose tool accepts the code, because that proof is
+For native Lean, follow [Native Lean projects](../lean4/SKILL.md#native-lean-projects) for setup,
+contracts, checks and evidence instead of backend commands and backend-specific progress steps.
+Use the [Lake package layout](../lean4/SKILL.md#package-layout), not an upstream workspace layout.
+Use Lean for both the implementation and its proofs. Keep the same intent, review and approval steps.
+A protocol between actors can still need a separate TLA+ model.
+
+For other languages, prove a unit in place when its backend accepts the code, because that proof is
 about the code that ships. Otherwise model it in TLA+ if it is a state machine or a protocol between several
 actors (services, processes, clients, tabs), whose guarantees are about how separate programs interleave;
 other code is a trusted boundary with tests. A frontend
 screen is a state machine whose entrypoint is the component its router or parent renders; plan that
 component in place, its state handling included, when its backend takes that code.
 
-Run `pdd-kit tool backend <file>…` on the target paths (add `--subject protocol` or `--subject state-machine`
+For registered backends, run `pdd-kit tool backend <file>…` on the target paths (add `--subject protocol` or `--subject state-machine`
 when the unit is one). It can suggest a backend for a planned path. Each in-place backend's pinned tool
 checks only existing files.
 `pdd-kit tool <backend> knowledge <source file>` prints the backend's skills, install, ready check, check and
@@ -97,6 +108,9 @@ Build the pair as you work. Keep observations and proposed properties distinct f
 The proof must be about the code people run, and the project should keep its own shape. So formal text
 goes into the user's code and its existing test layout, never into a parallel copy:
 
+- **Native Lean.** In the target Lake package, state each operation's type and its correctness theorem
+  in the owning `.lean` module. Check concrete cases against the spec. Leave missing bodies and proofs
+  explicitly unfinished until approval.
 - **In place (Rust, TypeScript, C, C#).** Write each new function's signature and contract in its target
   module. Leave new implementation and proof bodies empty. If the syntax requires a body, use an explicit
   planning stub as the backend's skill describes. Annotate existing functions without replacing their bodies.
@@ -105,12 +119,18 @@ goes into the user's code and its existing test layout, never into a parallel co
   Every trusted piece carries a `// TRUSTED: <why>` comment directly above it, where it is written.
   SPOTs are the project's own tests, marked `pdd_spot`, which the verifier proves and the test runner runs;
   a refuted SPOT is one marked to be rejected. Don't create a separate crate, package or folder for verification.
-- **Models.** Keep standalone models under the repository's top-level `models/` folder. For TLA+, put the
-  model, its spec and SPOTs in `models/tla/<Module>/`. If no model is needed, don't create a model folder.
+- **Models.** Put each TLA+ model beside the code that owns the behavior. For example, keep
+  `Lease.model/` next to `src/queue/lease.ts` in `src/queue/`. Keep the spec, SPOTs, configurations
+  and replay harness together [in that folder](../tla/SKILL.md#the-units-folder). For shared behavior,
+  use the nearest common source owner. Give a standalone protocol its own logical module.
+  If no model is needed, don't create a model folder.
 - **Never `verified/`.** Nothing new goes there. A project that already has one keeps verifying; put new
   work in place, and move the old work only when asked, as the backend's skill shows.
 
-For example, in a new Rust library, create `Cargo.toml` and declare the `refunds` module in `src/lib.rs`.
+For a new Lean library, put `Refunds.lean` beside `Refunds/` at the package root. Import `Refunds.Limit`
+from `Refunds.lean` and put the declaration and theorem in `Refunds/Limit.lean`.
+
+For a Rust target, create `Cargo.toml` and declare the `refunds` module in `src/lib.rs` if missing.
 Put `issue_refund` and its contract in `src/refunds.rs`. In a migration where the target already has a
 refunds module, add `issue_refund` there and keep `validate_refund`'s body when adding its contract.
 
@@ -145,7 +165,7 @@ often has the invariant or spec shape you need.
 
 ## 4. Check the spec
 
-Rerun `pdd-kit tool backend <file>…` on each new or changed skeleton. Report tool errors and reject
+For a registered backend, rerun `pdd-kit tool backend <file>…` on each new or changed skeleton. Report tool errors and reject
 incorrect translations. A choice based on a planned path alone doesn't establish support. Checking the
 spec and SPOTs does not prove a function body. Report each planning stub as unfinished.
 

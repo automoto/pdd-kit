@@ -4,12 +4,12 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { recordingEnv } from "../models/tla/SpecQualityJobs/crosscheck/coverage.mjs";
-import { exitCodeOf, plannedVerdicts, runVerdict, savedRunProblem, settingsProblem, summaryLine, tlaEntry, tlcResult, verdictOf, wellFormedEntry, wholeSetting } from "../models/tla/SpecQualityJobs/crosscheck/verdict.mjs";
+import { recordingEnv } from "../packages/core/src/backends/SpecQualityJobs.model/crosscheck/coverage.mjs";
+import { exitCodeOf, plannedVerdicts, runVerdict, savedRunProblem, settingsProblem, summaryLine, tlaEntry, tlcResult, verdictOf, wellFormedEntry, wholeSetting } from "../packages/core/src/backends/SpecQualityJobs.model/crosscheck/verdict.mjs";
 import { runTool } from "../packages/core/src/backends/tool-cli.ts";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
 
-const harness = join(import.meta.dirname, "..", "models", "tla", "SpecQualityJobs", "crosscheck", "replay.mjs");
+const harness = join(import.meta.dirname, "..", "packages/core/src/backends/SpecQualityJobs.model", "crosscheck", "replay.mjs");
 
 // What `pdd-kit tool tla tlc` prints first for each of TLC's outcomes on a trace spec, as packages/core/src/backends/tla/output.ts writes it.
 const agrees = "COUNTEREXAMPLE: invariant TraceUnfinished is violated, by this trace:\n  1. Initial predicate: i = 0";

@@ -35,13 +35,13 @@ export type Support =
 
 /**
  * Where a backend's formal files go in a project. `<Pkg>`, `<Unit>` and the other `<…>` names are placeholders. A model
- * backend's `root` is its folder, models/<id>, and every path is under it. An in-place backend's `root` is the unit's own
+ * backend's `root` is the unit's folder beside its source, and every path is under it. An in-place backend's `root` is the unit's own
  * crate or package (`<crate>`, `<package>`, ...): its `spec` is `unitSource`, the contract on the function in the user's
  * file, `specModule` is the one module per crate or package for outside specs and shared lemmas, and every path is in
  * that crate or package.
  */
 export interface ProjectLayout {
-  root: string;                                  // "models/tla"; "<crate>", "<package>", ... in place
+  root: string;
   model?: string; env?: string;                  // absent for in-place backends, but for pulse-c's Pulse rewrite beside its C
   spec: string; spots: string; clients: string;
   specModule?: string;                           // in-place backends: the crate's or package's one spec module, inside it

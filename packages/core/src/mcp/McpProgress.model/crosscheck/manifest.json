@@ -1,0 +1,16 @@
+{
+  "replay": ["node", "replay.mjs"],
+  "files": [
+    "packages/core/src/mcp/McpProgress.model/McpProgress.tla",
+    "packages/core/src/mcp/McpProgress.model/crosscheck/TraceMcpProgress.tla",
+    "packages/core/src/mcp/McpProgress.model/crosscheck/replay.mjs",
+    "packages/core/src/mcp/server.ts",
+    "packages/core/src/mcp/status-line.ts",
+    "packages/core/src/plans/repository-root.ts",
+    "packages/core/src/readers/git-root.ts",
+    "packages/core/src/progress/progress-record.ts",
+    "packages/core/src/progress/view.ts",
+    "packages/core/src/progress/render.ts",
+    "packages/core/src/backends/tla/replay-rules.ts"
+  ]
+}

@@ -29,14 +29,15 @@ test("no file a release archive ships mentions the release test's stand-in for g
 
 test("PDD Kit's proofs of itself stay out of a release archive, and the Lean file the code runs ships", () => {
   const shippedFiles = new Set(execFileSync("git", ["ls-files", "-z", "--", ...archivePathspecs], { cwd: repo, encoding: "utf8" }).split("\0"));
-  const kept = ["packages/core/src/backends/lean-kit/PddKitAudit.lean", "packages/core/src/plans/plan-check.ts"];
+  const kept = ["packages/core/src/backends/lean-kit/PddKitAudit.lean", "packages/core/src/plans/plan-check.ts", "packages/core/src/backends/tla/tlc.ts"];
   assert.deepEqual(kept.filter(file => !shippedFiles.has(file)), [], "the archive must include the runtime checkers");
   // What a proof of PDD Kit's own code adds, wherever it sits, by the names lsc and the proofs give its files.
   const proof = (file: string) =>
     /^packages\/[^/]+\/(?:lakefile\.lean|lean-toolchain|lake-manifest\.json)$/.test(file)
     || /^packages\/[^/]+\/src\/.*\.(?:types|def|spec|proof)\.lean$/.test(file)
     || /^packages\/[^/]+\/src\/.*\.test\.ts$/.test(file)
-    || /^(?:\.pdd-kit|plans|research|models|\.github\/pdd-kit)\//.test(file);
+    || /\.model\//.test(file)
+    || /^(?:\.pdd-kit|plans|research|\.github\/pdd-kit)\//.test(file);
   const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: repo, encoding: "utf8" }).split("\0").filter(proof);
   assert.ok(tracked.includes("packages/core/lakefile.lean"), "the core's Lake package is tracked, so the check has something to check");
   assert.deepEqual(tracked.filter(file => shippedFiles.has(file)), [], "these proof files would ship in a release archive");

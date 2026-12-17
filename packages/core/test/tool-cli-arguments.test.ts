@@ -236,7 +236,7 @@ const units: Record<string, string> = {
   lemmascript: "src/limit-range.ts",
   "pulse-c": "src/ring.c",
   "pulse-csharp": "src/Ledger.cs",
-  tla: "models/tla/Handshake/HandshakeSpec.tla",
+  tla: "src/Handshake.model/HandshakeSpec.tla",
 };
 
 /** The check command `pdd-kit tool <backend> knowledge <file>` names for a unit in `file`. */
@@ -286,7 +286,7 @@ test("mutate without --check runs the backend's own check for a spec, and its pr
 test("the TLA+ check of a mutated spec module runs its own folder's configurations, whatever its folder is named", async t => {
   const dir = await folder(t);
   const project = join(dir, "project");
-  const unitFolder = join(project, "models", "tla", "a;id b");
+  const unitFolder = join(project, "src", "a;id b", "Lock.model");
   await mkdir(unitFolder, { recursive: true });
   for (const [name, text] of [["Spec.tla", "---- MODULE Spec ----\n====\n"], ["MC.tla", "---- MODULE MC ----\n====\n"], ["MC.cfg", "\n"]]) await writeFile(join(unitFolder, name!), text!);
   // A tla2tools.jar where pdd-kit installs it, and a java that says what TLC would and records that it ran.
@@ -297,18 +297,17 @@ test("the TLA+ check of a mutated spec module runs its own folder's configuratio
   await mkdir(bin);
   await writeFile(join(bin, "java"), "#!/bin/sh\necho 'Model checking completed. No error has been found.'\n", { mode: 0o755 });
   await writeFile(join(bin, "id"), `#!/bin/sh\ntouch ${JSON.stringify(join(dir, "id-ran"))}\n`, { mode: 0o755 });
-  const { code, out } = await tool("tla", "knowledge", "models/tla/a;id b/Spec.tla");
+  const { code, out } = await tool("tla", "knowledge", "src/a;id b/Lock.model/Spec.tla");
   assert.equal(code, 0, out);
   const start = out.indexOf("check `") + "check `".length;
   const line = out.slice(start, out.indexOf("`; prove `", start));
   const ran = spawnSync("sh", ["-c", line], { cwd: project, encoding: "utf8", env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`, PDD_KIT_TOOLS_HOME: tools } });
   assert.equal(ran.status, 0, `${ran.stdout}${ran.stderr}`);
-  assert.match(ran.stdout, /^== TLC on models\/tla\/a;id b\/MC\.tla with models\/tla\/a;id b\/MC\.cfg$/m);
+  assert.match(ran.stdout, /^== TLC on src\/a;id b\/Lock\.model\/MC\.tla with src\/a;id b\/Lock\.model\/MC\.cfg$/m);
   assert.equal(existsSync(join(dir, "id-ran")), false, "nothing in the folder's name ran");
-  // The same spec module named Windows' way, with backslashes, has the same check.
-  const windows = await tool("tla", "knowledge", "models\\tla\\a;id b\\Spec.tla");
-  assert.equal(windows.code, 0, windows.out);
-  assert.ok(windows.out.includes(`check \`${line}\`; prove`), windows.out);
+  const native = await tool("tla", "knowledge", join("src", "a;id b", "Lock.model", "Spec.tla"));
+  assert.equal(native.code, 0, native.out);
+  assert.ok(native.out.includes(`check \`${line}\`; prove`), native.out);
 });
 
 // TLC copies each standard module it reads into java.io.tmpdir and deletes it when it exits, so runs that share one can

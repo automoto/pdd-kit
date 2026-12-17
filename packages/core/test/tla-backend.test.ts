@@ -4,11 +4,12 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { pinnedToolHome, ToolInstallStop } from "../src/backends/install.ts";
+import { checkCommand, proveCommand } from "../src/backends/knowledge.ts";
 import { missingSkills, registryProblems } from "../src/backends/registry-rules.ts";
 import { registry } from "../src/backends/registry.ts";
 import { readTlcConfig, tlcConfig, tlcConfigGaps, tlcConfigGapsAwk, tlcModelProblems, type TlcModel } from "../src/backends/tla/config.ts";
@@ -17,7 +18,7 @@ import { describeTlcOutcome, parseTlcOutput, type TlcOutcome } from "../src/back
 import { apalacheBinary, apalachePin, apalacheTool, javaRelease, javaRuntimePin, tlaJar, tlaToolsPin, tlaToolsTool } from "../src/backends/tla/pins.ts";
 import { invocation, programAt } from "../src/program-launch.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
-import { runTlc } from "../src/backends/tla/tlc.ts";
+import { runTlc, tlcOverConfigs } from "../src/backends/tla/tlc.ts";
 import { tlaTools } from "../src/backends/tla/tools.ts";
 import type { ProofBackend, Unit } from "../src/backends/types.ts";
 import { verifierRelease } from "../src/backends/verifier-pins.ts";
@@ -31,13 +32,13 @@ const output = (name: string) => readFile(fileURLToPath(new URL(`./fixtures/tla/
 const unit = (overrides: Partial<Unit> = {}): Unit => ({ name: "Credential handshake", language: "javascript", source: "src/handshake.ts::respond", files: ["src/handshake.ts"], subject: "protocol", ...overrides });
 const kind = (outcome: TlcOutcome) => outcome.kind;
 
-test("TLA+ is registered, passes the registry's rules with its skill on disk, is the default for no language and keeps its files under models/tla", async () => {
+test("TLA+ is registered, passes the registry's rules with its skill on disk, is the default for no language and keeps models beside their source", async () => {
     assert.ok(registry.includes(tla));
     assert.deepEqual(registryProblems(registry), []);
     assert.deepEqual(await missingSkills([tla], skillsRoot), []);
     assert.deepEqual(tla.languages, []);
     assert.equal(tla.skills[0], "tla");
-    assert.equal(tlaLayout.root, "models/tla");
+    assert.equal(tlaLayout.model, "<owner>/<Unit>.model/<Unit>.tla");
     assert.deepEqual(tla.terms.trustedBase, ["TLC", "Apalache", "tla2tools.jar"]);
 });
 
@@ -47,8 +48,9 @@ test("TLA+ takes a protocol or state-machine unit in any language as a model che
         assert.equal(support.ok, true, language);
         if (!support.ok) continue;
         assert.equal(support.relation.kind, "model");
-        assert.match(support.relation.kind === "model" ? support.relation.differential.argv[2]! : "", /^d='models\/tla\/CredentialHandshake\/crosscheck'; \[ -d "\$d" \] \|\| \[ ! -d 'crosscheck\/CredentialHandshake' \] \|\| d='crosscheck\/CredentialHandshake'\ncd "\$d"\nexec node -e '.*replay/, "the trace replay harness in the module's own folder, or the earlier layout's crosscheck/<Module>");
-        assert.match(support.why ?? "", /TLC checks its model in models\/tla\/CredentialHandshake/);
+        assert.ok(support.relation.kind === "model");
+        assert.match(support.relation.differential.argv[2]!, /^for d in 'src\/CredentialHandshake\.model\/crosscheck'/);
+        assert.match(support.why ?? "", /TLC checks its model in src\/CredentialHandshake\.model/);
     }
     const machine = await backend.supports(unit({ subject: "state-machine" }), signal());
     assert.equal(machine.ok, true, "a state machine its language's backend refused is modelled too");
@@ -59,6 +61,30 @@ test("TLA+ takes a protocol or state-machine unit in any language as a model che
         if (support.ok) continue;
         assert.equal(support.fallback, undefined);
         assert.match(support.reasons[0]!, /TLA\+ models a protocol between several actors or one program's state machine, never a single function/);
+    }
+});
+
+test("an explicit model path selects the same unit for checks and replay, even from its crosscheck folder", { skip: process.platform === "win32" }, async () => {
+    const project = temporary("pdd-kit-tla-owner-");
+    const model = "packages/a b/src/Queue.model";
+    const planned = unit({ files: ["src/handler.ts", `${model}/QueueSpec.tla`, `${model}/crosscheck/Trace.tla`] });
+    const script = tla.commands.check(planned).argv.join(" ");
+    assert.ok(script.includes(`for cfg in '${model}'/*.cfg; do`), script);
+    const support = await backend.supports(planned, signal());
+    assert.ok(support.ok && support.relation.kind === "model");
+    const inferred = await backend.supports(unit(), signal());
+    assert.ok(inferred.ok && inferred.relation.kind === "model");
+    for (const [folder, command] of [
+        ["crosscheck/CredentialHandshake", inferred.relation.differential],
+        ["models/tla/CredentialHandshake/crosscheck", inferred.relation.differential],
+        [`${model}/crosscheck`, support.relation.differential],
+    ] as const) {
+        const path = join(project, folder);
+        await mkdir(path, { recursive: true });
+        await writeFile(join(path, "manifest.json"), JSON.stringify({ replay: [process.execPath, "-e", `console.log(${JSON.stringify(folder)})`] }));
+        const ran = await runProcess(command.argv, { cwd: project, signal: signal() });
+        assert.equal(ran.exit_code, 0, ran.stderr);
+        assert.equal(ran.stdout.trim(), folder);
     }
 });
 
@@ -218,7 +244,7 @@ test("the check and prove commands run TLC from the pinned jar on every configur
     const prove = tla.commands.prove(unit()).argv.join(" ");
     for (const script of [check, prove]) {
         assert.ok(script.includes(`"\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/tla2tools/${tlaToolsPin.version}/tla2tools.jar"`), "the jar the install puts in pdd-kit's tools folder");
-        assert.ok(script.includes("for cfg in models/tla/CredentialHandshake/*.cfg verified/tla/CredentialHandshake/*.cfg; do"), "its folder under models/tla, or under verified/tla of the earlier layout");
+        assert.ok(script.includes("for cfg in 'src/CredentialHandshake.model'/*.cfg 'models/tla/CredentialHandshake'/*.cfg 'verified/tla/CredentialHandshake'/*.cfg; do"), "source-local and earlier layouts");
         assert.ok(script.includes("tlc2.TLC -workers auto -cleanup"));
         assert.ok(script.includes("TLC checked nothing"), "a folder with no configuration fails");
     }
@@ -226,7 +252,6 @@ test("the check and prove commands run TLC from the pinned jar on every configur
         assert.ok(prove.includes(refusal), refusal);
         assert.ok(!check.includes(refusal), refusal);
     }
-    assert.ok(tla.ci.steps[0]!.run.argv.join(" ").includes("for cfg in models/tla/*/*.cfg verified/tla/*/*.cfg; do"));
     assert.ok(tla.ci.steps[0]!.run.argv.join(" ").includes("UNCHECKED"), "CI fails on an unchecked result too");
 });
 
@@ -299,7 +324,7 @@ test("TLA+ readiness and proofs find the installed Temurin in a new shell ahead 
     const root = temporary("pdd-kit-tla-commands-");
     const tools = join(root, "tools folder");
     const runtime = join(tools, javaRuntimePin.tool, javaRuntimePin.version);
-    const folder = join(root, "models", "tla", "CredentialHandshake");
+    const folder = join(root, "src", "CredentialHandshake.model");
     await mkdir(folder, { recursive: true });
     await writeFile(join(folder, "Smoke.tla"), "");
     await writeFile(join(folder, "Smoke.cfg"), "INIT Init NEXT Next\n");
@@ -314,6 +339,76 @@ test("TLA+ readiness and proofs find the installed Temurin in a new shell ahead 
         assert.equal(ran.exit_code, 0, ran.stdout + ran.stderr);
         assert.match(ran.stdout, /Model checking completed/);
     }
+    const bare = await runProcess(tlcOverConfigs("*.cfg", true).argv, { cwd: folder, env, signal: signal() });
+    assert.equal(bare.exit_code, 0, bare.stdout + bare.stderr);
+    assert.match(bare.stdout, /^== TLC on Smoke\.tla with Smoke\.cfg$/m);
+});
+
+test("a POSIX backslash and a directory separator select different models for checks and replay", { skip: process.platform === "win32" }, async () => {
+    const root = temporary("pdd-kit-tla-paths-");
+    const tools = join(root, "tools");
+    await mkdir(dirname(tlaJar(tools)), { recursive: true });
+    await writeFile(tlaJar(tools), "");
+    await writeFile(join(root, "java"), `#!/bin/sh\ncat owner\ncat <<'TLC'\n${await output("pass")}\nTLC\n`, { mode: 0o755 });
+    const env = { ...process.env, PDD_KIT_TOOLS_HOME: tools, PATH: `${root}${delimiter}${process.env.PATH}` };
+    const owners = ["src/a\\b", "src/a/b"];
+    for (const owner of owners) {
+        const model = join(root, owner, "Lock.model");
+        await mkdir(join(model, "crosscheck"), { recursive: true });
+        await writeFile(join(model, "owner"), `${owner}\n`);
+        await writeFile(join(model, "Check.cfg"), "INIT Init NEXT Next\n");
+        await writeFile(join(model, "Check.tla"), "");
+        await writeFile(join(model, "crosscheck", "manifest.json"), JSON.stringify({ replay: ["cat", "../owner"] }));
+    }
+    for (const owner of owners) {
+        const source = `${owner}/lock.ts`;
+        const selected = unit({ name: "Lock", source, files: [source] });
+        const support = await backend.supports(selected, signal());
+        assert.ok(support.ok && support.relation.kind === "model");
+        const files = [`${owner}/Lock.model/Check.tla`];
+        for (const command of [tla.commands.check(selected), checkCommand(tla, files), proveCommand(tla, files), support.relation.differential]) {
+            const ran = await runProcess(command.argv, { cwd: root, env, signal: signal() });
+            assert.equal(ran.exit_code, 0, ran.stdout + ran.stderr);
+            assert.ok(ran.stdout.split("\n").includes(owner), ran.stdout);
+        }
+    }
+});
+
+test("Windows source and model paths select the same unit as repository paths", { skip: process.platform !== "win32" }, () => {
+    const file = "src/a/b/Lock.model/Check.tla";
+    assert.deepEqual(checkCommand(tla, ["src\\a\\b\\Lock.model\\Check.tla"]), checkCommand(tla, [file]));
+    const selected = (source: string) => tla.commands.prove(unit({ name: "Lock", source, files: [source] }));
+    assert.deepEqual(selected("src\\a\\b\\lock.ts"), selected("src/a/b/lock.ts"));
+});
+
+test("CI checks every direct configuration in source-local and older units, but not replay, negative or unrelated inputs", { skip: process.platform === "win32" }, async () => {
+    const root = temporary("pdd-kit-tla-ci-");
+    const tools = join(root, "tools");
+    await mkdir(join(tools, tlaToolsPin.tool, tlaToolsPin.version), { recursive: true });
+    await writeFile(tlaJar(tools), "");
+    await writeFile(join(root, "java"), `#!/bin/sh\ncat <<'TLC'\n${await output("pass")}\nTLC\n`, { mode: 0o755 });
+    const env = { ...process.env, PDD_KIT_TOOLS_HOME: tools, PATH: `${root}${delimiter}${process.env.PATH}` };
+    const run = () => runProcess(tla.ci.steps[0]!.run.argv, { cwd: root, env, signal: signal() });
+    const folder = "apps/mail queue/src/Retry.model";
+    for (const dir of ["src", `${folder}/crosscheck`, `${folder}/negative`, "node_modules/lib/Stray.model"]) {
+        await mkdir(join(root, dir), { recursive: true });
+        await writeFile(join(root, dir, "Ignore.cfg"), "");
+    }
+    assert.equal((await run()).exit_code, 1, "no published checks");
+    const targets = [`${folder}/Retry`, `${folder}/RetrySpots`, "src/Retry.model/Retry", "models/tla/B/B", "verified/tla/C/C"];
+    for (const target of targets) {
+        await mkdir(dirname(join(root, target)), { recursive: true });
+        await writeFile(join(root, `${target}.cfg`), "INIT Init NEXT Next\n");
+        await writeFile(join(root, `${target}.tla`), "");
+    }
+    const ran = await run();
+    assert.equal(ran.exit_code, 0, ran.stderr);
+    assert.equal(ran.stdout.match(/^== TLC on /gm)?.length, targets.length);
+    for (const target of targets) assert.ok(ran.stdout.includes(`${target}.tla with `), target);
+    await writeFile(join(root, folder, "Unpaired.cfg"), "");
+    const broken = await run();
+    assert.equal(broken.exit_code, 1);
+    assert.match(broken.stderr, /Unpaired\.cfg has no/);
 });
 
 test("Java's version is read from what java -version prints, old and new numbering alike", () => {
@@ -417,13 +512,12 @@ test("real TLC: pdd-kit tool tla tlc exits 0 only on a pass, and 1 on a violated
     assert.equal(broken, 125, out.join(""));
 });
 
-// A real TLC run on the layout scaffolds write (models/tla); the next test runs on the earlier verified/tla, which is still checked.
 test("real TLC: the prove command fails on a run that stopped with states left on its queue, which check and TLC's exit code both pass", { timeout: 900_000 }, async t => {
     const tools = await realTlaTools(t);
     if (tools === undefined) return;
     const project = temporary("pdd-kit-tla-project-");
     t.after(() => rm(project, { recursive: true, force: true }));
-    const folder = join(project, "models", "tla", "CredentialHandshake");
+    const folder = join(project, "src", "CredentialHandshake.model");
     await mkdir(folder, { recursive: true });
     await writeFile(join(folder, "MCCredentialHandshake.tla"), "---- MODULE MCCredentialHandshake ----\nEXTENDS Naturals, TLC\nVARIABLE x\nInit == x = 0\nNext == x' = x + 1 /\\ (x = 5 => TLCSet(\"exit\", TRUE))\nTypeOK == x \\in Nat\n====\n");
     await writeFile(join(folder, "MCCredentialHandshake.cfg"), tlcConfig({ init: "Init", next: "Next", invariants: ["TypeOK"], checkDeadlock: true }));

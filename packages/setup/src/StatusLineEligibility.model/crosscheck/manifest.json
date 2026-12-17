@@ -1,0 +1,19 @@
+{
+  "replay": ["node", "replay.mjs"],
+  "coverage": ["node", "coverage.mjs"],
+  "files": [
+    "packages/setup/src/status-line.ts",
+    "packages/setup/src/agents.ts",
+    "packages/setup/src/programs.ts",
+    "packages/setup/src/machine.ts",
+    "packages/setup/src/json-file.ts",
+    "packages/setup/src/marketplace-rules.ts",
+    "packages/setup/src/printed-path.ts",
+    "packages/setup/src/StatusLineEligibility.model/StatusLineEligibility.tla",
+    "packages/setup/src/StatusLineEligibility.model/crosscheck/TraceEligibility.tla",
+    "packages/setup/src/StatusLineEligibility.model/crosscheck/TraceEligibility.cfg",
+    "packages/setup/src/StatusLineEligibility.model/crosscheck/replay.mjs",
+    "packages/setup/src/StatusLineEligibility.model/crosscheck/coverage.mjs",
+    "packages/core/src/mcp/McpRoots.model/crosscheck/coverage.mjs"
+  ]
+}

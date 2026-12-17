@@ -1,6 +1,6 @@
 ---
 description: >
-  Lean 4 proofs and builds for LemmaScript: fix lake build errors (type mismatch, unsolved goals,
+  Native Lean project layout, ports, Lake builds and LemmaScript proofs: fix lake build errors (type mismatch, unsolved goals,
   failed to synthesize, unknown identifier, termination, sorry or axiom warnings), pick tactics (simp,
   omega, decide, grind), find Mathlib lemmas, and refute a false theorem with a checked counterexample.
   Use it for any Lean or lakefile task, even a one-line proof; the step-by-step proving method and
@@ -10,15 +10,76 @@ metadata:
     upstream-repo: https://github.com/cameronfreer/lean4-skills
     upstream-path: plugins/lean4/skills/lean4
     upstream-commit: 3f913c66251b8712bb58e6ce83a453fa96e3f94f
-    pdd-kit-changes: scoped to LemmaScript proofs; uses plain Lake and the configured Lean language server instead of plugin commands; checks support against the installed Lean and fixes reference examples and prerequisites
+    pdd-kit-changes: covers Lake layouts for native projects and ports as well as LemmaScript proofs; uses plain Lake and the configured Lean language server instead of plugin commands; checks support against the installed Lean and fixes reference examples and prerequisites
 name: lean4
 ---
 
 # Lean 4
 
-How to write, debug and check the Lean 4 of a LemmaScript proof: errors, tactics, Mathlib search, instances and
-syntax. Load `lemmascript-typescript` for what its Velvet proof needs, `lean-proof` for the habit of proving one
-step at a time, and `lean-mwe` to turn an error into an upstream report.
+Use `lean-proof` for the step-by-step proof loop and `lean-mwe` to isolate an error. For TypeScript
+translated to Lean, follow `lemmascript-typescript` for its generated modules and Velvet proofs.
+
+## Native Lean projects
+
+Lean is both the implementation language and the proof tool. Use it for a new project or a migration
+from scratch when neither the user nor the target project specifies a language. Don't infer the
+destination from the upstream language. For a plan-only request, describe the target without setup
+or source edits.
+
+### Package layout
+
+Start with the destination's Lake package. For a new library, follow the structure of
+[Mathlib](https://github.com/leanprover-community/mathlib4) and
+[Batteries](https://github.com/leanprover-community/batteries), not the source project's build system.
+For example, a library named `Refunds` can start at the repository root:
+
+```text
+lean-toolchain
+lakefile.toml
+Refunds.lean
+Refunds/
+  Limit.lean
+  Rounding/
+    Basic.lean
+```
+
+- Use one Lake configuration, `lakefile.toml` or `lakefile.lean`. Let Lake manage `lake-manifest.json`.
+- Keep the root module `Refunds.lean` beside `Refunds/`. Import the public modules there, for example
+  `import Refunds.Limit`. Match the project's import style. Inside the library, import dependencies
+  directly, not the root module that imports you.
+- Organize by subject. The module `Refunds.Rounding.Basic` lives at `Refunds/Rounding/Basic.lean`.
+  Keep definitions, theorems and proofs together. Split a topic only when its size or dependencies warrant it.
+- Add a sibling `RefundsTest/` only for separate tests, with a Lake test target. For an executable,
+  use `Main.lean` as the entrypoint. Don't create unused directories, add Mathlib just for its layout,
+  or write source under Lake's generated `.lake/`.
+- When migrating from Rust, map behavior, not folders. For example, `crates/refunds/src/limit.rs`
+  can become `Refunds/Limit.lean`. Don't invent `crates/`, `src/` or a package wrapper per upstream crate.
+  Preserve a real destination workspace and its configured source roots. A Rust example elsewhere
+  doesn't set the layout for Lean. Keep LemmaScript-generated files beside their TypeScript sources.
+
+### Build and check
+
+1. **Set up.** Reuse an existing project's `lean-toolchain` and Lake configuration. For a fresh target,
+   run `pdd-kit tool lean install`. If it fails, stop and report the error. Put the exact toolchain name
+   it prints after `Native Lean toolchain:` in the new package's `lean-toolchain`. Don't change the
+   global default. Make sure the Elan home's `bin` is on PATH. In the new directory, run
+   `lake init Refunds lib` for a library, replacing `Refunds` with the package name. Use `std` for a
+   library with an executable or `exe` for an executable alone. Run `lake build`. A starter build checks setup, not application behavior.
+2. **Plan.** Put executable definitions and theorems about them in the actual modules, for example
+   `Refunds/Limit.lean`. State the result as a predicate on inputs and output. Check examples and
+   counterexamples against that predicate without relying on unfinished declarations. Use `sorry` only
+   for explicit planning holes. List every hole. Check the file with `lake env lean Refunds/Limit.lean`.
+3. **Prove after approval.** Fill the bodies and prove the original statements. Check `#print axioms`
+   on each public theorem. Reject unfinished proofs and report any extra assumptions. For a port,
+   compare the old and new entrypoints on the same cases. These comparisons are tests, not equivalence proofs.
+4. **Ship.** Import every proof module from a built target or name it explicitly, for example
+   `lake --wfail build Refunds.Limit`. Use a clean build in CI. A plain `lake build` can succeed with
+   warnings or omit a module nobody imports. Test the executable or library clients actually use.
+
+Use Lean and Lake directly, not a PDD Kit backend ID. The installer doesn't register a mutation
+runner or issue a proof receipt. Check deliberate changes to the contract and implementation in a
+scratch copy. Record commands, results and missing checks in the operation's research. Don't substitute
+LemmaScript receipts or claim a gate passed when it didn't run.
 
 ## Ground rules
 
@@ -41,7 +102,7 @@ Cheapest first:
    server's tools. Read goals with `lean_goal`, inspect errors with `lean_diagnostic_messages`, and try
    candidate tactics with `lean_multi_attempt`. See [Check a Lean proof with the language
    server](references/lean-lsp-server.md) for setup, calls, and search.
-2. **The file**: `lake env lean path/to/File.lean` from the project root. It checks against the imports already
+2. **The file**: `lake env lean path/to/File.lean` from the Lake package root. It checks against the imports already
    built, so after editing an imported module rebuild that module first (`lake build Module.Name`).
 3. **The project**: `lake build`. A fresh checkout or worktree builds everything once; a Mathlib project fetches
    its cache with `lake exe cache get` (it needs the network).
@@ -51,7 +112,7 @@ Keep scratch files in `/tmp` (or use `lean_run_code`), never in the repository.
 ## Done means
 
 - `lake build` passes, with no `sorry` in the agreed scope. `declaration uses sorry` is only a warning to Lake;
-  pdd-kit's prove command turns it into a failure.
+  use `lake --wfail build` on the relevant targets to fail on warnings.
 - `#print axioms Name`, or `pdd-kit tool lemmascript report <file.ts> --axioms` for a file's modules, shows only `propext`,
   `Classical.choice` and `Quot.sound`. `sorryAx` means a `sorry` is still reached; any other axiom, `native_decide`
   or `implemented_by` is something trusted that someone must have agreed to.

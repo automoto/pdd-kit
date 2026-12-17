@@ -1,0 +1,19 @@
+{
+  "replay": [
+    "node",
+    "replay.mjs"
+  ],
+  "coverage": [
+    "node",
+    "coverage.mjs"
+  ],
+  "files": [
+    "packages/core/src/mcp/server.ts",
+    "packages/core/src/mcp/McpRoots.model/McpRoots.tla",
+    "packages/core/src/mcp/McpRoots.model/crosscheck/TraceMcpRoots.tla",
+    "packages/core/src/mcp/McpRoots.model/crosscheck/replay.mjs",
+    "packages/core/src/mcp/McpRoots.model/crosscheck/coverage.mjs",
+    "packages/core/src/mcp/McpRoots.model/crosscheck/verdict.mjs",
+    "packages/core/src/backends/tla/replay-rules.ts"
+  ]
+}

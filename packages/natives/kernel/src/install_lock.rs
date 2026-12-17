@@ -3,7 +3,7 @@
 //! [`JobSystem`], whose contracts say what is assumed of each call, and keeps the jobs of one Node process in a
 //! [`JobTable`]. Verus proves these functions; the calls themselves are trusted.
 //!
-//! The install lock's TLA+ model (`models/tla/InstallLock`) takes these as its install's steps: a try holds the lock only
+//! The install lock's TLA+ model (`packages/core/src/backends/InstallLock.model`) takes these as its install's steps: a try holds the lock only
 //! when the system granted it, so at most one install holds it (`OneHolder`); an install goes on past another session's
 //! job only once Windows says that session is gone, ends a killed holder's processes only in that holder's job, and
 //! starts its own command only once no process is left in it (`StartsOnlyWhenQuiet`, `OneInstallWrites`).

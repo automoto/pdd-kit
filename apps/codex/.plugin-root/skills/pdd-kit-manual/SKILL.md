@@ -1,7 +1,7 @@
 ---
 name: pdd-kit-manual
 description: >
-  Start here when someone wants code, a UI or behavior verified but hasn't said how: "verify this", "prove it
+  Start here for a new verified project or migration, even without a target language, or when someone wants code, a UI or behavior verified but hasn't said how: "verify this", "prove it
   works", which tool fits or whether it can be verified, tests-only, plan-only or explain-only asks, and
   questions about what verification covers or its limits. A request that names its backend, model or step
   goes to that skill instead.
@@ -10,8 +10,15 @@ license: MIT
 
 # Guide a verification request
 
-Start from the user's objective and the code it names. For a new project, start with the intended
-behavior and target stack. You don't need an existing source file.
+Start from the behavior the user wants. You don't need an existing source file.
+
+For a new project or a migration from scratch, **default to Lean** if the user hasn't specified a target
+language and the destination doesn't already establish one. Use the language the user requests or the
+existing target project's language instead when given. A port's source language isn't its target.
+Don't rewrite an existing project just because the user didn't name its language.
+
+For native Lean, use [Lean and Lake directly](../lean4/SKILL.md#native-lean-projects).
+LemmaScript is for TypeScript, not for implementing a project in Lean.
 
 ## What "verify" means
 
@@ -109,10 +116,9 @@ people run is the code that was proven:
 - The SPOTs and their refuted variants are the project's own tests, marked `pdd_spot`, which the verifier proves
   and the test runner runs.
 
-Don't add a parallel crate, package or folder for verification. Only a TLA+ model has a folder of its own:
-`models/tla/`, one folder per module, under the project root. Nothing new goes under `verified/`; a project
-that already has one keeps verifying. Never copy code into a folder of its own and have the host import a
-proven core from there.
+Don't add a parallel crate, package or folder for verification. Keep each TLA+ model in `<Module>.model/`
+beside the code that owns the behavior. Nothing new goes under `verified/`. Existing projects keep verifying.
+Never copy code into a folder of its own and have the host import a proven core from there.
 
 Use [the modular layout](../create-plan-artifact/references/layout.md) for readable plans and supporting
 research. Start at `plans/__plan__.md` and `research/__research__.md`. Mirror the target modules, with an

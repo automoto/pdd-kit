@@ -22,6 +22,8 @@ Related operations: [`pdd-kit tool <backend> <tool>`](../tool-cli/run-tool.md).
 
 ## Decisions
 
+Keep each executable model beside the source that owns the behavior. The [registry layout](../../../../../packages/core/src/backends/layout.ts) uses `<owner>/<Unit>.model/`. The registry checks the supplied model root and its path boundaries. Older examples below use the root from their reference revision.
+
 [Review: PDD Kit](../../../../../research/verification-scope.md#intent-review).
 
 # Entrypoints
@@ -215,7 +217,7 @@ export function withoutTrailingCommas(text: string): string {
 
 ```typescript
 export function placeProblems(backend: BackendFacts, unitSource: string): string[] {
-  // The registry check passes a layout only when, in place, its spec is the unit's source and its places start with its root, and as a model, its root is models/ then its id, and its places start with it
+  // The registry requires in-place specs on the unit's source, models under the expected model root, and each layout's places under its root
   //@ ensures backend.inPlace ==> (\result.length === 0 <==> backend.spec === unitSource && forall(i: nat, i < backend.places.length ==> beginsWith(backend.places[i], backend.root)))
   //@ ensures !backend.inPlace ==> (\result.length === 0 <==> backend.root === backend.modelRoot && beginsWith(backend.spec, backend.modelRoot + "/") && forall(i: nat, i < backend.places.length ==> beginsWith(backend.places[i], backend.modelRoot + "/")))
   //@ ensures backend.inPlace ==> forall(i: nat, i < backend.places.length && !beginsWith(backend.places[i], backend.root) ==> exists(k: nat, k < \result.length && \result[k] === backend.id + " puts " + backend.places[i] + " outside the unit's own " + backend.root))
@@ -235,9 +237,9 @@ export function claimProblems(backends: BackendFacts[], at: number): string[] {
 
 ```typescript
 export function registryFaults(backends: BackendFacts[], unitSource: string): string[] {
-  // The registry check passes only when ids are unique, each place a layout names starts with its root (models/ then its id for a model), and each claimed language is a key no other backend claims
+  // The registry check passes only when ids are unique, each place starts with the expected root, and each claimed language is a key no other backend claims
   //@ ensures \result.length === 0 <==> forall(i: nat, i < backends.length ==> forall(j: nat, j < i ==> backends[j].id !== backends[i].id) && (backends[i].inPlace ==> backends[i].spec === unitSource && forall(p: nat, p < backends[i].places.length ==> beginsWith(backends[i].places[p], backends[i].root))) && (!backends[i].inPlace ==> backends[i].root === backends[i].modelRoot && beginsWith(backends[i].spec, backends[i].modelRoot + "/") && forall(p: nat, p < backends[i].places.length ==> beginsWith(backends[i].places[p], backends[i].modelRoot + "/"))) && forall(c: nat, c < backends[i].claims.length ==> backends[i].claims[c].normalizes && backends[i].claims[c].key === backends[i].claims[c].name && forall(j: nat, j < i ==> forall(d: nat, d < backends[j].claims.length ==> backends[j].claims[d].name !== backends[i].claims[c].name))))
-  // The registry check reports each entry of an in-place backend's places list that doesn't start with its root, and each entry of a model backend's that doesn't start with models/ then its id
+  // The registry reports each place outside the unit's root for in-place code or outside the expected model root for models
   //@ ensures forall(i: nat, i < backends.length && backends[i].inPlace ==> forall(p: nat, p < backends[i].places.length && !beginsWith(backends[i].places[p], backends[i].root) ==> exists(k: nat, k < \result.length && \result[k] === backends[i].id + " puts " + backends[i].places[p] + " outside the unit's own " + backends[i].root)))
   //@ ensures forall(i: nat, i < backends.length && !backends[i].inPlace ==> forall(p: nat, p < backends[i].places.length && !beginsWith(backends[i].places[p], backends[i].modelRoot + "/") ==> exists(k: nat, k < \result.length && \result[k] === backends[i].id + " puts " + backends[i].places[p] + " outside " + backends[i].modelRoot)))
 ```
@@ -3205,7 +3207,7 @@ Scenario: a tsconfig paths alias resolves as TypeScript matches it: an exact key
 </details>
 
 <details>
-<summary>The registry check passes a layout only when, in place, its spec is the unit's source and its places start with its root, and as a model, its root is models/ then its id, and its places start with it</summary>
+<summary>The registry requires in-place specs on the unit's source, models under the expected model root, and each layout's places under its root</summary>
 
 ```mermaid
 flowchart LR
@@ -3225,7 +3227,7 @@ flowchart LR
 
 ```typescript
 export function placeProblems(backend: BackendFacts, unitSource: string): string[] {
-  // The registry check passes a layout only when, in place, its spec is the unit's source and its places start with its root, and as a model, its root is models/ then its id, and its places start with it
+  // The registry requires in-place specs on the unit's source, models under the expected model root, and each layout's places under its root
   //@ ensures backend.inPlace ==> (\result.length === 0 <==> backend.spec === unitSource && forall(i: nat, i < backend.places.length ==> beginsWith(backend.places[i], backend.root)))
   //@ ensures !backend.inPlace ==> (\result.length === 0 <==> backend.root === backend.modelRoot && beginsWith(backend.spec, backend.modelRoot + "/") && forall(i: nat, i < backend.places.length ==> beginsWith(backend.places[i], backend.modelRoot + "/")))
   //@ ensures backend.inPlace ==> forall(i: nat, i < backend.places.length && !beginsWith(backend.places[i], backend.root) ==> exists(k: nat, k < \result.length && \result[k] === backend.id + " puts " + backend.places[i] + " outside the unit's own " + backend.root))
@@ -3261,12 +3263,12 @@ Scenario: refuted: that backend passes
 </details>
 
 <details>
-<summary>Scenario: a model backend whose root isn't models/<id> fails</summary>
+<summary>Scenario: a model backend whose root differs from the expected root fails</summary>
 
 ```gherkin
 @test @proved @spotModelRootElsewhereFails
-Scenario: a model backend whose root isn't models/<id> fails
-  Given a model backend tla with root verification/tla, its spec models/tla/a.tla and place models/tla/a.cfg
+Scenario: a model backend whose root differs from the expected root fails
+  Given a model backend tla with expected root models/tla and actual root verification/tla, its spec models/tla/a.tla and place models/tla/a.cfg
   When  the registry check runs
   Then  it reports a problem
 ```
@@ -3287,11 +3289,11 @@ Scenario: refuted: that backend passes
 </details>
 
 <details>
-<summary>Scenario: a place in a folder beside models/<id> whose name only begins the same doesn't start with models/<id>/</summary>
+<summary>Scenario: a common prefix does not put a sibling folder under the model root</summary>
 
 ```gherkin
 @test @proved @spotSiblingFolderOutside
-Scenario: a place in a folder beside models/<id> whose name only begins the same doesn't start with models/<id>/
+Scenario: a common prefix does not put a sibling folder under the model root
   Given the place models/tla-other/a.tla and the folder models/tla/
   When  beginsWith reads them
   Then  the place doesn't begin with the folder
@@ -3421,7 +3423,7 @@ Scenario: refuted: a claim that isn't a key passes
 </details>
 
 <details>
-<summary>The registry check passes only when ids are unique, each place a layout names starts with its root (models/ then its id for a model), and each claimed language is a key no other backend claims</summary>
+<summary>The registry check passes only when ids are unique, each place starts with the expected root, and each claimed language is a key no other backend claims</summary>
 
 ```mermaid
 flowchart LR
@@ -3439,7 +3441,7 @@ flowchart LR
 
 ```typescript
 export function registryFaults(backends: BackendFacts[], unitSource: string): string[] {
-  // The registry check passes only when ids are unique, each place a layout names starts with its root (models/ then its id for a model), and each claimed language is a key no other backend claims
+  // The registry check passes only when ids are unique, each place starts with the expected root, and each claimed language is a key no other backend claims
   //@ ensures \result.length === 0 <==> forall(i: nat, i < backends.length ==> forall(j: nat, j < i ==> backends[j].id !== backends[i].id) && (backends[i].inPlace ==> backends[i].spec === unitSource && forall(p: nat, p < backends[i].places.length ==> beginsWith(backends[i].places[p], backends[i].root))) && (!backends[i].inPlace ==> backends[i].root === backends[i].modelRoot && beginsWith(backends[i].spec, backends[i].modelRoot + "/") && forall(p: nat, p < backends[i].places.length ==> beginsWith(backends[i].places[p], backends[i].modelRoot + "/"))) && forall(c: nat, c < backends[i].claims.length ==> backends[i].claims[c].normalizes && backends[i].claims[c].key === backends[i].claims[c].name && forall(j: nat, j < i ==> forall(d: nat, d < backends[j].claims.length ==> backends[j].claims[d].name !== backends[i].claims[c].name))))
   //@ ensures forall(i: nat, i < backends.length && backends[i].inPlace ==> forall(p: nat, p < backends[i].places.length && !beginsWith(backends[i].places[p], backends[i].root) ==> exists(k: nat, k < \result.length && \result[k] === backends[i].id + " puts " + backends[i].places[p] + " outside the unit's own " + backends[i].root)))
   //@ ensures forall(i: nat, i < backends.length && !backends[i].inPlace ==> forall(p: nat, p < backends[i].places.length && !beginsWith(backends[i].places[p], backends[i].modelRoot + "/") ==> exists(k: nat, k < \result.length && \result[k] === backends[i].id + " puts " + backends[i].places[p] + " outside " + backends[i].modelRoot)))
@@ -3543,7 +3545,7 @@ Scenario: registryFaults keeps its contract on ids, folders, places and claims w
 </details>
 
 <details>
-<summary>The registry check reports each entry of an in-place backend's places list that doesn't start with its root, and each entry of a model backend's that doesn't start with models/ then its id</summary>
+<summary>The registry reports each place outside the unit's root for in-place code or outside the expected model root for models</summary>
 
 ```mermaid
 flowchart LR
@@ -3561,7 +3563,7 @@ flowchart LR
 ```typescript
 export function registryFaults(backends: BackendFacts[], unitSource: string): string[] {
   //@ ensures \result.length === 0 <==> forall(i: nat, i < backends.length ==> forall(j: nat, j < i ==> backends[j].id !== backends[i].id) && (backends[i].inPlace ==> backends[i].spec === unitSource && forall(p: nat, p < backends[i].places.length ==> beginsWith(backends[i].places[p], backends[i].root))) && (!backends[i].inPlace ==> backends[i].root === backends[i].modelRoot && beginsWith(backends[i].spec, backends[i].modelRoot + "/") && forall(p: nat, p < backends[i].places.length ==> beginsWith(backends[i].places[p], backends[i].modelRoot + "/"))) && forall(c: nat, c < backends[i].claims.length ==> backends[i].claims[c].normalizes && backends[i].claims[c].key === backends[i].claims[c].name && forall(j: nat, j < i ==> forall(d: nat, d < backends[j].claims.length ==> backends[j].claims[d].name !== backends[i].claims[c].name))))
-  // The registry check reports each entry of an in-place backend's places list that doesn't start with its root, and each entry of a model backend's that doesn't start with models/ then its id
+  // The registry reports each place outside the unit's root for in-place code or outside the expected model root for models
   //@ ensures forall(i: nat, i < backends.length && backends[i].inPlace ==> forall(p: nat, p < backends[i].places.length && !beginsWith(backends[i].places[p], backends[i].root) ==> exists(k: nat, k < \result.length && \result[k] === backends[i].id + " puts " + backends[i].places[p] + " outside the unit's own " + backends[i].root)))
   //@ ensures forall(i: nat, i < backends.length && !backends[i].inPlace ==> forall(p: nat, p < backends[i].places.length && !beginsWith(backends[i].places[p], backends[i].modelRoot + "/") ==> exists(k: nat, k < \result.length && \result[k] === backends[i].id + " puts " + backends[i].places[p] + " outside " + backends[i].modelRoot)))
 ```
@@ -3595,12 +3597,12 @@ Scenario: refuted: the place is reported as a model backend's
 </details>
 
 <details>
-<summary>Scenario: a model backend's place outside models/<id> is reported</summary>
+<summary>Scenario: a model backend's place outside its expected root is reported</summary>
 
 ```gherkin
 @test @proved @spotModelOutsideReported
-Scenario: a model backend's place outside models/<id> is reported
-  Given a model backend tla with places models/tla/a.cfg and src/a.trace.ts
+Scenario: a model backend's place outside its expected root is reported
+  Given a model backend tla with expected root models/tla and places models/tla/a.cfg and src/a.trace.ts
   When  the registry check runs
   Then  it reports "tla puts src/a.trace.ts outside models/tla"
 ```

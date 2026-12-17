@@ -5,6 +5,15 @@ A caller should be able to start at either root and find the same operation. `pl
 
 ## Map the operations before writing
 
+For a project or migration from scratch with no specified or established target language, plan for Lean.
+Use the destination's module names, not the source language's tree. For a documentation-only request,
+describe the proposed layout without creating the Lake package.
+
+For [native Lean](../../lean4/SKILL.md#package-layout), follow the Lake library's import paths.
+For a root package, `Refunds/Limit.lean` maps to `plans/Refunds/Limit/issue_refund.md` and
+`research/Refunds/Limit/issue_refund.md` for `issueRefund`. An import-only `Refunds.lean` adds no
+second operation. Don't carry `crates/` or `src/` over from a Rust source tree.
+
 1. Inventory the existing documents, decisions, diagrams and inbound links. Separately enumerate public functions,
    methods, routes, commands, message or event handlers and user actions in scope. Check declarations, exports,
    registrations, imports and callers. Record the implementing symbol, file and owner for each operation.
@@ -24,6 +33,8 @@ Examples of owners below **both** roots, not folders to copy:
 
 | Source | Owner |
 | --- | --- |
+| Lean `Fair/Tickets.lean` (module `Fair.Tickets` in a root package) | `Fair/Tickets/` |
+| Lean `games/fair/Fair/Tickets.lean` (existing Lake package in `games/fair/`) | `games/fair/Fair/Tickets/` |
 | Rust `games/fair/src/lib.rs` (package `moon-fair`) | `games/fair/` |
 | Rust `games/fair/src/rides/carousel.rs` or `games/fair/src/rides/carousel/mod.rs` | `games/fair/rides/carousel/` |
 | TypeScript `packages/Arcade/src/PrizeBooth/index.ts` | `packages/Arcade/PrizeBooth/` |
@@ -82,9 +93,11 @@ Propose comparing the entire ownership map before and after a refusal. Don't rep
 without evidence.
 
 Organize model reasoning by the behavior's owner, never by checker. Give an independent protocol without a
-source owner its own logical module. Keep executable files outside both trees, under `models/` as the backend
-requires. If several operations share a model, document the abstraction, assumptions, state transitions,
-implementation mapping and limitations once at their nearest common owner. Each operation still has its own
+source owner its own logical module. Keep executable models beside the owning source, outside both
+documentation trees. For example, `games/fair/src/tickets/SeatOwnership.model/` holds the TLA+ files,
+while `research/games/fair/tickets/seat_ownership.md` explains them. For a shared model, keep one copy
+at the nearest common source owner. Document the abstraction, assumptions, state transitions,
+implementation mapping and limitations once in that owner's research. Each operation still has its own
 plan and proof strategy. For existing code replay real implementation traces against the model and report
 mismatches or missing traces. A model check alone doesn't establish correspondence.
 

@@ -112,7 +112,7 @@ const generated = new Set([
  */
 const leftOut = (file: string) =>
   generated.has(file) || /(^|\/)node_modules\//.test(file) || file.startsWith(".github/") || /\.d\.[cm]?ts$/.test(file) || file.includes("/fixtures/")
-  || file.startsWith("apps/") && file.includes("/skills/") || file.startsWith("scripts/tools/");
+  || file.startsWith("apps/") && file.includes("/skills/") || file.startsWith("scripts/tools/") || file.includes(".model/");
 const testFile = (file: string) => /\.test\.[cm]?[jt]s$/.test(file) || /(^|\/)tests?\//.test(file);
 
 /** The compiler options the guards read with: the repository's tsconfig, with JavaScript read too and nothing emitted. */

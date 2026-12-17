@@ -379,13 +379,6 @@
   },
   {
     "rule": "PI-4",
-    "file": "packages/core/src/backends/knowledge.ts",
-    "symbol": "unitOf",
-    "count": 2,
-    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
-  },
-  {
-    "rule": "PI-4",
     "file": "packages/core/src/backends/lemmascript/closures.ts",
     "symbol": "shown",
     "count": 1,
@@ -472,13 +465,6 @@
     "rule": "PI-4",
     "file": "packages/core/src/backends/spec-quality-tools.ts",
     "symbol": "throughFolders",
-    "count": 1,
-    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
-  },
-  {
-    "rule": "PI-4",
-    "file": "packages/core/src/backends/tla/index.ts",
-    "symbol": "unitConfigs",
     "count": 1,
     "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
   },

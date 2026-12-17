@@ -8,6 +8,8 @@
 
 The shared rules include the shell commands supplied to setup and CI, and the construction of backend-wide check commands. A single TLC invocation does not enumerate all model folders.
 
+The [TLA+ folder selector](../../../../../packages/core/src/backends/tla/unit.ts) resolves explicit model files before inferring a path from the source. The earlier two-root rule covers compatibility paths only. The [backend tests](../../../../../packages/core/test/tla-backend.test.ts) check local discovery, replay selection and CI across layouts. The proof of the earlier rule does not cover directory traversal.
+
 ## Proof strategy
 
 Compare the dispatched argument vector with the supplied words including literal option delimiters. Test command failures separately from proofs of the parsing, audit and process rules.
@@ -168,7 +170,7 @@ Related operations: [`pdd-kit uninstall`](../../../setup/uninstall/uninstall.md)
 - [`takesNext`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/mutate-job-rules.ts#L70-L74) in `packages/core/src/backends/mutate-job-rules.ts`
 - [`reportedLength`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/mutate-job-rules.ts#L81-L101) in `packages/core/src/backends/mutate-job-rules.ts`
 - [`stoppedReason`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/mutate-job-rules.ts#L110-L120) in `packages/core/src/backends/mutate-job-rules.ts`
-- [`SpecQualityJobsSpec`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/models/tla/SpecQualityJobs/SpecQualityJobsSpec.tla#L44-L87) in `models/tla/SpecQualityJobs/SpecQualityJobsSpec.tla`
+- [`SpecQualityJobsSpec`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/models/tla/SpecQualityJobs/SpecQualityJobsSpec.tla#L44-L87) in `packages/core/src/backends/SpecQualityJobs.model/SpecQualityJobsSpec.tla`
 - [`channelOf`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/verus/backend-rules.ts#L61-L67) in `packages/core/src/backends/verus/backend-rules.ts`
 - [`rustFiles`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/verus/backend-rules.ts#L73-L87) in `packages/core/src/backends/verus/backend-rules.ts`
 - [`entryStep`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/verus/backend-rules.ts#L93-L107) in `packages/core/src/backends/verus/backend-rules.ts`

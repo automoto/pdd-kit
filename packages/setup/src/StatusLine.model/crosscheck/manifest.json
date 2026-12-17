@@ -1,0 +1,17 @@
+{
+  "replay": ["node", "replay.mjs"],
+  "coverage": ["node", "coverage.mjs"],
+  "files": [
+    "packages/setup/src/status-line.ts",
+    "packages/setup/src/agents.ts",
+    "packages/setup/src/json-file.ts",
+    "packages/setup/src/machine.ts",
+    "packages/setup/src/programs.ts",
+    "packages/setup/src/StatusLine.model/StatusLine.tla",
+    "packages/setup/src/StatusLine.model/crosscheck/TraceStatusLine.tla",
+    "packages/setup/src/StatusLine.model/crosscheck/TraceStatusLine.cfg",
+    "packages/setup/src/StatusLine.model/crosscheck/replay.mjs",
+    "packages/setup/src/StatusLine.model/crosscheck/coverage.mjs",
+    "packages/core/src/mcp/McpRoots.model/crosscheck/coverage.mjs"
+  ]
+}

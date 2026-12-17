@@ -29,7 +29,7 @@ test("the shared workflow library imports no backend: a backend is handed to it 
 
 test("lean-kit, the Lean code LemmaScript proves with, imports from no backend", async () => {
     const files = await typeScriptIn(kit);
-    assert.deepEqual(files.map(file => file.slice(kit.length + 1)), ["audit-records.ts", "audit-rules.test.ts", "audit-rules.ts", "audit.ts", "axioms.ts", "build.ts", "elan.ts", "lean-shell.ts", "marker-rules.test.ts", "marker-rules.ts", "markers.ts", "pins.ts", "toolchain-rules.test.ts", "toolchain-rules.ts", "toolchain.ts"]);
+    assert.deepEqual(files.map(file => file.slice(kit.length + 1)), ["audit-records.ts", "audit-rules.test.ts", "audit-rules.ts", "audit.ts", "axioms.ts", "build.ts", "elan.ts", "lean-shell.ts", "marker-rules.test.ts", "marker-rules.ts", "markers.ts", "native.ts", "pins.ts", "toolchain-rules.test.ts", "toolchain-rules.ts", "toolchain.ts"]);
     const backends = new RegExp(`from "\\.\\./(?:${registry.map(backend => backend.id).join("|")})/`);
     for (const file of files) assert.doesNotMatch(await readFile(file, "utf8"), backends, file);
 });

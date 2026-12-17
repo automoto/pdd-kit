@@ -142,7 +142,7 @@ test("the C-path rule: PAL when its survey is empty, extraction quoting the surv
     const counterSupport = await pulseC.supports(unit("Counter", counter), signal());
     assert.ok(counterSupport.ok && counterSupport.relation.kind === "extraction");
     assert.equal(counterSupport.relation.extractor.cwd, join("src", "Counter"), "the rewrite's own folder, beside the original C");
-    assert.match(counterSupport.relation.reference.argv[2]!, /^d='src\/Counter\/crosscheck'; \[ -d "\$d" \] \|\| \[ ! -d 'crosscheck\/Counter' \] \|\| d='crosscheck\/Counter'\ncd "\$d"\nexec node -e '.*run_original/, "the harness beside the rewrite, or the earlier layout's crosscheck/<Unit>");
+    assert.match(counterSupport.relation.reference.argv[2]!, /'src\/Counter\/crosscheck' 'crosscheck\/Counter'[\s\S]*run_original/, "the harness beside the rewrite, or the earlier layout's crosscheck/<Unit>");
 
     const neither = await resolveBackend(unit("Crash", crashing), {}, undefined, signal());
     assert.ok(neither.backend === null && neither.refusedBy === "pulse-c");

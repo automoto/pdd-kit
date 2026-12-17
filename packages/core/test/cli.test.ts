@@ -3,7 +3,7 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, join, matchesGlob, relative } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -109,7 +109,11 @@ test("plain Node imports the package where npm installs it, under node_modules, 
   const project = join(scratch, "consumer");
   const installed = join(project, "node_modules", "@githubnext", "pdd-kit-core");
   const { files, dependencies = {} } = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as { files: string[]; dependencies?: Record<string, string> };
-  for (const entry of ["package.json", ...files]) cpSync(join(packageRoot, entry), join(installed, entry), { recursive: true });
+  const excluded = files.filter(entry => entry.startsWith("!")).map(entry => entry.slice(1));
+  const filter = (path: string) => !excluded.some(pattern => matchesGlob(relative(packageRoot, path), pattern));
+  for (const entry of ["package.json", ...files]) {
+    if (!entry.startsWith("!")) cpSync(join(packageRoot, entry), join(installed, entry), { recursive: true, filter });
+  }
   // What npm installs beside the package: its dependencies, from this checkout's own install.
   for (const dependency of Object.keys(dependencies)) {
     mkdirSync(dirname(join(project, "node_modules", dependency)), { recursive: true });

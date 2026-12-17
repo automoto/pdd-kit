@@ -1,20 +1,25 @@
 ---
 description: >
   Lean tactic-proving methodology: one-step-at-a-time proving, error priority, hardest case first,
-  proof cleanup, and dependent type rewriting. Companion to lemmascript-typescript and lean4 for
-  LemmaScript's Lean tactics.
+  proof cleanup, and dependent type rewriting. Use with lean4 for native Lean and with
+  lemmascript-typescript for generated Lean proofs.
 license: Apache-2.0
 metadata:
     upstream-repo: https://github.com/leanprover/skills
     upstream-path: skills/lean-proof
     upstream-commit: 7d3da0282e7b724b07620e45cf212f2e05e19334
-    pdd-kit-changes: narrows the description to LemmaScript's Lean proof workflow, adds a file check without the language server, and shows a checked dependent rewrite example and what pdd-kit checks before completion
+    pdd-kit-changes: covers native Lean and LemmaScript proofs, adds a file check without the language server, and shows a checked dependent rewrite example and what pdd-kit checks before completion
 name: lean-proof
 ---
 # Lean Proof Methodology
 
 These habits keep a Lean proof moving. Load `lean4` for tactics, error messages and Mathlib search, and
-`lemmascript-typescript` for what pdd-kit needs from the proof.
+`lemmascript-typescript` only for proofs generated from TypeScript.
+
+For native Lean, follow the [Lake package layout](../lean4/SKILL.md#package-layout). Prove a definition
+in its owning module or a related module that imports it. For example, keep the refund limit and its
+theorems in `Refunds/Limit.lean`. Make sure a built target imports the proof. Don't mirror upstream
+crates in a separate proof tree.
 
 ## One step at a time
 
@@ -22,7 +27,7 @@ Write one tactic, check the diagnostics, repeat. Several tactics written blind p
 the first one is real.
 
 - See the goal: the `lean_goal` and `lean_diagnostic_messages` tools when the Lean LSP server is set up, otherwise
-  `lake env lean <file>` from the project root (file-level messages only).
+  `lake env lean <file>` from the Lake package root (file-level messages only).
 - End an unfinished proof with `done`: its error shows the goals that are left.
 - `by sorry` is fine for a placeholder you are not working on yet.
 
@@ -91,7 +96,8 @@ Never change the statement while cleaning up: it is the contract callers and the
 
 ## Done means
 
-No `sorry`, no error, and the statement exactly as it was. In pdd-kit that is checked, not claimed: the prove
+No `sorry`, no error, and the statement exactly as it was. For native Lean, build the proof targets with
+`lake --wfail build` and check `#print axioms` as `lean4` describes. For TypeScript, LemmaScript's prove
 command fails on `declaration uses sorry`, and `pdd-kit tool lemmascript report <file.ts> --axioms` must show only `propext`,
 `Classical.choice` and `Quot.sound` for each theorem, besides a `native_decide` the plan names as trusted. If a
 proof seems to need a different statement or a new axiom, stop and report it: that is a change to the spec, the

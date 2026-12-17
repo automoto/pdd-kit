@@ -179,7 +179,7 @@ const verusCrate = (claim: string, ensures: string) => [
 ].join("\n");
 
 const tlaCounter = (name: string, invariant: string, bound: number, says: string) => ({
-  [`models/tla/${name}/${name}.tla`]: [
+  [`src/${name}.model/${name}.tla`]: [
     `---- MODULE ${name} ----`,
     `\\* A counter that climbs from 0 to 3 and stays there. ${says}`,
     "EXTENDS Naturals",
@@ -192,7 +192,7 @@ const tlaCounter = (name: string, invariant: string, bound: number, says: string
     "====",
     "",
   ].join("\n"),
-  [`models/tla/${name}/${name}.cfg`]: `INIT Init\nNEXT Next\nINVARIANT ${invariant}\n`,
+  [`src/${name}.model/${name}.cfg`]: `INIT Init\nNEXT Next\nINVARIANT ${invariant}\n`,
 });
 
 const clamp = (name: string, ensures: string) => [
@@ -283,8 +283,8 @@ export const cells: Readonly<Record<string, Cell>> = {
       ...tlaCounter("Counter", "AtMostThree", 3, "Its invariant holds in every state."),
       ...tlaCounter("Overflow", "AtMostTwo", 2, "Its invariant claims it never passes 2, which the state n = 3 refutes."),
     },
-    proved: ["models/tla/Counter/Counter.tla"],
-    refuted: { files: ["models/tla/Overflow/Overflow.tla"], says: /Error: Invariant AtMostTwo is violated\./ },
+    proved: ["src/Counter.model/Counter.tla"],
+    refuted: { files: ["src/Overflow.model/Overflow.tla"], says: /Error: Invariant AtMostTwo is violated\./ },
   },
 };
 

@@ -507,7 +507,7 @@ const mutateExample: Record<string, { unit: string; override?: string; source: s
     lemmascript: { unit: "LimitRange", source: "src/limit-range.ts", file: "src/limit-range.ts", input: "src/limit-range.test.ts" },
     "pulse-c": { unit: "Ring", source: "src/ring.c", file: "src/ring.c", input: "tests/ring_test.c" },
     "pulse-csharp": { unit: "Ledger", source: "src/Ledger.cs", file: "src/Ledger.cs", input: "tests/LedgerTests.cs" },
-    tla: { unit: "Handshake", override: 'pdd-kit tool tla tlc models/tla/Handshake/MCHandshake.tla | grep -q "^PASS:"', source: "src/handshake.ts", file: "models/tla/Handshake/HandshakeSpec.tla", input: "models/tla/Handshake/HandshakeSpots.tla" },
+    tla: { unit: "Handshake", override: 'pdd-kit tool tla tlc src/Handshake.model/MCHandshake.tla | grep -q "^PASS:"', source: "src/handshake.ts", file: "src/Handshake.model/HandshakeSpec.tla", input: "src/Handshake.model/HandshakeSpots.tla" },
 };
 
 const mutateHelp = (backend: string): ToolHelp => {
@@ -1118,7 +1118,7 @@ const differentialUsage = "Usage: pdd-kit tool <backend> differential <harness> 
 const differentialSummary = "Runs a unit's crosscheck differential harness and writes a JSON report.";
 
 const differentialExample: Record<string, { harness: string; mode: string; count: string }> = {
-    tla: { harness: "models/tla/Handshake/crosscheck", mode: "replay", count: "100 generated traces" },
+    tla: { harness: "src/Handshake.model/crosscheck", mode: "replay", count: "100 generated traces" },
     verus: { harness: "crosscheck/Refund", mode: "pairwise", count: "1000 generated inputs" },
     lemmascript: { harness: "crosscheck/Clamp", mode: "pairwise", count: "1000 generated inputs" },
     "pulse-c": { harness: "crosscheck/Ring", mode: "pairwise", count: "1000 generated inputs" },

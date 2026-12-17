@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { normalizeLanguage } from "../workflows/lib/divergence-probes.ts";
-import { isUnitPackage, modelRoot, unitSource } from "./layout.ts";
+import { isUnitPackage, modelRoot, modelSuffix, unitSource } from "./layout.ts";
 import { folderProblems, isBackendFolder, registryFaults, skillProblems, subjectNamed, type BackendFacts, type FolderFacts, type SkillFacts } from "./registry-check-rules.ts";
 import { inPlaceFirst, subjectModel } from "./route-rules.ts";
 import type { BackendId, ProofBackend, UnitSubject } from "./types.ts";
@@ -75,7 +75,7 @@ export function isProofBackend(value: unknown): value is ProofBackend {
 
 /**
  * What is wrong with a list of backends: a repeated id, a language two backends claim, a claim that is no language key,
- * or a layout out of its place. A model backend's root is models/<id> and every place it names starts with models/<id>/;
+ * or a layout out of its place. A model backend keeps every artifact in the unit's folder beside its source;
  * an in-place backend has no folder: its spec is on the unit's own source and every other place starts with the unit's
  * own crate or package. Places are compared as the layout writes them, never normalized or resolved.
  */
@@ -92,17 +92,17 @@ function backendFacts(backend: ProofBackend): BackendFacts {
     const key = normalizeLanguage(name);
     return { name, normalizes: key !== undefined, key: key ?? "" };
   });
-  return { id: backend.id, inPlace: isUnitPackage(layout.root), root: layout.root, modelRoot: modelRoot(backend.id), spec: layout.spec, places, claims };
+  return { id: backend.id, inPlace: isUnitPackage(layout.root), root: layout.root, modelRoot, spec: layout.spec, places, claims };
 }
 
 /**
- * What is wrong between the backend folders under `root` and the registry: a folder, other than a `-kit` one, whose
+ * What is wrong between the backend folders under `root` and the registry: a folder, other than a `-kit` or `.model` one, whose
  * index.ts doesn't export a ProofBackend named for the folder in camelCase with the folder's name as its id, a folder
  * the registry leaves out, or a registered backend with no folder.
  */
 export async function backendFolderProblems(root: string, registered: readonly ProofBackend[]): Promise<string[]> {
   const entries = await readdir(root, { withFileTypes: true });
-  const folders = entries.filter(entry => isBackendFolder(entry.name, entry.isDirectory(), kitSuffix)).map(entry => entry.name).sort();
+  const folders = entries.filter(entry => !entry.name.endsWith(modelSuffix) && isBackendFolder(entry.name, entry.isDirectory(), kitSuffix)).map(entry => entry.name).sort();
   const facts: FolderFacts[] = [];
   for (const folder of folders) {
     const exportName = backendExportName(folder);

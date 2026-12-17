@@ -1,11 +1,11 @@
 ---
-description: Create minimal working examples (MWEs) from Lean errors in LemmaScript proofs, for bug reports. Use when minimizing a Lean error or preparing a bug report for lean4 or mathlib4.
+description: Create minimal working examples (MWEs) for native Lean and LemmaScript proof errors. Use when minimizing a Lean error or preparing a bug report for lean4 or mathlib4.
 license: Apache-2.0
 metadata:
     upstream-repo: https://github.com/leanprover/skills
     upstream-path: skills/lean-mwe
     upstream-commit: 7d3da0282e7b724b07620e45cf212f2e05e19334
-    pdd-kit-changes: scoped to LemmaScript proofs; adds checked guard examples, same-toolchain standalone verification, a by-hand minimization path, and triage before filing, with the final check as numbered steps
+    pdd-kit-changes: covers native Lean and LemmaScript proofs; adds checked guard examples, same-toolchain standalone verification, a by-hand minimization path, and triage before filing, with the final check as numbered steps
 name: lean-mwe
 ---
 # Minimize a Lean error
@@ -22,7 +22,9 @@ paste it and see the same message. Load `lean4` to fix the error instead of repo
 ## 1. Pin it with a guard
 
 Copy the failing declaration into a new file outside the project's modules and wrap it so the file passes exactly
-when the problem is still there.
+when the problem is still there. If the error depends on imports, reproduce only the necessary
+[Lake package layout](../lean4/SKILL.md#package-layout) in a scratch directory. Preserve module paths and
+the toolchain, not the old project's workspace structure.
 
 For an error, put the expected diagnostic in a doc comment before the guard:
 

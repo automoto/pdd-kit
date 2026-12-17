@@ -330,7 +330,7 @@ whose code isn't the entrypoint's fold's code with the other comments taken out,
 
 An invariant checked through a TLA+ model of its code, rather than in place, has the label `**Formal
 model**` in its fold (`**Formal models**` when it shows several models, each from its own file). Such a model is
-written by hand, in `models/tla/<Module>/`. The group holds the model's whole statement of the invariant, and of
+written by hand, in `<owner>/<Module>.model/`. The group holds the model's whole statement of the invariant, and of
 the unit it models: a link to its lines, then its code, every line shown.
 A plan whose units are all checked in place, where the backend checks the shipped code itself, has
 no formal model. A Pulse rewrite extracted to C is no model either: the shipped C is generated from the proven
@@ -678,7 +678,7 @@ A TLA+ model of a queue, checked through the model under `### Formal Model`:
 <details>
 <summary>Formal model</summary>
 
-[`RenewQueue.tla:19-21`](https://github.com/<owner>/<repo>/blob/<commit>/models/tla/RenewQueue/RenewQueue.tla#L19-L21)
+[`RenewQueue.tla:19-21`](https://github.com/<owner>/<repo>/blob/<commit>/src/loans/RenewQueue.model/RenewQueue.tla#L19-L21)
 
 ```tla
 \* Two workers never apply the same renewal twice
@@ -706,7 +706,7 @@ stateDiagram-v2
 
 **Formal model**
 
-[`RenewQueue.tla:19-21`](https://github.com/<owner>/<repo>/blob/<commit>/models/tla/RenewQueue/RenewQueue.tla#L19-L21)
+[`RenewQueue.tla:19-21`](https://github.com/<owner>/<repo>/blob/<commit>/src/loans/RenewQueue.model/RenewQueue.tla#L19-L21)
 
 ```tla
 \* Two workers never apply the same renewal twice

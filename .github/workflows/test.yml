@@ -747,9 +747,9 @@ jobs:
           if [ -n "$windows" ]; then elan_dir="$(system_run cygpath -u "$ELAN_HOME")"; else elan_dir="$ELAN_HOME"; fi
           work="$(system_run mktemp -d)"
           trap '\''system_run rm -rf "$work"'\'' EXIT
-          case "$system" in Linux-x86_64) archive=elan-x86_64-unknown-linux-gnu.tar.gz pinned=0e8250aa2be86c7af929ade68db617af9edc8b9ccf6eaf5ece228250d0d032e2 ;; Linux-aarch64 | Linux-arm64) archive=elan-aarch64-unknown-linux-gnu.tar.gz pinned=45cde3006f82f98804c94cf2ca4949d117060a5f3cc8afa62f523759947ee21f ;; Darwin-arm64) archive=elan-aarch64-apple-darwin.tar.gz pinned=27af24edeace839730e8c9119783f12d5f694327d4771605021ca09db1ab0a87 ;; Darwin-x86_64) archive=elan-x86_64-apple-darwin.tar.gz pinned=a5123096d662216ceaf69d68d6bbabb118c024d20d270bf0d639a830dd4ff97e ;; MINGW* | MSYS*) archive=elan-x86_64-pc-windows-msvc.zip pinned=63f50605424284927799702347e2bdbd99d017b9d80ae083c65ee2189c4caf75 ;; *) echo "elan 4.4.0 has no build for this machine ($system), so nothing was installed: pdd-kit installs it on x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-apple-darwin, aarch64-apple-darwin, x86_64-pc-windows-msvc" >&2; exit 1 ;; esac
+          case "$system" in Linux-x86_64) archive=elan-x86_64-unknown-linux-gnu.tar.gz pinned=797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4 ;; Linux-aarch64 | Linux-arm64) archive=elan-aarch64-unknown-linux-gnu.tar.gz pinned=bcbd317af7c5b6a14c55cbaa601045f4bd2513ec36ae38cc0764bd894e270695 ;; Darwin-arm64) archive=elan-aarch64-apple-darwin.tar.gz pinned=168e74a381e01c4d6d322f04dc72ab08fec416cbfb3aaa7805f209231f61acf6 ;; Darwin-x86_64) archive=elan-x86_64-apple-darwin.tar.gz pinned=bc2d0b6e303237480fe03080469f758748775a3f84d84c979e6ecce0517f425e ;; MINGW* | MSYS*) archive=elan-x86_64-pc-windows-msvc.zip pinned=299606d5465efeb44be5601366c4867e668ca0bad96cf3d4e25654f8e271853c ;; *) echo "elan 4.5.0 has no build for this machine ($system), so nothing was installed: pdd-kit installs it on x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-apple-darwin, aarch64-apple-darwin, x86_64-pc-windows-msvc" >&2; exit 1 ;; esac
           case "$system" in MINGW* | MSYS*) curl="$(system_run cygpath -u -S)/curl.exe" ;; *) curl="$(system_program curl)" || { echo "there is no curl in the system'\''s folders, so nothing was installed" >&2; exit 1; } ;; esac
-          "$curl" --disable --proto '\''=https'\'' --tlsv1.2 -sSfL -o "$work/$archive" "https://github.com/leanprover/elan/releases/download/v4.4.0/$archive"
+          "$curl" --disable --proto '\''=https'\'' --tlsv1.2 -sSfL -o "$work/$archive" "https://github.com/leanprover/elan/releases/download/v4.5.0/$archive"
           sum="$(system_run sha256sum "$work/$archive" 2>/dev/null || system_run shasum -a 256 "$work/$archive")"
           [ "${sum%% *}" = "$pinned" ] || { echo "$archive has SHA-256 ${sum%% *}, not the $pinned pdd-kit pins, so nothing was installed" >&2; exit 1; }
           system_run mkdir "$work/elan"
@@ -1566,9 +1566,9 @@ jobs:
           if [ "$sum" != 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88 ]; then echo tla2tools.jar" from "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar" has sha256 $sum, not the pinned 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88" >&2; rm -f tla2tools.jar.part; exit 1; fi
           mv tla2tools.jar.part tla2tools.jar'
 
-      - name: 'Run TLC on every configuration in models/tla'
+      - name: 'Run TLC on every model configuration'
         run: |
-          sh -c 'set -u
+          bash --norc --noprofile -c 'set -u
           jre="${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/"'\''temurin-jre'\''/'\''21.0.13.1+2'\''
           if [ -x "$jre/bin/java" ]; then java() { "$jre/bin/java" "$@"; }; fi
           jar="${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/tla2tools/1.7.4/tla2tools.jar"
@@ -1579,15 +1579,23 @@ jobs:
           status=0
           unread=0
           runs=0
-          for cfg in models/tla/*/*.cfg verified/tla/*/*.cfg; do
+          find . -type d \( -name .git -o -name node_modules -o -name .lake -o -name .pdd-kit -o -name .atomic -o -path '\''*/test/fixtures'\'' \) -prune -o -type d -name '\''*.model'\'' -prune -print0 > "$meta/units" || exit 1
+          set -- '\''models/tla'\''/*/*.cfg '\''verified/tla'\''/*/*.cfg
+          while IFS= read -r -d "" folder; do
+            configs=("$folder"/*.cfg)
+            if [ ! -f "${configs[0]}" ]; then echo "No .cfg in $folder" >&2; exit 1; fi
+            set -- "$@" "${configs[@]}"
+          done < "$meta/units"
+          for cfg in "$@"; do
             [ -f "$cfg" ] || continue
             spec="${cfg%.cfg}.tla"
             if [ ! -f "$spec" ]; then echo "$cfg has no $spec beside it" >&2; status=1; continue; fi
             runs=$((runs + 1))
             out="$meta/out-$runs"
-            echo "== TLC on $spec with $cfg"
+            printf "== TLC on %s with %s\n" "$spec" "$cfg"
+            case "$cfg" in */*) dir=${cfg%/*} ;; *) dir=. ;; esac
             mkdir "$meta/tmp-$runs" || { echo "TLC'\''s temporary folder $meta/tmp-$runs couldn'\''t be made, so TLC didn'\''t run." >&2; exit 1; }
-            (cd "$(dirname "$cfg")" && java -XX:+UseParallelGC -Djava.io.tmpdir="$meta/tmp-$runs" -cp "$jar" tlc2.TLC -workers auto -cleanup -metadir "$meta/states-$runs" -config "$(basename "$cfg")" "$(basename "$spec")") > "$out" 2>&1
+            (CDPATH= cd -- "${dir:-/}" && java -XX:+UseParallelGC -Djava.io.tmpdir="$meta/tmp-$runs" -cp "$jar" tlc2.TLC -workers auto -cleanup -metadir "$meta/states-$runs" -config "${cfg##*/}" "${spec##*/}") > "$out" 2>&1
             code=$?
             cat "$out"
             if [ "$code" -eq 150 ] || [ "$code" -eq 151 ]; then unread=1; continue; fi
@@ -1647,6 +1655,6 @@ jobs:
             if grep -qE '\''^Running (Random Simulation|depth-first search)'\'' "$out"; then echo "UNCHECKED: TLC ran a simulation or a depth-first search for $spec with $cfg, which never explores every reachable state" >&2; status=1; fi
             if [ "$code" -eq 0 ] && { grep -E '\''^Error: '\'' "$out" | grep -qvxE '\''Error: The behavior up to this point is:|Error: The following behavior constitutes a counter-example:'\'' || grep -qE '\''^\*\*\* Errors: [0-9]+$'\'' "$out"; }; then echo "FAILED: TLC printed an error or a violation for $spec with $cfg, though it exited 0" >&2; status=1; fi
           done
-          if [ "$runs" -eq 0 ]; then echo '\''No .cfg with a .tla of the same name matches models/tla/*/*.cfg verified/tla/*/*.cfg: TLC checked nothing'\'' >&2; exit 1; fi
+          if [ "$runs" -eq 0 ]; then echo '\''No .cfg with a .tla of the same name matches the project'\''\'\'''\''s model folders: TLC checked nothing'\'' >&2; exit 1; fi
           if [ "$status" -eq 0 ] && [ "$unread" -eq 1 ]; then exit 125; fi
           exit "$status"'

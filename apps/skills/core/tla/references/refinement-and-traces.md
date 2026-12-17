@@ -75,7 +75,7 @@ TLC whether the model can do the same thing.
    model matches it, and the step after the longest matching prefix is where model and code disagree. Where a probe
    shows the installed TLC takes a `POSTCONDITION` in a configuration, a postcondition on the final level states the
    same question without the inversion.
-5. **Replay many traces.** The `replay` command in `models/tla/<Module>/crosscheck/manifest.json` runs the recording and every
+5. **Replay many traces.** The `replay` command in `<owner>/<Module>.model/crosscheck/manifest.json` runs the recording and every
    trace check, prints each trace's result and, last, the summary line `{"cases", "edge_cases", "disagreements", "replayed", "examples"}`,
    counting each trace the model can't take as a disagreement, and a trace TLC gave no verdict on as one too.
    `replayed` counts the traces TLC judged. `pdd-kit tool tla differential` reads that line, and credits it only when

@@ -8,6 +8,7 @@ PDD Kit proves code in place when a backend's proof tool accepts it. A protocol 
 
 | Your code | Backend | How it proves |
 | --- | --- | --- |
+| Lean | **Lean** | Directly in the Lake package, without a separate PDD Kit backend. |
 | Rust | **Verus** | In place. |
 | TypeScript | **LemmaScript** | In place. LemmaScript translates the TypeScript and its `//@` contracts to Lean. |
 | C | **Pulse for C** | In place with PAL, the C annotations of Pulse. When PAL refuses a construct, PDD Kit writes that part again in Pulse and extracts it back to C. |
@@ -15,6 +16,8 @@ PDD Kit proves code in place when a backend's proof tool accepts it. A protocol 
 | A protocol between several actors, in any language | **TLA+** | A model that the TLC model checker explores, tied to your code by tests. |
 | A state machine that no in-place backend takes | **TLA+** | A model, as for a protocol. |
 | Anything else, such as Python or Go | None | The unit stays a trusted boundary. Its tests check it, and your agent's final report marks it trusted, not proven. |
+
+**Native Lean:** For a new project or migration from scratch, your agent defaults to Lean unless you specify a target language or the destination already has one. Run `pdd-kit tool lean install` to install the pinned native toolchain for a new project. The command checks release checksums, reuses Elan on your PATH if present, and leaves existing project pins alone. Put the printed toolchain name in the new project's `lean-toolchain` file. Run `lake --wfail build` on the targets that include your proofs. Installation doesn't check any proof. LemmaScript uses its own compatible Lean pin for TypeScript.
 
 **Verus on Linux:** Verus's Linux release ships a Z3 solver that needs glibc 2.38 or later, such as on Ubuntu 24.04 or later, or Debian 13 or later. Ubuntu 22.04 and Debian 12 have an older glibc.
 
@@ -83,7 +86,7 @@ Every backend has `mutate`, `differential`, and `spec-quality` (see [Spec qualit
 
 ## What PDD Kit adds to your repository
 
-In-place backends keep contracts, invariants, and proof hints on your own functions, in your own files. Only TLA+ models get their own folder, `models/tla/`. PDD Kit adds these files:
+In-place backends keep contracts, invariants, and proof hints on your own functions, in your own files. Keep each TLA+ model beside the code it describes. For example, put `src/queue/Lease.model/` next to `src/queue/lease.ts`. For shared behavior, use the nearest common source owner. PDD Kit adds these files:
 
 | Backend | Spec module (one for each crate or project) | SPOTs | Other files |
 | --- | --- | --- | --- |
@@ -91,7 +94,7 @@ In-place backends keep contracts, invariants, and proof hints on your own functi
 | **LemmaScript** | None | `*.test.ts` | Lean files and a Lake configuration beside `package.json`, `.github/pdd-kit/trust-gate.mjs` |
 | **Pulse for C** | `<library>/pal_specs.h` | Your C tests | A copy of `pal.h`, any Pulse rewrite in `<Module>/`, `.github/pdd-kit/trust-gate.mjs` |
 | **Pulse for C#** | `<project>/PalSpecs.cs` | Your C# test project | `.github/pdd-kit/trust-gate.mjs` |
-| **TLA+** | None | `models/tla/<Module>/` | The model, its configurations, and its crosscheck in `models/tla/<Module>/` |
+| **TLA+** | None | `<owner>/<Module>.model/` | The model, its spec, TLC configurations, and `crosscheck/` |
 
 A spec module holds the specs of outside types and shared lemmas. It builds only for the proof tool, never for your release.
 
@@ -150,7 +153,7 @@ pdd-kit tool verus install
 
 Then run the check step from `pdd-kit tool verus knowledge` to verify every crate and run the committed gate. Write a command that has several lines as a YAML block, `run: |`. After updating PDD Kit, print the steps again because the pins and checks can change.
 
-TLA+ has no trust gate. Its CI steps run TLC on every configuration in `models/tla`, and fail on a violation, an error, or an unchecked result.
+TLA+ has no trust gate. Its CI step uses Bash and `find` to run TLC on each `.cfg` directly inside a model folder. Each configuration needs a matching `.tla` file. Nested replay inputs and negative tests stay out. The check fails on a violation, an error, or an unchecked result.
 
 In CI, the gate prints the backend in its command, `node .github/pdd-kit/trust-gate.mjs BACKEND`. It exits `0` when the account is justified, and `1` when it is not. It exits `2` when the committed file does not serve the backend: run `pdd-kit tool BACKEND trust-gate` again, and commit the file.
 
@@ -288,7 +291,7 @@ Projects that keep proofs in `verified/<backend>/` still work, but PDD Kit no lo
 
 Replace `CRATE` with the crate's folder. For other backends:
 
-- **TLA+:** Move `verified/tla/<Module>/` to `models/tla/<Module>/`, and move each top-level `crosscheck/<Unit>/` into its model folder.
+- **TLA+:** Existing units under `models/tla/` or `verified/tla/` still work. To migrate, move each unit to `<Module>.model/` beside its source. Move any top-level `crosscheck/<Module>/` into the unit as `crosscheck/`. Update imports, manifest paths, links and CI. Run `pdd-kit tool tla knowledge` with the new `.tla` path, rerun the checks and replay real traces.
 - **LemmaScript:** Move the Lake configuration beside `package.json`, update its relative paths, and move SPOTs into `*.test.ts`.
 - **Pulse for C and Pulse for C#:** Move SPOTs into your test project, and any Pulse rewrite to `<Module>/` beside the C files.
 

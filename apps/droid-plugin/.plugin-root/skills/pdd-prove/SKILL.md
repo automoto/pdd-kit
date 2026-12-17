@@ -12,6 +12,11 @@ license: MIT
 A proof counts only when the spec it proves is the approved one, the checker really ran on it, and the
 code people run is the code that was proven. Each step below protects one of those.
 
+For native Lean, implement the approved declarations in their original modules. Follow
+[Native Lean projects](../lean4/SKILL.md#native-lean-projects) instead of backend-specific commands
+and receipts. Keep the approval, independent review and repair steps below. In a migration, compare
+the new code with the original on shared inputs. A Lean proof alone doesn't prove the port equivalent.
+
 Record each step per operation as you reach it, with `pdd-kit tool progress record <key> <step>`.
 Use the exact path under `plans/` without `.md` (`pdd-kit-manual`, Show the person where the run is).
 A passing `pdd-kit tool <backend> trust` (`tlc` for TLA+)
@@ -56,7 +61,7 @@ and SPOTs exactly as approved. Never copy the code into a separate folder such a
 
 Run the backend's prove command on new and existing implementations against their approved contracts.
 Follow its skill until the command exits 0 and the output shows it covered the actual bodies. Never count
-an unfinished stub as proven. Check a model where the plan put it, under `models/`. For models of existing code,
+an unfinished stub as proven. Check the model the plan links, normally beside its source. For models of existing code,
 replay real implementation traces. A passing model check alone doesn't establish correspondence. Use `ast_grep` for
 structural code search before text search (see its tool description).
 

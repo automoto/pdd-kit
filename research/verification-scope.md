@@ -21,6 +21,12 @@ flowchart LR
 
 The review below describes the original boundary. Separate operation drafts now cover additional public calls. They do not expand the claims of the original proofs.
 
+## Executable models
+
+Follow the links in each operation's model research to the executable files beside the owning source. For example, [the roots model](../packages/core/src/mcp/McpRoots.model/) sits next to [the server](../packages/core/src/mcp/server.ts). Each model folder holds the configurations CI runs. Replay inputs and negative cases live in subfolders.
+
+Source links pinned to earlier commits show the paths at those revisions. Keep those citations for the original results. Before approving a draft against the moved code, pin its formal links to the new revision and rerun the checks. A passing replay covers the traces it ran, not every behavior of the implementation.
+
 ## Intent review
 
 **Status:** draft. Not reviewed for intent yet. The plan stays a draft until a maintainer answers "Does this plan match what you meant?"

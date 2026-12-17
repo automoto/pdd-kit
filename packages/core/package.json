@@ -26,6 +26,7 @@
     "docs/",
     "scripts/",
     "src/",
+    "!src/**/*.model/**",
     "node.mjs",
     "node.d.mts",
     "register-typescript.mjs"

@@ -5,20 +5,20 @@ import { tlaSupports } from "./support.ts";
 import { tlaTerms } from "./terms.ts";
 import { tlaReady, tlcOverConfigs } from "./tlc.ts";
 import { tlaTools } from "./tools.ts";
-import { tlaLegacyRoot, tlaModuleName, tlaRoot, tlaUnitFolder } from "./unit.ts";
+import { tlaUnitFolders } from "./unit.ts";
 import { specQualityTools } from "../spec-quality-tools.ts";
 import { sourceTool } from "../source.ts";
 import { tlaSources } from "./sources.ts";
-import { configFolders } from "./tla-backend-rules.ts";
-import { shellQuote } from "../../workflows/lib/processes.ts";
+import { modelRoot } from "../layout.ts";
+import { sh } from "../../shell-lines.ts";
 
 export const tlaLayout = {
-  root: tlaRoot,
-  model: `${tlaRoot}/<Unit>/<Unit>.tla`,
-  spec: `${tlaRoot}/<Unit>/<Unit>Spec.tla`,
-  spots: `${tlaRoot}/<Unit>/<Unit>Spots.tla`,
-  clients: `${tlaRoot}/<Unit>/<Unit>Clients.tla`,
-  crosscheck: `${tlaRoot}/<Unit>/crosscheck`,
+  root: modelRoot,
+  model: `${modelRoot}/<Unit>.tla`,
+  spec: `${modelRoot}/<Unit>Spec.tla`,
+  spots: `${modelRoot}/<Unit>Spots.tla`,
+  clients: `${modelRoot}/<Unit>Clients.tla`,
+  crosscheck: `${modelRoot}/crosscheck`,
 } as const satisfies ProjectLayout;
 
 const install = verifierInstallCommand("tla");
@@ -33,17 +33,9 @@ const pins: readonly ToolPin[] = [
 /** TLA+ is the default for no language: a unit reaches it by its subject, a project setting or the plan's choice. */
 const defaultForNoLanguage: readonly LanguageKey[] = [];
 
-/** Every unit's configurations, wherever its folder is under models/tla, or under verified/tla of the earlier layout. */
-const everyConfig = `${tlaRoot}/*/*.cfg ${tlaLegacyRoot}/*/*.cfg`;
-/**
- * A unit's configurations, as shell words whose `*.cfg` the shell expands: those in the unit folder of each of its files
- * that lies in models/tla or verified/tla, such as a spec module a mutation run changes (a path written with
- * backslashes, as Windows writes one, too), the folder quoted so the shell reads its name as it is; otherwise those of
- * the folder its name gives, in either place.
- */
-const unitConfigs = (unit: Pick<Unit, "name" | "files">) =>
-  configFolders(unit.files.map(file => file.replaceAll("\\", "/")), tlaRoot, tlaLegacyRoot, tlaUnitFolder(unit), `${tlaLegacyRoot}/${tlaModuleName(unit.name)}`)
-    .map(folder => `${shellQuote(folder)}/*.cfg`)
+const unitConfigs = (unit: Unit) =>
+  tlaUnitFolders(unit)
+    .map(folder => sh`${sh.path(folder)}/*.cfg`.text)
     .join(" ");
 
 /**
@@ -63,7 +55,7 @@ export const tla = {
   commands: { check: unit => tlcOverConfigs(unitConfigs(unit), false), prove: unit => tlcOverConfigs(unitConfigs(unit), true) },
   ci: {
     install: [{ name: `Install tla2tools.jar ${tlaToolsPin.version}, checking its SHA-256`, run: install, cacheKey: [tlaToolsPin.version, tlaToolsPin.sha256, javaRuntimePin.version] }],
-    steps: [{ name: `Run TLC on every configuration in ${tlaRoot}, failing on a violation, an error or a result TLC left unchecked`, run: tlcOverConfigs(everyConfig, true) }],
+    steps: [{ name: "Run TLC on every model configuration, failing on a violation, an error or a result TLC left unchecked", run: tlcOverConfigs(undefined, true) }],
   },
   skills: ["tla"],
   tools: { ...tlaTools, ...specQualityTools("model", pins), install: verifierInstall("tla", ensureTool), source: sourceTool("tla", tlaSources) },

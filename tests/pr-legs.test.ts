@@ -30,7 +30,7 @@ test("a pull request runs the Windows test legs only for a change to setup, an i
     assert.match(windowsTests(edit("packages/core/src/x.ts"), diffOf("packages/core/src/x.ts", line)) ?? "", /names a platform/, line);
   }
   assert.equal(windowsTests(edit("packages/core/src/slug.ts"), `diff --git a/packages/core/src/slug.ts b/packages/core/src/slug.ts\n--- a/packages/core/src/slug.ts\n+++ b/packages/core/src/slug.ts\n@@ -1 +1 @@\n+  return 1;\n`), undefined, "the diff's file header lines aren't lines it changes");
-  for (const path of ["packages/core/src/windows.ts", "models/WindowsPaths.tla", "scripts/start.ps1", "packages/core/test/fixtures/run.cmd", "packages/core/src/win32-paths.ts"]) {
+  for (const path of ["packages/core/src/windows.ts", "src/WindowsPaths.model/WindowsPaths.tla", "scripts/start.ps1", "packages/core/test/fixtures/run.cmd", "packages/core/src/win32-paths.ts"]) {
     assert.match(windowsTests(edit(path), diffOf(path, "+  return 1;")) ?? "", /names a platform/, path);
   }
   assert.deepEqual(changedLines("diff --git a/x.lean b/x.lean\n--- a/x.lean\n+++ b/x.lean\n@@ -1,2 +1 @@\n--- windows only\n+++ kept\n diff --git context\n"), ["--- windows only", "+++ kept"], "a removed line that starts with -- is a changed line, inside its hunk");

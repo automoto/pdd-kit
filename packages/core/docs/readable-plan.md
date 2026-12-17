@@ -25,7 +25,7 @@ For example, suppose a Rust crate in `services/payments/` defines `issue_refund`
 
 Both paths keep the actual directories through the crate, then follow Rust's modules. Neither includes `src/`. If the crate lives at the repository root, the plan is `plans/refunds/issue_refund.md`. A re-export links back to the owner rather than creating another pair.
 
-On either page, follow the link to the other page or back to the local index. Look for shared definitions and evidence at the nearest module that owns them. For example, two refund operations might share a glossary or the reasoning behind a model. The executable contracts stay in source and executable models stay under `models/`, outside both trees.
+On either page, follow the link to the other page or back to the local index. Look for shared definitions and evidence at the nearest module that owns them. For example, two refund operations might share a glossary or the reasoning behind a model. Keep contracts on the source and executable models beside it, outside both documentation trees.
 
 ### Read the evidence
 

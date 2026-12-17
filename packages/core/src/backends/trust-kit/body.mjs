@@ -571,30 +571,17 @@ return { readShFrom, readShWord, readShPathLine, isPowershellQuote, readPowershe
 // backends/layout.ts
 const module_backends_layout = (() => {
 const { shQuote } = module_shell_words;
-/**
- * The folder a model backend (TLA+) keeps its project in: `models/<backend id>`, models, specs, SPOTs and client
- * proofs together. An in-place backend (Verus, LemmaScript, PAL, pal-csharp) has no folder of its own: it proves the
- * user's code where it lives and keeps everything else in the user's crate or package too.
- */
-const modelRoot = (id) => `models/${id}`;
+const modelSuffix = ".model";
+const modelRoot = `<owner>/<Unit>${modelSuffix}`;
 /**
  * Where the earlier layout kept a backend's files, `verified/<backend id>`. A project that still has it is read and
  * verified there, but nothing new is created under it.
  */
 const legacyRoot = (id) => `verified/${id}`;
-/**
- * A shell snippet that sets `$d` to a model backend's folder: `models/<id>`, or the earlier `verified/<id>` when only that
- * one is there.
- */
-const modelFolderShell = (id) => `d=${modelRoot(id)}; [ -d "$d" ] || [ ! -d ${legacyRoot(id)} ] || d=${legacyRoot(id)}`;
-/**
- * The command that runs one entry of a unit's crosscheck harness (`field` of its manifest.json, such as `run_model`), in
- * `folder`, or in `legacy`, where the earlier layout kept it, when only that one is there.
- */
-const crosscheckCommand = (field, folder, legacy) => ({
+const crosscheckCommand = (field, folder, ...fallbacks) => ({
     argv: ["sh", "-c", [
-            `d=${shQuote(folder)}; [ -d "$d" ] || [ ! -d ${shQuote(legacy)} ] || d=${shQuote(legacy)}`,
-            'cd "$d"',
+            `for d in ${[folder, ...fallbacks].map(shQuote).join(" ")}; do [ -d "$d" ] && break; done`,
+            'CDPATH= cd -- "$d" || exit 1',
             `exec node -e ${shQuote(`const { ${field}: [command, ...args] } = JSON.parse(require('node:fs').readFileSync('manifest.json', 'utf8')); process.exit(require('node:child_process').spawnSync(command, args, { stdio: 'inherit' }).status ?? 1)`)}`,
         ].join("\n")],
 });
@@ -602,7 +589,7 @@ const crosscheckCommand = (field, folder, legacy) => ({
 const unitSource = "<the unit's own source file>";
 /** An in-place backend's root: the crate, package, library or project the unit's code is in, by its placeholder (`<crate>`, `<package>`, ...). */
 const isUnitPackage = (root) => /^<[a-z]+>$/.test(root);
-return { modelRoot, legacyRoot, modelFolderShell, crosscheckCommand, unitSource, isUnitPackage };
+return { modelSuffix, modelRoot, legacyRoot, crosscheckCommand, unitSource, isUnitPackage };
 })();
 
 // path-rules.ts
@@ -4004,30 +3991,42 @@ const leanToolchainPin = {
         "x86_64-pc-windows-msvc": { file: "lean-4.34.0-windows.zip", sha256: "d382797e1abb1becd1b22593c059c223bf0698f6593bb9cdeddbf7fe23f54ca0" },
     },
 };
+const nativeLeanPin = {
+    toolchain: "leanprover/lean4:v4.37.0",
+    version: "4.37.0",
+    commit: "8ace68f13a4e75a6379035dc8cb6366221ca8c1d",
+    archives: {
+        "x86_64-unknown-linux-gnu": { file: "lean-4.37.0-linux.zip", sha256: "aba0baaef9b6d0bbf98a512ffc3c00eb0902a1c2ed51abf150a684b6d057f06f" },
+        "aarch64-unknown-linux-gnu": { file: "lean-4.37.0-linux_aarch64.zip", sha256: "5c81efcac349b67655a1d377f0031e860373e5cd242150b713cff2643603303c" },
+        "x86_64-apple-darwin": { file: "lean-4.37.0-darwin.zip", sha256: "98f08a2bbaee6cdc6c35e2987cf3f4621e5aeea1bff0c59b9e73ad5f304c235b" },
+        "aarch64-apple-darwin": { file: "lean-4.37.0-darwin_aarch64.zip", sha256: "22a9cc9e9455c02ffa94cbdc6ba4159a8e947785cb95772b536f84efd7337c1d" },
+        "x86_64-pc-windows-msvc": { file: "lean-4.37.0-windows.zip", sha256: "549861eabe3115f8af3dcfffb72a0c92e768ae17a9df1900c0c719d5d49d2b73" },
+    },
+};
 /**
  * The elan that installs and runs that toolchain: elan's release `version`, whose tag names `commit`, and each archive the
  * release publishes, by the target it is built for, with the SHA-256 the GitHub release lists for it. Each archive holds
  * one file, `elan-init` (`elan-init.exe` on Windows), the installer elan's own elan-init.sh downloads and runs.
  */
 const elanPin = {
-    version: "4.4.0",
-    commit: "3cc76985a1becb3c03cd65c1c5007e6f186ae474",
+    version: "4.5.0",
+    commit: "36ddaff586712bd1b667caf5ee2a55137eb5a89a",
     archives: {
-        "x86_64-unknown-linux-gnu": { file: "elan-x86_64-unknown-linux-gnu.tar.gz", sha256: "0e8250aa2be86c7af929ade68db617af9edc8b9ccf6eaf5ece228250d0d032e2" },
-        "aarch64-unknown-linux-gnu": { file: "elan-aarch64-unknown-linux-gnu.tar.gz", sha256: "45cde3006f82f98804c94cf2ca4949d117060a5f3cc8afa62f523759947ee21f" },
-        "x86_64-apple-darwin": { file: "elan-x86_64-apple-darwin.tar.gz", sha256: "a5123096d662216ceaf69d68d6bbabb118c024d20d270bf0d639a830dd4ff97e" },
-        "aarch64-apple-darwin": { file: "elan-aarch64-apple-darwin.tar.gz", sha256: "27af24edeace839730e8c9119783f12d5f694327d4771605021ca09db1ab0a87" },
-        "x86_64-pc-windows-msvc": { file: "elan-x86_64-pc-windows-msvc.zip", sha256: "63f50605424284927799702347e2bdbd99d017b9d80ae083c65ee2189c4caf75" },
+        "x86_64-unknown-linux-gnu": { file: "elan-x86_64-unknown-linux-gnu.tar.gz", sha256: "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4" },
+        "aarch64-unknown-linux-gnu": { file: "elan-aarch64-unknown-linux-gnu.tar.gz", sha256: "bcbd317af7c5b6a14c55cbaa601045f4bd2513ec36ae38cc0764bd894e270695" },
+        "x86_64-apple-darwin": { file: "elan-x86_64-apple-darwin.tar.gz", sha256: "bc2d0b6e303237480fe03080469f758748775a3f84d84c979e6ecce0517f425e" },
+        "aarch64-apple-darwin": { file: "elan-aarch64-apple-darwin.tar.gz", sha256: "168e74a381e01c4d6d322f04dc72ab08fec416cbfb3aaa7805f209231f61acf6" },
+        "x86_64-pc-windows-msvc": { file: "elan-x86_64-pc-windows-msvc.zip", sha256: "299606d5465efeb44be5601366c4867e668ca0bad96cf3d4e25654f8e271853c" },
     },
 };
 /**
  * The commands elan is, at the pinned elan: elan runs as the command its file is named, so elan-init installs it as each
- * (its `TOOLS`, src/elan-cli/self_update.rs at v4.4.0), as hard links of one file, with no other way.
+ * (its `TOOLS`, src/elan-cli/self_update.rs at v4.5.0), as hard links of one file, with no other way.
  */
 const elanCommands = ["elan", "lean", "leanpkg", "leanchecker", "leanc", "leanmake", "lake", "lean-beam", "lean-beam-mcp"];
 /** The folder elan keeps a toolchain in, under its `toolchains`: `leanprover/lean4:v4.34.0` is `leanprover--lean4---v4.34.0`. */
 const elanToolchainFolder = (toolchain) => toolchain.replaceAll("/", "--").replaceAll(":", "---");
-return { leanToolchainPin, elanPin, elanCommands, elanToolchainFolder };
+return { leanToolchainPin, nativeLeanPin, elanPin, elanCommands, elanToolchainFolder };
 })();
 
 // backends/lean-kit/toolchain-rules.ts
@@ -4449,7 +4448,7 @@ const unsetEverySpelling = (names) => {
 };
 /**
  * The lines that settle the elan home and export it as ELAN_HOME, so every later line and every elan and lake they run
- * use the one folder these lines checked, and nothing derives it again after a `cd`. elan 4.4.0 joins a present
+ * use the one folder these lines checked, and nothing derives it again after a `cd`. elan joins a present
  * ELAN_HOME, an empty one included, to the folder each of its commands runs in (`elan_home`, src/elan-utils/src/utils.rs),
  * so a relative or empty one names a different folder in each Lake package. With no ELAN_HOME the home is HOME's `.elan`.
  * The path must be absolute by the rules of the system the script runs on: it starts with `/` on Linux and macOS; under
@@ -4494,14 +4493,14 @@ const homeRefusals = {
  * it adds elan's bin folder to `$GITHUB_PATH`, as Windows names it on Windows, so the steps after it find `elan` and
  * `lake`. It is one command a line, so `.join("\n")` is the script.
  */
-function elanInstallLines() {
+function elanInstallLines(pin = leanToolchainPin) {
     // elan is installed only to run the pinned Lean: on a machine Lean has no build for, such as a Linux whose C library
     // is musl, it stops first, before it downloads anything.
     return [
         "set -eu",
         systemProgramLine,
         systemLine,
-        buildGuardLine(`Lean ${leanToolchainPin.version}`, Object.keys(leanToolchainPin.archives), targetsOf(leanToolchainPin.archives)),
+        buildGuardLine(`Lean ${pin.version}`, Object.keys(pin.archives), targetsOf(pin.archives)),
         "if command -v elan >/dev/null; then exit 0; fi",
         ...elanHomeLines(),
         'work="$(system_run mktemp -d)"',
@@ -4521,7 +4520,7 @@ function elanInstallLines() {
 /**
  * The shell script that installs the pinned Lean toolchain, `leanToolchainPin`, where elan looks for it, so elan never
  * downloads it: elan names the toolchain `leanprover/lean4:v4.34.0` the folder `leanprover--lean4---v4.34.0` under its
- * `toolchains` (`Toolchain::from`, src/elan/toolchain.rs at elan 4.4.0), and runs a toolchain whose folder is there
+ * `toolchains` (`Toolchain::from`, src/elan/toolchain.rs), and runs a toolchain whose folder is there
  * without installing it (`exists`, `install_from_dist_if_not_installed`). The script downloads the release's zip for the
  * machine, checked as `checkedDownload` checks it, into a folder it makes beside that one, unzips it there, and moves its
  * one toolchain folder, which must hold `bin/lean`, into place: it gives the folder elan's name inside its own folder,
@@ -4531,19 +4530,19 @@ function elanInstallLines() {
  * the run uses it if it holds `bin/lean`, and stops otherwise. It runs no elan, so it needs none on PATH. It is one
  * command a line, so `.join("\n")` is the script.
  */
-function leanToolchainInstallLines() {
+function leanToolchainInstallLines(pin = leanToolchainPin) {
     return [
         "set -eu",
         systemProgramLine,
         ...elanHomeLines(),
         'toolchains="$elan_dir/toolchains"',
-        `dest="$toolchains/${elanToolchainFolder(leanToolchainPin.toolchain)}"`,
+        `dest="$toolchains/${elanToolchainFolder(pin.toolchain)}"`,
         'if [ -e "$dest" ]; then exit 0; fi',
         systemLine,
         'system_run mkdir -p "$toolchains"',
         'work="$(system_run mktemp -d "$toolchains/.pdd-kit-lean.XXXXXX")"',
         "trap 'system_run rm -rf \"$work\"' EXIT",
-        ...checkedDownload(`Lean ${leanToolchainPin.version}`, `https://github.com/leanprover/lean4/releases/download/v${leanToolchainPin.version}`, leanToolchainPin.archives),
+        ...checkedDownload(`Lean ${pin.version}`, `https://github.com/leanprover/lean4/releases/download/v${pin.version}`, pin.archives),
         ...findUnzipLines(),
         unzipLine('"$work/$archive"', '"$work/lean"'),
         'set -- "$work/lean"/*',
@@ -4577,16 +4576,16 @@ function pinnedLeanPackageLines() {
  * go, and what the toolchain's own are, are toolchain-rules.ts's rules; each name is compared in upper case as Node
  * writes it.
  */
-function pinnedLeanChildEnvironment(env, pinned, platform = process.platform) {
+function pinnedLeanChildEnvironment(env, pinned, platform = process.platform, pin = leanToolchainPin) {
     const entries = Object.entries(env);
     const uppers = entries.map(([name]) => name.toUpperCase());
     const kept = keptVariables(uppers);
     const [pathName, path] = entries[pathIndex(uppers)] ?? ["PATH", undefined];
-    const settings = pinnedSettings(pathName, path ?? "", pinned.bin, pinned.home, leanToolchainPin.toolchain, pinned.lean, pinned.folder, platform === "win32");
+    const settings = pinnedSettings(pathName, path ?? "", pinned.bin, pinned.home, pin.toolchain, pinned.lean, pinned.folder, platform === "win32");
     return Object.fromEntries([...entries.filter((_, at) => kept[at]), ...settings.map(({ name, value }) => [name, value])]);
 }
 /** What a check says when the pinned toolchain isn't in `folder` with an executable `bin/lean` and `bin/lake`. */
-const missingLean = (folder) => `Lean ${leanToolchainPin.version} isn't where elan finds it (${folder}), so elan didn't run and downloaded nothing: install it with PDD Kit's pinned Lean install first`;
+const missingLean = (folder, pin = leanToolchainPin) => `Lean ${pin.version} isn't where elan finds it (${folder}), so elan didn't run and downloaded nothing: install it with PDD Kit's pinned Lean install first`;
 /**
  * The pinned Lean toolchain in the elan home `env` names, by the rules `elanHomeLines` applies on `platform`: the
  * absolute paths of its own `lake` and `lean`, which every `lake` and `lake env lean` pdd-kit runs are, and the
@@ -4596,7 +4595,7 @@ const missingLean = (folder) => `Lean ${leanToolchainPin.version} isn't where el
  * toolchain's `bin` doesn't hold an executable `lean` and `lake` there under this system's names. It never falls back to a
  * lake on PATH.
  */
-async function elanLeanInstalled(env = process.env, platform = process.platform) {
+async function elanLeanInstalled(env = process.env, platform = process.platform, pin = leanToolchainPin) {
     const windows = platform === "win32";
     const paths = windows ? win32 : posix;
     const named = env.ELAN_HOME !== undefined ? "ELAN_HOME" : "HOME";
@@ -4613,13 +4612,13 @@ async function elanLeanInstalled(env = process.env, platform = process.platform)
     if (normalized.includes(windows ? ";" : ":"))
         return refuse(`${named} ${homeRefusals.separator}`);
     const home = named === "ELAN_HOME" ? normalized : paths.join(normalized, ".elan");
-    const folder = paths.join(home, "toolchains", elanToolchainFolder(leanToolchainPin.toolchain));
+    const folder = paths.join(home, "toolchains", elanToolchainFolder(pin.toolchain));
     const bin = paths.join(folder, "bin");
     const program = (name) => paths.join(bin, windows ? `${name}.exe` : name);
     const runnable = async (path) => (await stat(path).catch(() => undefined))?.isFile() === true && (windows || await access(path, constants.X_OK).then(() => true, () => false));
     if (!await runnable(program("lean")) || !await runnable(program("lake")))
-        return { missing: true, problem: missingLean(folder) };
-    return { lake: program("lake"), lean: program("lean"), env: pinnedLeanChildEnvironment(env, { home, folder, bin, lean: program("lean") }, platform) };
+        return { missing: true, problem: missingLean(folder, pin) };
+    return { lake: program("lake"), lean: program("lean"), env: pinnedLeanChildEnvironment(env, { home, folder, bin, lean: program("lean") }, platform, pin) };
 }
 async function pinnedLeanInstalled(env = process.env, platform = process.platform) {
     const lean = await elanLeanInstalled(env, platform);

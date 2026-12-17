@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { installOutcome, traceVerdict } from "../models/tla/InstallLock/crosscheck/verdict.mjs";
+import { installOutcome, traceVerdict } from "../packages/core/src/backends/InstallLock.model/crosscheck/verdict.mjs";
 
 const agreed = "COUNTEREXAMPLE: invariant TraceUnfinished is violated, by this trace:\n1. Initial predicate\n";
 const passed = "PASS: TLC explored all 12 distinct reachable states (20 generated, depth 5) and found no violation. This holds for the configuration's constants and constraints only.\n";

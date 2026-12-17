@@ -253,13 +253,6 @@
   },
   {
     "rule": "SL-1",
-    "file": "packages/core/src/backends/tla/index.ts",
-    "symbol": "unitConfigs",
-    "count": 1,
-    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
-  },
-  {
-    "rule": "SL-1",
     "file": "packages/core/src/backends/pinned-download-rules.ts",
     "symbol": "verifiedDownloadLines",
     "count": 4,

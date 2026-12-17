@@ -1,15 +1,12 @@
 import { crosscheckCommand } from "../layout.ts";
 import type { Command, Support, Unit } from "../types.ts";
-import { tlaModuleName, tlaUnitFolder } from "./unit.ts";
+import { tlaModuleName, tlaUnitFolders } from "./unit.ts";
 import { printedPath } from "../../workflows/lib/printed-path.ts";
 
-/**
- * The conformance crosscheck that ties a unit's TLA+ model to its code: the harness in models/tla/<Module>/crosscheck (or the
- * earlier layout's crosscheck/<Module>) records traces
- * of the real code (its tests, or a recorded run) and replays each into TLC against the model, as the `replay` command of
- * its manifest.json says. It fails when a trace is one the model can't take.
- */
-export const traceReplay = (unit: Pick<Unit, "name">): Command => crosscheckCommand("replay", `${tlaUnitFolder(unit)}/crosscheck`, `crosscheck/${tlaModuleName(unit.name)}`);
+function traceReplay(folders: string[], name: string): Command {
+  const [first, ...others] = folders.map(folder => `${folder}/crosscheck`);
+  return crosscheckCommand("replay", first!, ...others, `crosscheck/${tlaModuleName(name)}`);
+}
 
 /**
  * Whether the TLA+ backend takes `unit`: a protocol between several actors, in any language, or one program's state
@@ -19,7 +16,8 @@ export const traceReplay = (unit: Pick<Unit, "name">): Command => crosscheckComm
  */
 export async function tlaSupports(unit: Unit): Promise<Support> {
   if (unit.subject === "protocol" || unit.subject === "state-machine") {
-    return { ok: true, relation: { kind: "model", differential: traceReplay(unit) }, why: `TLC checks its model in ${printedPath(tlaUnitFolder(unit))}, and replaying the real code's traces into TLC checks the model against the code.` };
+    const folders = tlaUnitFolders(unit);
+    return { ok: true, relation: { kind: "model", differential: traceReplay(folders, unit.name) }, why: `TLC checks its model in ${printedPath(folders[0]!)}, and replaying the real code's traces into TLC checks the model against the code.` };
   }
   return {
     ok: false,

@@ -22,10 +22,22 @@ knowledge:
     contents: |
       npm run sync:skill-copies
       node --import ./packages/core/test/support/hermetic.ts --test --test-force-exit packages/core/test/progress.test.ts tests/workflow-guidance.test.ts tests/skills.test.ts tests/plugins.test.ts
+  - name: atomic
+    contents: node --import ./packages/core/test/support/hermetic.ts --test --test-force-exit apps/atomic-extension/test/extension.test.ts
+  - name: tla
+    contents: |
+      node --import ./packages/core/test/support/hermetic.ts --test --test-force-exit packages/core/test/tla-backend.test.ts packages/core/src/*/*.model/crosscheck/*.test.mjs tests/ci-proof-jobs.test.ts
+      node bin/pdd-kit.mjs tool tla knowledge packages/core/src/mcp/McpRoots.model/McpRoots.tla
+      The CI command uses Bash and find. Only direct .cfg files run; crosscheck inputs and negative tests stay nested.
   - name: plan
     contents: |
       node --test tests/modular-plans.test.ts
       node bin/pdd-kit.mjs tool plan check plans/packages/core/progress/view/progress-panel.md
+  - name: lean
+    contents: |
+      node bin/pdd-kit.mjs tool lean install --help
+      node --import ./packages/core/test/support/hermetic.ts --test --test-force-exit packages/core/test/lean-kit-elan.test.ts packages/core/test/backend-which-cli.test.ts
+      Native Lean and LemmaScript have independent pins. Keep the existing packages' lean-toolchain files paired with LemmaScript.
   - name: lemmascript
     contents: |
       pdd-kit tool lemmascript install

@@ -1,12 +1,12 @@
 # ChatLinks: implementation correspondence
 
-[Module](__research__.md) · [Executable transitions](../../../../models/tla/ChatLinks/ChatLinks.tla) · [Properties](../../../../models/tla/ChatLinks/ChatLinksSpec.tla)
+[Module](__research__.md) · [Executable transitions](../../../../packages/core/src/progress/ChatLinks.model/ChatLinks.tla) · [Properties](../../../../packages/core/src/progress/ChatLinks.model/ChatLinksSpec.tla)
 
 An ordered sequence represents the encoded fields. Appending a call updates the most recent claim. The scan model uses fragments, not arbitrary Markdown, dates or URLs.
 
 ## Trace evidence
 
-[The replay harness](../../../../models/tla/ChatLinks/crosscheck/replay.mjs) compared implementation behavior with the model on 14 edge cases and 3 generated cases (seed `670`). It reported no disagreements. This checks these traces only, not all executions.
+[The replay harness](../../../../packages/core/src/progress/ChatLinks.model/crosscheck/replay.mjs) compared implementation behavior with the model on 14 edge cases and 3 generated cases (seed `670`). It reported no disagreements. This checks these traces only, not all executions.
 
 ## Operations
 

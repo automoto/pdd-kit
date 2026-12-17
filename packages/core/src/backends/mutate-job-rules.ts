@@ -2,7 +2,7 @@
  * The decisions mutate's parallel run makes, as functions of plain values: what a mutant's check gave, how many workers
  * run, whether a worker takes the next mutant, which mutants run again alone, how many the report lists, and why a run
  * stopped short. `spec-quality-tools.ts` runs the checks, one per worker's tree, and asks these rules; the order of its
- * steps across workers is models/tla/SpecQualityJobs.
+ * steps across workers is packages/core/src/backends/SpecQualityJobs.model.
  *
  * The values mutate passes: exit codes are whole numbers from 0 to 2^32 - 1 (Windows' are unsigned); `jobs` is a whole
  * number of at least 1 (--jobs, or what the unmutated check's load allows); `tried` and `reused` are counts, `reused` at

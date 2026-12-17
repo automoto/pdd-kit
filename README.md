@@ -189,20 +189,25 @@ Your agent loads PDD Kit, reads your code and tests, and asks you when it needs 
 
 Start at `plans/__plan__.md` for the guarantees or `research/__research__.md` for the evidence and proof strategies. See PDD Kit's own [plans](plans/__plan__.md) and [research](research/__research__.md) for an example.
 
-For [a new project or migration](docs/getting-started/demos.md#new-projects-and-migrations), you can review the module layout and contracts together. Your agent adds missing signatures where the code will ship and keeps existing function bodies. After plan approval, it finishes and proves the code in those same files.
+Starting [a new project or migration from scratch](docs/getting-started/demos.md#new-projects-and-migrations)? Describe the behavior you want. If you don't specify a target language, PDD Kit defaults to **Lean**. A migration's source language doesn't set the target. If you already have a target project, your agent follows its language and conventions.
+
+You can review the module layout and contracts together. Your agent adds missing signatures where the code will ship and keeps existing function bodies. After plan approval, it finishes and proves the code in those same files.
 
 For walkthroughs, more example prompts and CLI commands, see [Demos](docs/getting-started/demos.md).
 
 ## Supported languages
 
-PDD Kit proves these languages in-place, directly in the code you already have:
+PDD Kit helps you prove code in place, in the same modules you build and ship:
 
 | Language | Proof tool |
 | --- | --- |
+| **Lean** | Lean |
 | **Rust** | Verus |
 | **TypeScript** | LemmaScript |
 | **C** | Pulse |
 | **C#** | Pulse |
+
+For new Lean projects, your agent runs `pdd-kit tool lean install` and uses Lean and its build tool, Lake, directly. For TypeScript, LemmaScript translates your code and contracts to Lean.
 
 ## Supported agents
 
@@ -280,7 +285,7 @@ flowchart LR
 <details>
 <summary>Which proof backend checks your code</summary>
 
-PDD Kit's language backend runs its pinned tool on your code to decide whether it can prove the code.
+For native Lean, your agent runs Lean through Lake. For other languages, PDD Kit's registered backends run their pinned tools on your code to decide whether they can prove it.
 
 ```mermaid
 flowchart TB
@@ -288,7 +293,9 @@ flowchart TB
     named -- "yes" --> explicit["Use that backend,<br/>or stop and say why"]
     named -- "no" --> protocol{"A protocol between<br/>several actors?"}
     protocol -- "yes" --> tla["A TLA+ model"]
-    protocol -- "no" --> inplace{"Does the language's backend<br/>accept the code in place?"}
+    protocol -- "no" --> native{"Written in Lean?"}
+    native -- "yes" --> lean["Prove it directly<br/>with Lean"]
+    native -- "no" --> inplace{"Does the language's backend<br/>accept the code in place?"}
     inplace -- "yes" --> proved["Prove it in place<br/>Verus, LemmaScript, Pulse"]
     inplace -- "no" --> machine{"A state machine?"}
     machine -- "yes" --> tla

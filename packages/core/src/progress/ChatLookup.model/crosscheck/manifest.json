@@ -1,0 +1,12 @@
+{
+  "replay": ["node", "replay.mjs"],
+  "files": [
+    "packages/core/src/progress/chat-find.ts",
+    "packages/core/src/progress/chat-place.ts",
+    "packages/core/src/progress/chat-readers/reader.ts",
+    "packages/core/src/progress/chat-readers/session-format.ts",
+    "packages/core/src/progress/ChatLookup.model/ChatLookup.tla",
+    "packages/core/src/progress/ChatLookup.model/crosscheck/TraceChatLookup.tla",
+    "packages/core/src/progress/ChatLookup.model/crosscheck/replay.mjs"
+  ]
+}

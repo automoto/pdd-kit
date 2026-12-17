@@ -59,9 +59,9 @@ Each backend is tried at most one time, so resolution always ends. The tests are
 
 `registry-rules.ts` and `backends-registry.test.ts` keep these rules:
 
-- Each folder under `src/backends/` without `-kit` in its name exports one `ProofBackend`, named in camelCase after the folder, such as `pulseC` for `pulse-c`. The registry lists each of them.
+- Each folder under `src/backends/` except shared `-kit` folders and `.model` units exports one `ProofBackend`, named in camelCase after the folder, such as `pulseC` for `pulse-c`. The registry lists each of them.
 - Backend IDs are unique, and no two backends claim the same language key.
-- A model backend keeps everything in `models/<id>/`. An in-place backend has no folder of its own. Its spec is on the unit's source, and the rest is in the unit's own crate or package.
+- A model backend keeps each unit in `<owner>/<Unit>.model/` beside the owning source. An in-place backend has no folder of its own. Its spec is on the unit's source, and the rest is in the unit's own crate or package.
 - A backend holds knowledge, not a verdict: commands, CI steps, and skills. Each skill that it names exists as `apps/skills/core/<name>/SKILL.md`.
 - No check or prove command has a wall-clock limit.
 
@@ -294,6 +294,8 @@ Pulse for C# proves C# that carries `[Requires]` and `[Ensures]`, with `palcs` a
 
 TLA+ checks protocols between several actors, and state machines that no in-place backend takes, UI screens included. It uses TLC (`tla2tools.jar`), and Apalache for optional symbolic checks.
 
+Run `node bin/pdd-kit.mjs tool tla knowledge packages/core/src/mcp/McpRoots.model/McpRoots.tla` for one unit's checks. The CI command uses Bash and `find` to collect the direct configurations of each `.model` folder. Keep replay inputs and negative tests in subfolders. When moving a model, update its manifest paths from the repository root and its imports from the harness directory.
+
 - **`tlc`:** Classifies a run as `PASS`, `COUNTEREXAMPLE`, `UNCHECKED`, or `ERROR`. A run is `UNCHECKED` after an incomplete exploration, a depth bound, a timeout, a simulation, symmetry with liveness, or a configuration that checks nothing. It exits `0` only on `PASS`, `125` when TLC could not read the spec or configuration, and `1` otherwise.
 - **`cfg`:** Writes a validated TLC configuration from a JSON model.
 - **`apalache`:** Runs the pinned Apalache with the arguments that you give.
@@ -303,7 +305,7 @@ TLA+ checks protocols between several actors, and state machines that no in-plac
 ## Spec-quality internals
 
 - `mutate` (`workflows/lib/mutants.ts`) copies the project into `--work`, and runs the check on the unchanged copy. By default it runs the backend's own command line in sh (`ToolContext.command`, from `knowledge.ts`'s `checkCommand` and `proveCommand`): prove for `--kind code`, check otherwise. Else it runs the command that `--check` names. Then it runs each one-place mutant in a clean copy with its own `TMPDIR` and `CARGO_TARGET_DIR`. The worker count follows the baseline's CPU and memory. A mutant that times out or ends abnormally runs again alone.
-- The run's decisions follow the rules in `mutate-job-rules.ts`. They cover check outcomes, worker counts, mutant dispatch, solo reruns, report limits, and early-stop reasons. Their order across workers is the TLA+ model in `models/tla/SpecQualityJobs`, which `crosscheck/replay.mjs` checks against real runs. A SIGINT, SIGTERM or SIGHUP stops every running check. A run cancelled before its last look for a cancel, once its checks and reruns have ended, fails with no report.
+- The run's decisions follow the rules in `mutate-job-rules.ts`. They cover check outcomes, worker counts, mutant dispatch, solo reruns, report limits, and early-stop reasons. Their order across workers is the TLA+ model in `packages/core/src/backends/SpecQualityJobs.model`, which `crosscheck/replay.mjs` checks against real runs. A SIGINT, SIGTERM or SIGHUP stops every running check. A run cancelled before its last look for a cancel, once its checks and reruns have ended, fails with no report.
 - Each mutated file gets the command for that file alone. A backend whose `commands.checksTogether` is set (pulse-c, pulse-csharp) gets one command over the unit's sources. Those are the mutated files, then the files `commands.sources` gives (pulse-csharp's project), or else the `--input` files without `pdd_spot`. The `--input` files with `pdd_spot` go to the check as the unit's SPOTs (`Unit.spots`). A code run's prove leaves them out, and still verifies the SPOTs it finds itself. The baseline runs each distinct command in a fresh copy, and each keeps a `CARGO_TARGET_DIR` named by its own digest.
 - Before the backend's own command runs in a copy, the copy gets a `.git` file that points at a private git folder in `--work` (`projectGit`). That folder holds an index of the project's entries under `--root`, reads the project's objects through an alternate, and has a config of `mutate`'s own. `mutate` refuses a link in the copy that leads out of it, except its own links to dependency folders. It follows the links to `--root` and `--work` before it writes anything.
 - It skips comments and strings, except LemmaScript `//@` annotations in TypeScript files and pal-csharp `[Requires]` and `[Ensures]` strings in C# files. It refuses symlinks, files with more than one hard link, and files in linked dependency folders such as `node_modules`, `.venv`, `.lake/packages`, and `.pdd-kit/vendor`.

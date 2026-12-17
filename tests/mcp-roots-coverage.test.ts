@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, describe, test } from "node:test";
 
-import { makeRunFolder, readReports, removeRunFolder } from "../models/tla/McpRoots/crosscheck/coverage.mjs";
+import { makeRunFolder, readReports, removeRunFolder } from "../packages/core/src/mcp/McpRoots.model/crosscheck/coverage.mjs";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
 import { needsLinks } from "../packages/core/test/support/links.ts";
 
@@ -51,7 +51,7 @@ describe("the McpRoots replay's coverage run folder", () => {
       writeFileSync(join(run.folder, "coverage-1-1-0.json"), JSON.stringify({ result: [] }));
       const made = spawnSync("mkfifo", [join(run.folder, "coverage-2-2-0.json")]);
       assert.equal(made.status, 0, "mkfifo made the FIFO");
-      const coverage = pathToFileURL(join(import.meta.dirname, "..", "models", "tla", "McpRoots", "crosscheck", "coverage.mjs")).href;
+      const coverage = pathToFileURL(join(import.meta.dirname, "..", "packages/core/src/mcp/McpRoots.model", "crosscheck", "coverage.mjs")).href;
       const read = spawnSync(process.execPath, [
         "--input-type=module",
         "-e",
@@ -108,7 +108,7 @@ describe("the McpRoots replay's scratch folder", () => {
       'fs.symlinkSync = () => { throw Object.assign(new Error("EPERM: operation not permitted, symlink"), { code: "EPERM" }); };',
       "syncBuiltinESMExports();",
     ].join("\n"));
-    const replay = join(import.meta.dirname, "..", "models", "tla", "McpRoots", "crosscheck", "replay.mjs");
+    const replay = join(import.meta.dirname, "..", "packages/core/src/mcp/McpRoots.model", "crosscheck", "replay.mjs");
     const run = spawnSync(process.execPath, ["--import", pathToFileURL(failing).href, replay], {
       env: { ...process.env, TMPDIR: temporary, TMP: temporary, TEMP: temporary, PDD_CASES: "0", PDD_RECORDED: "", PDD_KEEP: "", PDD_SAVE: "" },
       encoding: "utf8",

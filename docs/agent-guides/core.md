@@ -55,6 +55,7 @@ From a checkout, run the command as `node bin/pdd-kit.mjs`. `pdd-kit help` lists
 <summary>Each command, and the file that holds it</summary>
 
 - `pdd-kit tool [BACKEND TOOL [ARG…]]` (`src/backends/tool-cli.ts`): runs backend tools (`report`, `trust`, `tlc`, `mutate`, `spec-quality`, `knowledge`, `source`, and `ready`), plus `backend`, `plan check`, `env`, and `progress`. Each backend's `ready` checks readiness and writes a receipt for the progress record. `pdd-kit tool --help` lists them.
+- `pdd-kit tool lean install`: installs the native Lean toolchain in the Elan home. This command is separate from the LemmaScript backend and its toolchain pin.
 - `pdd-kit tool env [--shell sh|powershell]`: prints `sessionEnvironment` as shell lines. A session hook can run it, such as `pdd-kit tool env >> "$CLAUDE_ENV_FILE"`. The Claude Code and Droid integrations' `session-env` hooks do. It always exits `0`. On a problem it writes only a note on stderr. When the tools folder holds a lemmascript that `pinnedLsc` does not take, it prints the lines without `lsc` and the note on stderr.
 - `pdd-kit mcp` (`src/mcp/server.ts`): serves `ast_grep` over MCP, and `pdd_status`, the status line for Codex's footer (`src/mcp/status-line.ts`).
 - `pdd-kit setup` and `pdd-kit uninstall` (`packages/setup`): add PDD Kit to this machine's agents, and remove it.
@@ -109,7 +110,7 @@ A pin is the exact version of a proof tool that PDD Kit installs. Archive and pa
 | --- | --- | --- |
 | Verifier archives for all five backends | `src/backends/verifier-pins.ts` | `verifierRelease`, `verifierPins` |
 | Verus, its Rust toolchain, rustup and the Z3 Verus bundles | `src/backends/verus/release.ts` | `verusRelease`, `verusRustPin`, `verusRustSrcPin`, `verusRustToolsPin`, `rustupPin`, `verusZ3` |
-| Lean toolchain and elan, for LemmaScript | `src/backends/lean-kit/pins.ts` | `leanToolchainPin`, `elanPin` |
+| Lean toolchains and Elan | `src/backends/lean-kit/pins.ts` | `nativeLeanPin` for new Lean projects, `leanToolchainPin` for LemmaScript, `elanPin` for the installer |
 | LemmaScript | `src/backends/lemmascript/pins.ts` | `lscPin`, `lscLock` (the SHA-256 of `lsc-lock.json`) |
 | PAL, and the LLVM it builds with | `src/backends/pulse-c/pal.ts`, `src/backends/pulse-c/llvm.ts` | `palPin`, `palLlvmMajor`, `palLlvmAptKey`, `palLlvmDarwinX64`, `palWindowsSources` |
 | pal-csharp, the F\* it builds and its Z3s, its .NET SDK and opam, and the .NET it runs on | `src/backends/pulse-csharp/setup.ts` | `palcsPin`, `palcsFStar`, `palcsFStarBuild`, `palcsSdkPin`, `opamPin`, `palcsPackages`, `dotnetRuntimePin` |

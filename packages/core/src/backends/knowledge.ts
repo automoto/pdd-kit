@@ -1,3 +1,6 @@
+import { sep } from "node:path";
+
+import { fromRelative } from "../path-rules.ts";
 import { shellQuote as quote } from "../shell-lines.ts";
 import { setupCommand } from "./install.ts";
 import { asUnit } from "./resolve.ts";
@@ -16,11 +19,11 @@ export const shellLine = (command: Command) => `${command.cwd === undefined ? ""
 
 /**
  * A unit of `files` in the backend's language, named by the placeholder `<Unit>`, as the runner commands are shown for.
- * A path written Windows' way, with backslashes, reads as the same path with slashes, as the commands' shell lines write it.
  */
 const unitOf = (backend: ProofBackend, files: readonly string[], spots: readonly string[] = []) => {
-    const paths = files.map(file => file.replaceAll("\\", "/"));
-    return asUnit({ name: "<Unit>", language: backend.languages.find(entry => entry !== "*") ?? "python", source: paths[0] ?? "<source file>", files: paths, spots: spots.map(file => file.replaceAll("\\", "/")) });
+    const commandPath = (file: string) => fromRelative(file, false, sep) ?? file;
+    const paths = files.map(commandPath);
+    return asUnit({ name: "<Unit>", language: backend.languages.find(entry => entry !== "*") ?? "python", source: paths[0] ?? "<source file>", files: paths, spots: spots.map(commandPath) });
 };
 
 /** The backend's own check command for a unit of `files` in the project at `project` (the working directory when omitted). */

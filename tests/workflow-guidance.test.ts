@@ -80,6 +80,38 @@ test("the manual reads a request to verify as formal verification of the impleme
   }
 });
 
+test("new projects and fresh migrations default to native Lean without overriding the target", async () => {
+  for (const name of ["pdd-kit-manual", "pdd-plan"]) {
+    const text = await skill(name);
+    assert.match(text, /new project or (?:a )?migration from scratch, [*]*default to Lean/i, name);
+    assert.match(text, /existing target project's language/, name);
+    assert.match(text, /source language[^.]*not|source language isn't its target/i, name);
+  }
+  for (const name of ["pdd-plan", "pdd-setup", "pdd-prove", "pdd-ship"]) {
+    assert.match(await skill(name), /\.\.\/lean4\/SKILL\.md#native-lean-projects/, name);
+  }
+  const lean = await skill("lean4");
+  assert.match(lean, /pdd-kit tool lean install/);
+  assert.match(lean, /Reuse an existing project's `lean-toolchain`/);
+  assert.match(lean, /lake --wfail build/);
+  assert.match(lean, /#print axioms/);
+  assert.match(lean, /not a PDD Kit backend ID/);
+});
+
+test("Lean layouts follow Lake modules rather than the upstream Rust workspace", async () => {
+  const lean = await skill("lean4");
+  assert.match(lean, /`Refunds\.lean` beside `Refunds\/`/);
+  assert.match(lean, /`import Refunds\.Limit`/);
+  assert.match(lean, /`Refunds\.Rounding\.Basic` lives at `Refunds\/Rounding\/Basic\.lean`/);
+  assert.match(lean, /Don't invent `crates\/`, `src\/`/);
+  assert.match(lean, /Preserve a real destination workspace and its configured source roots/);
+  for (const name of ["pdd-plan", "pdd-setup", "lean-proof", "lean-mwe"]) {
+    assert.match(await skill(name), /\.\.\/lean4\/SKILL\.md#package-layout/, name);
+  }
+  const layout = await skillWithReferences("create-plan-artifact");
+  for (const tree of ["plans", "research"]) assert.ok(layout.includes(`${tree}/Refunds/Limit/issue_refund.md`));
+});
+
 test("planning chooses the target layout and checks new files only once they exist", async () => {
   const manual = await skill("pdd-kit-manual");
   assert.match(manual, /\| [^|]*new project[^|]*migration[^|]*\| `pdd-plan`/i);
@@ -105,17 +137,21 @@ test("planning links the actual annotated signatures, keeps existing bodies and 
   assert.match(await skill("pdd-kit-manual"), /"plan only"[^.]*\. Don't [^.]*scaffold or edit source/);
 });
 
-test("specs and proofs go in place: one spec module per crate or package, a TRUSTED comment above each assumption, and only a TLA+ model in models/", async () => {
+test("specs and proofs go in place: one spec module per crate or package, a TRUSTED comment above each assumption and models beside their owners", async () => {
   for (const name of ["pdd-setup", "pdd-kit-manual"]) {
     const text = await skill(name);
     assert.match(text, /[Ee]ach crate or package has one spec module, inside it/, `${name}: one spec module`);
     assert.match(text, /[Ee]very assumption carries a `\/\/ TRUSTED: <why>` comment directly above it/, `${name}: the reason sits on the assumption`);
-    assert.match(text, /TLA\+[^.]*`(?:<project root>\/)?models\/tla\/`/, `${name}: only a TLA+ model has a folder`);
+    assert.match(text, /TLA\+ model in `<Module>\.model\/` beside the code/, `${name}: model beside its owner`);
     assert.match(text, /Never copy code into a folder of its own and have the host import a proven core from there/, `${name}: no copied core`);
   }
   const plan = await skill("pdd-plan");
-  assert.match(plan, /standalone models[^.]*repository's top-level `models\/`/i);
-  assert.match(plan, /`models\/tla\/<Module>\/`/);
+  for (const name of ["pdd-plan", "pdd-setup", "pdd-prove", "pdd-ship", "pdd-kit-manual", "tla", "lemmascript-typescript", "create-plan-artifact"]) {
+    assert.doesNotMatch(await skill(name), /\bmodels\//, name);
+  }
+  assert.match(plan, /TLA\+ model beside the code/);
+  assert.match(plan, /nearest common source owner/);
+  assert.match(plan, /standalone protocol its own logical module/);
   assert.match(plan, /no model is needed[^.]*don't create/i);
   assert.match(plan, /\*\*Never `verified\/`\.\*\* Nothing new goes there/);
 });

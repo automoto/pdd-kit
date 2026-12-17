@@ -1,0 +1,23 @@
+{
+  "replay": [
+    "node",
+    "replay.mjs"
+  ],
+  "coverage": [
+    "node",
+    "coverage.mjs"
+  ],
+  "files": [
+    "packages/setup/src/index.ts",
+    "packages/setup/src/uninstall.ts",
+    "packages/setup/src/agents.ts",
+    "packages/setup/src/machine.ts",
+    "packages/setup/src/SetupProtocol.model/SetupProtocol.tla",
+    "packages/setup/src/SetupProtocol.model/crosscheck/TraceSetupProtocol.tla",
+    "packages/setup/src/SetupProtocol.model/crosscheck/replay.mjs",
+    "packages/setup/src/SetupProtocol.model/crosscheck/coverage.mjs",
+    "packages/core/src/mcp/McpRoots.model/crosscheck/coverage.mjs",
+    "packages/setup/src/SetupProtocol.model/crosscheck/verdict.mjs",
+    "packages/core/src/backends/tla/replay-rules.ts"
+  ]
+}

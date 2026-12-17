@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { disagreementCount, disagreementsFrom, replayPasses, traceVerdict } from "../src/backends/tla/replay-rules.ts";
-import { exitCodeOf, plannedVerdicts, runVerdict, savedRunProblem, settingsProblem, summaryLine, tlaEvent, tlcResult, verdictOf, wellFormedEvent, wholeSetting } from "../../../models/tla/McpRoots/crosscheck/verdict.mjs";
-import { disagreementsOf, runVerdict as setupRunVerdict, tlcResult as setupTlcResult } from "../../../models/tla/SetupProtocol/crosscheck/verdict.mjs";
+import { exitCodeOf, plannedVerdicts, runVerdict, savedRunProblem, settingsProblem, summaryLine, tlaEvent, tlcResult, verdictOf, wellFormedEvent, wholeSetting } from "../src/mcp/McpRoots.model/crosscheck/verdict.mjs";
+import { disagreementsOf, runVerdict as setupRunVerdict, tlcResult as setupTlcResult } from "../../setup/src/SetupProtocol.model/crosscheck/verdict.mjs";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { temporary } from "./support/hermetic.ts";
 import { seeded } from "./support/seeded.ts";
@@ -120,7 +120,7 @@ test("the McpRoots harness counts a planned trace that gave no verdict as an err
   assert.equal(exitCodeOf({ recordOnly: false, verdicts: [], errors: 0 }), 1, "a replay that judged no trace vouches for nothing");
   assert.deepEqual([undefined, "", "6", "0", "1", "-1", "1.5", "1e3", " 2", "9007199254740993", "x"].map(text => wholeSetting(text, 6, 1)), [6, 6, 6, undefined, 1, undefined, undefined, undefined, undefined, undefined, undefined]);
   assert.equal(wholeSetting("0", 100, 0), 0);
-  const harness = join(import.meta.dirname, "..", "..", "..", "models", "tla", "McpRoots", "crosscheck", "replay.mjs");
+  const harness = join(import.meta.dirname, "..", "src/mcp/McpRoots.model", "crosscheck", "replay.mjs");
   const refuse = (env: Record<string, string>) => spawnSync(process.execPath, [harness], { env: { ...process.env, ...env }, encoding: "utf8", timeout: 60_000 });
   const settings: Record<string, string>[] = [{ PDD_PARALLEL: "0" }, { PDD_CASES: "-1" }, { PDD_PARALLEL: "two" }, { PDD_RECORDED: join(import.meta.dirname, "no-such-recorded-runs.json") }];
   for (const env of settings) {
@@ -151,7 +151,7 @@ test("a saved run is replayed only when it has the shape of a whole run of its s
 });
 
 test("with an actual saved recording, McpRoots' harness refuses to record and replay at once, refuses a saved run with no events, and its coverage records afresh", { timeout: 600_000 }, () => {
-  const crosscheck = join(import.meta.dirname, "..", "..", "..", "models", "tla", "McpRoots", "crosscheck");
+  const crosscheck = join(import.meta.dirname, "..", "src/mcp/McpRoots.model", "crosscheck");
   const folder = temporary("pdd-kit-replay-saved-");
   const saved = join(folder, "saved.json");
   const node = (script: string, env: Record<string, string>) => spawnSync(process.execPath, [join(crosscheck, script)], { cwd: crosscheck, env: { ...process.env, PDD_CASES: "0", PDD_PARALLEL: "4", ...env }, encoding: "utf8", timeout: 300_000 });
