@@ -177,31 +177,42 @@ On Windows, run in PowerShell:
 
 </details>
 
-### Run your first proof
+### Run your first verification task
 
-Start your coding agent in your project folder, then ask:
+Start your coding agent in your project folder, then ask to verify your code depending on your objective:
+
+- **Starting from scratch (Greenfield):** PDD Kit defaults to **Lean** if you don't specify a target language.
 
 ```text
-Verify my codebase.
+Build me a full stack application from scratch.
 ```
 
-Your agent writes a plan and a research page for each entrypoint, organized by module. It proves the code after you approve the plan.
+- **Working in an existing project (Brownfield):** Your agent follows the current project's language and conventions.
 
-#### Find the plan and research
+```text
+Verify my existing codebase.
+```
 
-Start with these files in your project. The links open examples from PDD Kit itself.
+- **Codebase Migration:** Your agent follows the target project's language and conventions.
 
-- [`plans/__plan__.md`](plans/__plan__.md) — what the code must guarantee.
-- [`research/__research__.md`](research/__research__.md) — the evidence behind each guarantee and how to prove it.
+```text
+Migrate my current codebase to [NEW LANGUAGE GOES HERE] and verify semantic equivalence of the old code and new code as you go to ensure that behavioral parity is reached. Prefer idiomatic code in the new language.
+```
 
-### New projects and migrations
+#### Review the generated plan satisfies your intent
 
-Describe the behavior you want and name a target language if you have one.
+PDD Kit generates a plan and a research page for each entrypoint, organized by module. It proves the code after you approve the plan. PDD Kit creates the following plan and research artifacts in your project:
 
-- **Starting from scratch:** PDD Kit defaults to **Lean** if you don't specify a target language. For a migration, the source language doesn't determine the target.
-- **Working in an existing project:** Your agent follows the target project's language and conventions.
+- [`plans/__plan__.md`](plans/__plan__.md) — a human-readable plan artifact of what the code must guarantee.
+- [`research/__research__.md`](research/__research__.md) — the evidence behind each guarantee and how to prove it for an agent to use.
+
+Review the plan artifact to ensure that it meets your system's requirements.
 
 You can review the module layout and contracts together. Your agent adds missing signatures in the files you'll ship and preserves existing function bodies. After you approve the plan, it finishes and proves the code in those same files.
+
+#### Handoff to agent to prove the correctness of your change using formal verification and testing
+
+Once you approve that the plan satisfies your intent, PDD Kit automatically hands off to an agent to formally verify and test the change. PDD Kit can make mathematical guarantees about components in your formal spec, but leaves properties that aren't provable to empirical verification or testing.
 
 See [Demos](docs/getting-started/demos.md) for walkthroughs, [example prompts for new projects and migrations](docs/getting-started/demos.md#new-projects-and-migrations), and CLI commands.
 
