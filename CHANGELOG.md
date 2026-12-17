@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.0.9] - 2026-12-17
+
+PDD Kit 0.0.9 shows how your system should behave before you approve a plan and keeps progress current when you rename a project.
+
+- **Compare designs.** Follow one action through the system in a diagram. For a new project or migration, compare speed, accessibility, proof effort and the assumptions each design relies on. ([#697](https://github.com/githubnext/pdd-kit/pull/697))
+- **Review decisions in chat.** Your agent shows how each choice changes the outcome of the same example. The confirmation prompt links to the plan. Follow the research link in the plan for supporting evidence. ([#697](https://github.com/githubnext/pdd-kit/pull/697))
+- **Find specs beside the code.** Standalone specifications use domain names in your source tree. Plans and research follow the same modules, even when a user action spans packages. ([#697](https://github.com/githubnext/pdd-kit/pull/697))
+- **Keep progress current.** Atomic and Pi follow the project folder reported after each tool call. If the agent loses track of the project folder, Atomic, Pi, Amp and OpenCode tell you when to reload. ([#697](https://github.com/githubnext/pdd-kit/pull/697))
+
 ## [0.0.8] - 2026-12-17
 
 PDD Kit 0.0.8 lets you start a verified project in Lean and keeps executable models beside the code they describe.

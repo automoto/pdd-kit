@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.0.9] - 2026-12-17
+
+### Fixed
+
+- Integrations can now call `refresh(cwd)` to switch the live display to the current project without changing the saved progress record. ([#697](https://github.com/githubnext/pdd-kit/pull/697))
+
 ## [0.0.8] - 2026-12-17
 
 ### Added
