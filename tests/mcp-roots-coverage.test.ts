@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, describe, test } from "node:test";
@@ -96,6 +96,17 @@ describe("the McpRoots replay's coverage run folder", () => {
       rmSync(moved, { recursive: true, force: true });
     }
   });
+});
+
+test("a failed coverage recording names the trace that failed and reports no percentage", () => {
+  const folder = temporary("mcp-roots-recording-");
+  const coverage = join(folder, "coverage.mjs");
+  copyFileSync(join(import.meta.dirname, "../packages/core/src/mcp/McpRoots.model/crosscheck/coverage.mjs"), coverage);
+  writeFileSync(join(folder, "replay.mjs"), 'console.log("listed: error: the server exited 17, not 0"); process.exitCode = 1;\n');
+  const run = spawnSync(process.execPath, [coverage], { cwd: folder, encoding: "utf8" });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /listed: error: the server exited 17/);
+  assert.equal(run.stdout, "");
 });
 
 describe("the McpRoots replay's scratch folder", () => {

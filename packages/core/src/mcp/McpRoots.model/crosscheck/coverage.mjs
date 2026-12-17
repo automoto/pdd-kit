@@ -118,9 +118,13 @@ if (import.meta.main) {
     const recorded = spawnSync(process.execPath, [join(import.meta.dirname, "replay.mjs")], {
       cwd: import.meta.dirname,
       env: { ...inherited, PDD_RECORD_ONLY: "1", NODE_V8_COVERAGE: run.folder },
-      stdio: ["ignore", "ignore", "inherit"],
+      stdio: ["ignore", "pipe", "inherit"],
+      encoding: "utf8",
     });
-    if (recorded.status !== 0) throw new Error(`replay.mjs exited ${recorded.status ?? recorded.signal} while recording for coverage`);
+    if (recorded.error) throw recorded.error;
+    if (recorded.status !== 0) {
+      throw new Error(`replay.mjs exited ${recorded.status ?? recorded.signal} while recording for coverage\n${recorded.stdout.trimEnd()}`);
+    }
     const result = lineCoverage(readReports(run), join(root, "packages", "core", "src", "mcp", "server.ts"));
     console.log(`runMcpServer lines ${result.start}-${result.end}: ${result.lines - result.missed.length} of ${result.lines} executed; missed: ${result.missed.join(", ") || "none"}`);
     console.log(`${result.percent.toFixed(1)}%`);
