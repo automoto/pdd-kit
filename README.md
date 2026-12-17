@@ -185,15 +185,25 @@ Start your coding agent in your project folder, then ask:
 Verify my codebase.
 ```
 
-Your agent loads PDD Kit, reads your code and tests, and asks you when it needs more context. For one small pure function it works inline. For larger projects, it writes one plan and one research page per entrypoint, organized by module. It installs each proof tool on first use and proves the code after you approve the plan.
+Your agent writes a plan and a research page for each entrypoint, organized by module. It proves the code after you approve the plan.
 
-Start at `plans/__plan__.md` for the guarantees or `research/__research__.md` for the evidence and proof strategies. See PDD Kit's own [plans](plans/__plan__.md) and [research](research/__research__.md) for an example.
+#### Find the plan and research
 
-Starting [a new project or migration from scratch](docs/getting-started/demos.md#new-projects-and-migrations)? Describe the behavior you want. If you don't specify a target language, PDD Kit defaults to **Lean**. A migration's source language doesn't set the target. If you already have a target project, your agent follows its language and conventions.
+Start with these files in your project. The links open examples from PDD Kit itself.
 
-You can review the module layout and contracts together. Your agent adds missing signatures where the code will ship and keeps existing function bodies. After plan approval, it finishes and proves the code in those same files.
+- [`plans/__plan__.md`](plans/__plan__.md) — what the code must guarantee.
+- [`research/__research__.md`](research/__research__.md) — the evidence behind each guarantee and how to prove it.
 
-For walkthroughs, more example prompts and CLI commands, see [Demos](docs/getting-started/demos.md).
+### New projects and migrations
+
+Describe the behavior you want and name a target language if you have one.
+
+- **Starting from scratch:** PDD Kit defaults to **Lean** if you don't specify a target language. For a migration, the source language doesn't determine the target.
+- **Working in an existing project:** Your agent follows the target project's language and conventions.
+
+You can review the module layout and contracts together. Your agent adds missing signatures in the files you'll ship and preserves existing function bodies. After you approve the plan, it finishes and proves the code in those same files.
+
+See [Demos](docs/getting-started/demos.md) for walkthroughs, [example prompts for new projects and migrations](docs/getting-started/demos.md#new-projects-and-migrations), and CLI commands.
 
 ## Supported languages
 
@@ -206,8 +216,6 @@ PDD Kit helps you prove code in place, in the same modules you build and ship:
 | **TypeScript** | LemmaScript |
 | **C** | Pulse |
 | **C#** | Pulse |
-
-For new Lean projects, your agent runs `pdd-kit tool lean install` and uses Lean and its build tool, Lake, directly. For TypeScript, LemmaScript translates your code and contracts to Lean.
 
 ## Supported agents
 
