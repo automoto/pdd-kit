@@ -1,12 +1,17 @@
 # PDD Kit for Amp
 
-Proof-Driven Development Kit (PDD Kit) adds formal verification to Amp. You ask for a proof in plain words, and PDD Kit reports what is proven, tested and trusted. The `pdd-kit` plugin brings it into the Amp CLI.
+The `pdd-kit` plugin gives the Amp CLI skills and tools for formal verification. You describe how your code should behave. Amp turns that into rules you can review, writes proofs, and runs a verifier to check them.
 
 ## What you get
 
-- **The PDD Kit skills**: instructions that Amp loads when your request needs them. Describe what you want, and Amp picks the skill.
-- **`ast_grep`**: code search by syntax tree, in 62 languages. Amp uses it to find code. Ask for it, for example: "Use ast_grep to list every function in src/." The plugin adds it as Amp's own tool. It searches the folder where you run Amp.
-- **`pldb`**: an MCP server, a helper program that gives Amp tools, that searches programming-language research papers. The skills use it to find published proof methods, and you can ask for it too.
+- **Skills** are instructions Amp follows to write a specification (spec), test it against examples, and prove that the code meets it.
+- **The [`pdd-kit` command](../../docs/getting-started/installation.md#what-you-install)** checks plans and installs proof tools when Amp first needs them.
+- **`ast_grep`** searches local code by structure. For example, Amp can find calls to `insert` across line breaks without matching comments. The plugin adds it as Amp's own tool. It searches the folder where you run Amp.
+- **`pldb`** lets Amp look up published proof techniques in research papers. It's a remote server that uses the Model Context Protocol (MCP).
+
+<details>
+<summary>How Amp shows verification progress</summary>
+
 - **Verification progress on screen**: one item in Amp's status line, such as `⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan`.
   - **When it changes**: when a thread starts, after each tool and each turn, and within a second of any change to the record.
   - **What it reads**: `.pdd-kit/state/progress.json` in the folder Amp has open, the record that the skills update and git ignores. The item disappears five seconds after verification finishes. Progress stays on your machine, and CI's trust gate decides what is proven.
@@ -14,6 +19,8 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Amp. You ask 
   - **An experimental Amp feature**: the item uses Amp's status items, which Amp marks experimental. If your Amp has none, the plugin works the same without it.
   - **The whole checklist**: press `Ctrl+O` to open Amp's command palette, type `pdd-status`, and choose **PDD Kit: pdd-status**. A dialog shows the same checklist as `pdd-kit tool progress show --format checklist`: what is happening now and next, then each step of your plan under its stage, with its status. It runs no model turn. Choose **Close** when you are done. Without a progress record, it says that no verification is in progress. Amp's CLI has no slash commands for plugins, so use the palette.
   - **In a shell**: `pdd-kit tool progress show --format checklist --links` also lists your plan's answered questions, and numbers each step and answer. Amp keeps its chats online, so `pdd-kit tool progress open <number>` shows an Amp step's card, its time and the command that reopens its thread, not the messages. To keep the full panel open beside Amp, run `pdd-kit tool progress watch` in a terminal pane of its own.
+
+</details>
 
 <details>
 <summary>What each skill does</summary>
@@ -26,7 +33,7 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Amp. You ask 
 | `pdd-ship` | Adds the proof to your build and CI. |
 | `pdd-setup` | Installs a proof backend. |
 | `verus`, `lemmascript-typescript`, `pulse-c`, `pulse-csharp`, `tla` | The rules of each proof backend: Rust, TypeScript, C, C#, and protocols and state machines. |
-| `lean4`, `lean-proof`, `lean-mwe` | Help with the Lean proofs that LemmaScript writes. |
+| `lean4`, `lean-proof`, `lean-mwe` | Help with native Lean projects and the Lean proofs that LemmaScript generates. |
 | `fstar-coder`, `fstarverifier`, `krmlextraction`, `pal-proving`, `proofdebugging`, `smtprofiling`, `specreview` | Help with Pulse proofs for C and C#. |
 | `pl-research`, `create-plan-artifact`, `pdd-voice` | Search `pldb`, write the readable plan, and keep the writing plain. |
 
@@ -53,13 +60,7 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Amp. You ask 
 
    If the download fails with a `404` error, use the command in [Install with your GitHub sign-in](../../docs/getting-started/installation.md#install-with-your-github-sign-in). It takes the same options.
 
-   The installer runs setup, which adds PDD Kit to each agent that it finds. Its table has a row for Amp, with the command that checks it:
-
-   ```text
-   Amp          installed  amp plugins list
-   ```
-
-   If the row says `not found`, install Amp, then run `pdd-kit setup`.
+   Look for Amp in the installer summary. If it's missing, check that `amp` is on your `PATH`, then run `pdd-kit setup`.
 
 2. In Amp, run **thread: reload configuration** from the command palette.
 
@@ -103,37 +104,16 @@ Run `amp plugins list`. It shows `pdd-kit` with the tool `ast_grep`.
 In your project folder, start Amp with `amp`, and ask:
 
 ```text
-Prove that src/cache.rs::insert keeps the capacity bound.
+Prove that inserting an item never makes the cache exceed its capacity.
 ```
 
-Use your own function, and the behavior that must always hold. The chat ends with a report: **pass**, **blocked** or **fail**. Only a pass is a proof.
+Use your own function and rule, or describe the behavior in plain language.
 
-<details>
-<summary>What happens after you ask</summary>
+A cache that discards every new item still satisfies that rule. A verifier can prove the capacity limit without checking whether the cache stores anything. Amp can ask what should happen when the cache is full. You might say, “Remove the least recently used item and store the new one.” Amp can then add that rule to the spec.
 
-PDD Kit proves Rust with Verus, TypeScript with LemmaScript, and C and C# with Pulse. It checks protocols and state machines with a TLA+ model. Name the function in your own words, or as `FILE::FUNCTION`.
+For a task that needs a plan, start at `plans/__plan__.md` and check the rules for each operation. When the plan says `Status: ready to prove` and you agree, say “Prove the plan.” For one small, pure function, Amp can work without a separate plan.
 
-These words are in the plan and the report:
-
-- **Spec**: what the code must do, as contracts that the proof tool checks. The proof tool is the checker that a proof backend installs.
-- **Proven**: the proof checker ran and passed.
-- **Tested**: tests check it, but it is not proven.
-- **Trusted**: assumed without proof, with its reason written next to it.
-
-For your request, PDD Kit does these steps:
-
-1. It asks what the code and tests do not settle. Answer in the chat.
-2. It writes a plan and a research page for each entrypoint. Start at `plans/__plan__.md` for the guarantees or `research/__research__.md` for the evidence. Two reviewers check the spec and its SPOTs, small examples that the spec must allow or reject.
-3. Read the plan, including **Decisions**. The agent keeps the `Status:` line at the top of the plan. When it says `Status: ready to prove`, say "Prove the plan" in the chat to approve it.
-4. It installs the proof tool that it needs, and proves the code.
-5. Two adversaries test for what the proof can't show, such as a spec that doesn't match what you meant.
-6. It adds the proof check to your build and CI. The report says how they now check the proof.
-
-For one small, pure function, it skips the plan.
-
-The report starts with the outcome. A **pass** means that each part is proven, attacked and in your build. A **blocked** report names what stops the proof, and a **fail** report names what is still open. Then the report marks each claim as proven, tested or trusted. After a **blocked** report, fix the blocker that it names, then ask again. After a **fail** report, read what is still open, then ask the agent to keep working on it.
-
-</details>
+The report shows what the verifier checked, what tests covered, and what the proof assumes. See [the verification walkthrough](../../docs/getting-started/demos.md#what-you-see) for the review steps, build and CI changes, and what **pass**, **blocked**, or **fail** means.
 
 ## Update
 

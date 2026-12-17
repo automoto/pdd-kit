@@ -1,18 +1,29 @@
 # Install PDD Kit
 
-This guide is for developers who use a coding agent. After you follow it, PDD Kit works in each of your agents, and you can update or remove it. To check an install, see [Verify your install](../reference/verifying-your-install.md).
+Install PDD Kit once for your user account, then ask your coding agent to verify code in any project. You don't need to install a verifier in advance.
 
 ## What you install
 
-PDD Kit has two parts on your machine:
+Here's what a default install from GitHub Releases adds:
 
-- **The `pdd-kit` command.** The skills run it to install and run the proof tools. PDD Kit downloads each proof tool the first time a request needs it.
-- **One integration for each agent.** This is the plugin, extension, package or power that the agent loads. It gives the agent these parts:
-  - The PDD Kit skills: instructions that the agent follows to plan and prove code.
-  - `ast_grep`: a tool that searches code by its structure, not only by its text.
-  - `pldb`: an MCP server that searches research papers on programming languages.
+| Where | What changes |
+| --- | --- |
+| Your home folder | `~/.pdd-kit/app` holds PDD Kit, including the skills, agent integrations, and local code search tool. |
+| Your command path | The installer puts the `pdd-kit` command in `~/.local/bin` on macOS and Linux or `%LOCALAPPDATA%\pdd-kit\bin` on Windows. Your agent uses it to check plans and manage proof tools. |
+| Your agent settings | By default, `pdd-kit setup` adds a [plugin, extension, package, or power](#what-setup-does-for-each-agent) to each supported agent it finds. You can [choose the agents or skip setup](#choose-options). |
 
-The installer installs the command, then runs `pdd-kit setup`. Setup adds the integration to each agent that it finds.
+The integration gives your agent **skills** (written instructions for planning, proving, and checking changes) and two ways to search:
+
+- **Local code search** (`ast_grep`) finds code by structure. For example, your agent can find calls to a shipping function and check which total each caller passes.
+- **Paper search** (`pldb`) connects to a remote catalog of research papers so your agent can look up published proof techniques.
+
+### What happens on first use
+
+**On your machine**, proof tools install separately from PDD Kit. Your agent checks for the required version and downloads it if missing. Downloads need network access. By default, projects share downloaded tools in `~/.pdd-kit/tools`. Native Lean uses Elan's toolchain folder. See [where proof tools install](../../packages/core/docs/proof-backends.md#where-the-proof-tools-install).
+
+**In your project**, a verification request can add `plans/` and `research/` pages, contracts on your code, tests, proofs, and build or continuous integration checks. Installing PDD Kit alone doesn't add those files.
+
+To review a proposed plan without changing source code or installing proof tools, ask for **plan only**. See [what to expect from a verification request](demos.md#what-you-see).
 
 ## Before you begin
 
@@ -23,7 +34,8 @@ You need the following:
 - One or more supported agents: Atomic, Pi, Claude Code, Codex, Copilot CLI, Droid, Gemini CLI, Kiro CLI, OpenCode or Amp.
 - To prove Rust code on Linux: glibc 2.38 or later, for example Ubuntu 24.04 or later, or Debian 13 or later. This is a requirement of Verus, the Rust proof tool. Its Z3 solver does not run on Ubuntu 22.04 or Debian 12.
 - On Linux with musl, the C library of Alpine Linux, PDD Kit runs, and so do the TLA+ tools and `lsc`, LemmaScript's translator. The proof tools for Rust, C and C#, and Lean, which proves TypeScript, have no builds for musl. Their installs stop before they download anything, and name the platforms that each tool supports.
-- Optional: the [GitHub CLI](https://cli.github.com) 2.52 or later. The installer uses it to verify build provenance: a signed record that this repository's release workflow built the archive at the release tag. If you sign in with `gh auth login`, the installer also downloads with your sign-in. Without a sign-in, it uses the release's attestation bundle if available. If the installer can't check provenance, it checks only SHA-256 and prints a warning with instructions to check provenance yourself.
+- For verifier downloads that require GitHub access, sign in with `gh auth login` using the [GitHub CLI](https://cli.github.com). Your account needs read access to `githubnext/pdd-kit`.
+- For the PDD Kit installer itself, the GitHub CLI (2.52 or later) is optional. The installer uses it to verify build provenance: a signed record that this repository's release workflow built the archive at the release tag. If you sign in with `gh auth login`, the installer also downloads with your sign-in. Without a sign-in, it uses the release's attestation bundle if available. If the installer can't check provenance, it checks only SHA-256 and prints a warning with instructions to check provenance yourself.
 
 ## Run the installer
 

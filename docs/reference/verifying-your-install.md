@@ -1,6 +1,8 @@
 # Verify your install
 
-This reference is for developers who installed PDD Kit. Do the checks in this order: the `pdd-kit` command, the native module, your agent's integration, and then the tools in a session. Check a release download only if you downloaded an archive yourself. To install PDD Kit, see [Install PDD Kit](../getting-started/installation.md).
+Check that the `pdd-kit` command works and your agent can use PDD Kit's skills and tools. You can check the integration without installing a verifier or running a proof. Your agent [sets up proof tools when needed](../getting-started/installation.md#what-happens-on-first-use).
+
+Check the [command](#check-the-pdd-kit-command), [local code search](#check-the-ast_grep-native-module), and [agent integration](#check-your-agents-integration). Then [try the tools in your agent](#check-the-tools-in-a-session). Check a release download only if you downloaded an archive yourself.
 
 In this reference, `PDD_KIT_DIR` is the folder that the installer used: `~/.pdd-kit/app`, or your checkout.
 
@@ -34,7 +36,7 @@ On Windows, the installer adds `%LOCALAPPDATA%\pdd-kit\bin` to your user `PATH`.
 
 ## Check the `ast_grep` native module
 
-`ast_grep` is a tool that searches code by its structure. It needs the native module, the compiled part of PDD Kit. To check that the module loads, run this command. It changes nothing:
+`ast_grep` searches local code by structure. For example, it can find a function call split across several lines without matching the same text in a comment. To check that the compiled search tool loads without changing your settings, run:
 
 ```bash
 pdd-kit setup --dry-run
@@ -223,27 +225,29 @@ After the service loads the plugin, the list includes `pdd-kit-manual`, `pdd-pla
 
 ## Check the tools in a session
 
-After the integration checks pass, start your agent in your project folder, for example with `claude` or `copilot`. Then ask for these two things:
+Open your project in your agent. Try these requests:
 
 1. **A structural search.** For example: "Use ast_grep to list every function in src/." The answer lists the functions, with their files and line numbers. With Kiro CLI, give the full path of the folder, because Kiro starts the tool in its own folder. If the agent reports that the native module is missing, see [Check the `ast_grep` native module](#check-the-ast_grep-native-module).
-1. **A verification request.** Ask in plain words, for example: "Verify my codebase." The agent loads the `pdd-kit-manual` skill and reads your code and tests. It reports the path: a plan, or inline work for one small function.
+1. **An explanation.** Ask: "Use PDD Kit to explain what you could verify in this project. Explain only. Don't install tools, change files, or run a proof." Look for a description of what a verifier could check and what would still need tests.
+
+To try a verification task that can install tools and change project files, ask: "Verify my codebase." Your agent uses the `pdd-kit-manual` skill to choose between planning and working directly on one small function.
 
 <details>
 <summary>What happens after you ask for a proof</summary>
 
-All of this happens in the agent's chat:
+For a task that needs a plan, here's what to expect:
 
 1. **Plan.** Your agent shows how the system works and illustrates any open choices with one example. Both `plans/__plan__.md` and `research/__research__.md` follow your code's modules. The first leads to each entrypoint's plan and the second to its evidence.
 1. **Approve.** Review the guarantees and decisions. When the plan starts with `Status: ready to prove`, tell the agent to prove it.
-1. **Prove.** PDD Kit proves the code against the plan. When a check fails, your agent fixes the code or the proof, never the spec.
+1. **Prove.** Your agent runs the verifier against the approved spec. If a check fails, it fixes the code or proof. If the spec itself is wrong, it asks you to review a revised plan.
 1. **Report.** The agent reports each claim as proven, tested or trusted. A claim is proven only when the proof tool ran and passed.
 
 For one small, pure function, PDD Kit does the same work inline, without a plan. For more, see [Demos](../getting-started/demos.md).
 
 Before your first proof, note these points:
 
-- **No extra install.** PDD Kit installs each proof tool the first time a request needs it. The `pdd-setup` skill does this when needed, so you do not run it yourself.
-- **Languages.** Verus proves Rust, LemmaScript proves TypeScript, and Pulse proves C and C#. TLA+ checks a model of a protocol or state machine. Each of these proof backends has its own skill.
+- **Proof tools.** Your agent uses the `pdd-setup` skill to install missing proof tools. Downloads need network access.
+- **Languages.** Verus checks Rust, LemmaScript checks TypeScript, Pulse checks C and C#, and Lean checks native Lean code. For protocols and state machines, a TLA+ check covers a model, not the implementation itself.
 - **Confirm intent.** Your agent walks you through the behavior and links to the plan. Confirming the behavior doesn't start a proof. To start one, say “Prove the plan.”
 
 These words appear in the report:

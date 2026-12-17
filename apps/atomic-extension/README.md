@@ -1,18 +1,24 @@
 # PDD Kit for Atomic
 
-Proof-Driven Development Kit (PDD Kit) adds formal verification to Atomic. You ask for a proof in plain words, and PDD Kit reports what is proven, tested and trusted. This Atomic package brings it into Atomic. The package adds everything in the next list.
+The PDD Kit extension gives Atomic skills and tools for formal verification. You describe how your code should behave. Atomic turns that into rules you can review, writes proofs, and runs a verifier to check them.
 
 ## What you get
 
-- **The PDD Kit skills**: instructions that Atomic loads when your request needs them. Describe what you want, and Atomic picks the skill. To run one by name, type `/skill:NAME`.
-- **`ast_grep`**: code search by syntax tree, in 62 languages. Atomic uses it to find code. Ask for it, for example: "Use ast_grep to list every function in src/." The package adds it as a tool that Atomic calls directly. Its line in the chat shows the pattern and the number of matches.
-- **`pldb`**: an MCP server, a helper program that gives Atomic tools, that searches programming-language research papers. The skills use it to find published proof methods, and you can ask for it too. The package declares it for every session.
-- **The `pdd-kit` command in Atomic's shell**, with PDD Kit's proof tools such as Verus, first on its `PATH`.
+- **Skills** are instructions Atomic follows to write a specification (spec), test it against examples, and prove that the code meets it. To run one by name, type `/skill:NAME`.
+- **The [`pdd-kit` command](../../docs/getting-started/installation.md#what-you-install)** checks plans and installs proof tools when Atomic first needs them. The extension puts the command and installed tools first on `PATH` in Atomic's shell.
+- **`ast_grep`** searches local code by structure. For example, Atomic can find calls to `insert` across line breaks without matching comments. The package adds it as a tool that Atomic calls directly. Its line in the chat shows the pattern and the number of matches.
+- **`pldb`** lets Atomic look up published proof techniques in research papers. It's a remote server that uses the Model Context Protocol (MCP). The package declares it for every session.
+
+<details>
+<summary>How Atomic shows verification progress</summary>
+
 - **Verification progress on screen**: a status line in Atomic's footer, such as `⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan`.
   - **Progress bar**: fills across eight equal milestones; the active step counts as half, and `✗` means blocked or failed. On narrow screens it drops the next step, then the bar, before it cuts words. When the run waits on you, such as for your approval, that phrase shows in your theme's warning color and bold. PDD Kit removes its line five seconds after verification finishes. The result stays in `/pdd-status`.
   - **Project renames**: The footer follows the current folder after each tool call. If it asks you to reload, reopen the session in the renamed project folder.
   - **Checklist overlay (`/pdd-status`)**: shows the active and next steps, then each stage (`Set up`, `Plan`, `Prove`, `Ship`). Each step shows a mark and status word (`done`, `now`, `to do`, `stopped`), so color is never the only cue. Your plan's answered questions follow. Use ↑ and ↓ to choose a step or an answer, and Enter to open it: you see the question and your answer, or the step's tries and times, then the messages around it in the chat where it happened. A row with a link to its chat ends with `chat`. In that view, `p` puts its link in your prompt, and Esc goes back. Press Esc or q in the list to close it.
   - **Local record**: both views read `.pdd-kit/state/progress.json`, updated by skills and ignored by git. Progress stays local to your machine, and CI's trust gate decides what is proven. Run `pdd-kit tool progress show --format checklist --links` to print it in a shell, and `pdd-kit tool progress open <number>` to print one part of the chat.
+
+</details>
 
 <details>
 <summary>What each skill does</summary>
@@ -25,7 +31,7 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Atomic. You a
 | `pdd-ship` | Adds the proof to your build and CI. |
 | `pdd-setup` | Installs a proof backend. |
 | `verus`, `lemmascript-typescript`, `pulse-c`, `pulse-csharp`, `tla` | The rules of each proof backend: Rust, TypeScript, C, C#, and protocols and state machines. |
-| `lean4`, `lean-proof`, `lean-mwe` | Help with the Lean proofs that LemmaScript writes. |
+| `lean4`, `lean-proof`, `lean-mwe` | Help with native Lean projects and the Lean proofs that LemmaScript generates. |
 | `fstar-coder`, `fstarverifier`, `krmlextraction`, `pal-proving`, `proofdebugging`, `smtprofiling`, `specreview` | Help with Pulse proofs for C and C#. |
 | `pl-research`, `create-plan-artifact`, `pdd-voice` | Search `pldb`, write the readable plan, and keep the writing plain. |
 
@@ -52,13 +58,7 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Atomic. You a
 
    If the download fails with a `404` error, use the command in [Install with your GitHub sign-in](../../docs/getting-started/installation.md#install-with-your-github-sign-in). It takes the same options.
 
-   The installer runs setup, which adds PDD Kit to each agent that it finds. Its table has a row for Atomic, with the command that checks it:
-
-   ```text
-   Atomic       installed  atomic list
-   ```
-
-   If the row says `not found`, install Atomic, then run `pdd-kit setup`.
+   Look for Atomic in the installer summary. If it's missing, check that `atomic` is on your `PATH`, then run `pdd-kit setup`.
 
 2. Start a new Atomic session.
 
@@ -101,37 +101,16 @@ To install from a Git clone of PDD Kit instead, see [Install from a checkout](..
 In your project folder, start Atomic with `atomic`, and ask:
 
 ```text
-Prove that src/cache.rs::insert keeps the capacity bound.
+Prove that inserting an item never makes the cache exceed its capacity.
 ```
 
-Use your own function, and the behavior that must always hold. The chat ends with a report: **pass**, **blocked** or **fail**. Only a pass is a proof.
+Use your own function and rule, or describe the behavior in plain language.
 
-<details>
-<summary>What happens after you ask</summary>
+A cache that discards every new item still satisfies that rule. A verifier can prove the capacity limit without checking whether the cache stores anything. Atomic can ask what should happen when the cache is full. You might say, “Remove the least recently used item and store the new one.” Atomic can then add that rule to the spec.
 
-PDD Kit proves Rust with Verus, TypeScript with LemmaScript, and C and C# with Pulse. It checks protocols and state machines with a TLA+ model. Name the function in your own words, or as `FILE::FUNCTION`.
+For a task that needs a plan, start at `plans/__plan__.md` and check the rules for each operation. When the plan says `Status: ready to prove` and you agree, say “Prove the plan.” For one small, pure function, Atomic can work without a separate plan.
 
-These words are in the plan and the report:
-
-- **Spec**: what the code must do, as contracts that the proof tool checks. The proof tool is the checker that a proof backend installs.
-- **Proven**: the proof checker ran and passed.
-- **Tested**: tests check it, but it is not proven.
-- **Trusted**: assumed without proof, with its reason written next to it.
-
-For your request, PDD Kit does these steps:
-
-1. It asks what the code and tests do not settle. Answer in the chat.
-2. It writes a plan and a research page for each entrypoint. Start at `plans/__plan__.md` for the guarantees or `research/__research__.md` for the evidence. Two reviewers check the spec and its SPOTs, small examples that the spec must allow or reject.
-3. Read the plan, including **Decisions**. The agent keeps the `Status:` line at the top of the plan. When it says `Status: ready to prove`, say "Prove the plan" in the chat to approve it.
-4. It installs the proof tool that it needs, and proves the code.
-5. Two adversaries test for what the proof can't show, such as a spec that doesn't match what you meant.
-6. It adds the proof check to your build and CI. The report says how they now check the proof.
-
-For one small, pure function, it skips the plan.
-
-The report starts with the outcome. A **pass** means that each part is proven, attacked and in your build. A **blocked** report names what stops the proof, and a **fail** report names what is still open. Then the report marks each claim as proven, tested or trusted. After a **blocked** report, fix the blocker that it names, then ask again. After a **fail** report, read what is still open, then ask the agent to keep working on it.
-
-</details>
+The report shows what the verifier checked, what tests covered, and what the proof assumes. See [the verification walkthrough](../../docs/getting-started/demos.md#what-you-see) for the review steps, build and CI changes, and what **pass**, **blocked**, or **fail** means.
 
 ## Update
 

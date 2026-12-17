@@ -11,28 +11,36 @@
 </p>
 
 <p align="center">
-  <a href="#install">Install</a> · <a href="#how-it-works">How it works</a> · <a href="#supported-languages">Supported languages</a> · <a href="#supported-agents">Supported agents</a>
+  <a href="#install">Install</a> · <a href="#example">Example</a> · <a href="#how-it-works">How it works</a> · <a href="#supported-languages">Supported languages</a> · <a href="#supported-agents">Supported agents</a>
 </p>
 
-Proof-Driven Development Kit (PDD Kit) adds formal verification to your coding agent of choice. It helps you create a formal spec, proves your code against it, and helps you ship that verified code while reporting what is proven, tested, and trusted without manual code review.
+**Proof-Driven Development Kit (PDD Kit)** gives your coding agent skills and tools for formal verification. You describe what your code should do. Your agent works with you to define the rules your code must follow, writes proofs, and runs a verifier to check them.
 
-## What is formal verification?
+## Why formal verification?
 
-[Formal verification](https://en.wikipedia.org/wiki/Formal_verification) is a methodology that lets you mathematically prove the correctness of your code.
+Suppose your store offers free shipping on orders of $50 or more. Tests at $49.99 and $50.01 both pass, but your code still charges shipping at exactly $50.
 
-### Why should I care?
+Tests check examples. With [formal verification](https://en.wikipedia.org/wiki/Formal_verification), you can prove mathematically that the fee is correct for **every valid order total**, including the ones you didn't test.
 
-Your coding agent writes code faster than anyone can review manually, and tests check only the examples someone thought to write. A proof checks every case you defined, so you can trust what your agent ships without reading every line.
+## What does PDD Kit add to a verifier?
 
-PDD Kit lets you write correct and secure code with the agent you already use. If this sounds like something you'd like, **[Install it here&nbsp;→](#install)**.
+A verifier checks your code against a precise set of rules called a *specification* (or *spec*). It can't tell you whether those rules capture what you meant.
 
-## What it does
+For example, you can prove that your shipping function calculates the right fee for any total it receives. **That proof can pass even if checkout sends the wrong total.**
 
-Imagine you’re adding free shipping to an online store. The cutoff is $50.
+PDD Kit helps your agent trace the call back to checkout and ask you about the missing rule:
 
-### Plan a spec with you
+> A $10 coupon brings a $50 order down to $40. Should shipping still be free?
 
-Start by asking PDD Kit to "Verify my codebase." PDD Kit reads your code, tests and history, proposes what to prove, and asks you when it needs more context. Then it annotates your code with a formal spec, a more precise version of a natural language spec, or a formal model that mirrors your code. Formal specs are validated using small proof-oriented tests (SPOTs) which check the spec for inconsistencies.
+You decide which total counts. Your agent adds that rule to the spec for checkout and runs the [verifier for your language](#supported-languages).
+
+## Example
+
+Here's how you and your agent could verify the shipping rule from checkout to the final fee.
+
+### Decide what to prove
+
+You tell your agent, “Shipping costs $5. Make it free at $50.” Your agent reads the code, tests, and history, then asks about the cutoff. You confirm that exactly $50 qualifies.
 
 <p align="center">
   <picture>
@@ -43,7 +51,7 @@ Start by asking PDD Kit to "Verify my codebase." PDD Kit reads your code, tests 
 
 ### Prove the code
 
-PDD Kit proves the bodies of your code in the following [supported languages](#supported-languages) using the language's verifier tool. For protocols and state machines, it checks a formal model and ties it to your code with tests. Any component that cannot be formally verified stays as a trusted boundary: tests empirically verify it, and the generated PR outlines what components were trusted vs approved.
+Your agent writes a spec for the shipping function and checks examples against it. After you approve the plan, your agent runs the verifier. The proof fails because the function uses `>` instead of `>=`. Your agent fixes the comparison and reruns the check.
 
 <p align="center">
   <picture>
@@ -54,7 +62,9 @@ PDD Kit proves the bodies of your code in the following [supported languages](#s
 
 ### Specification testing
 
-A proof is a certificate that the code does what its spec says. It can't show that the spec captures your intent. So, once the proof passes, adversarial agents attack your system to find gaps in your formal spec.
+Two independent agents look for cases where the proof passes but the store still charges the wrong fee. They find that checkout ignores a $10 coupon and sends the original $50 instead of the discounted $40.
+
+You confirm that the cutoff applies **after discounts**. Your agent revises the plan for your approval, fixes checkout, and proves that the $40 order costs $5 to ship.
 
 <p align="center">
   <picture>
@@ -65,7 +75,7 @@ A proof is a certificate that the code does what its spec says. It can't show th
 
 ### Ship it
 
-PDD Kit wires formal methods into your existing build and GitHub Actions CI, so a change that breaks a proof fails CI before your change merges.
+Your agent adds the proof check to your build and continuous integration (CI). If a later change skips the discount, the checkout proof fails in CI even if the shipping function's tests pass.
 
 <p align="center">
   <picture>
@@ -74,14 +84,16 @@ PDD Kit wires formal methods into your existing build and GitHub Actions CI, so 
   </picture>
 </p>
 
-PDD Kit never overstates what is proven. For any code it ships, it returns one of four labels to understand the guarantees in your code:
+### Read the report
 
-| Label | What it means for you |
-| --- | --- |
-| **Proven** | The proof checker ran and passed. The claim holds for every input the spec covers. |
-| **Tested** | Tests ran and passed for the inputs they check. Other inputs are not checked. |
-| **Trusted** | Assumed without a proof, such as an unverified external library. |
-| **Not applicable** | Outside what a proof checks, such as runtime speed or behavior nobody specified. |
+Your agent tells you what the proof covers, what tests checked, and what remains an assumption:
+
+| Label | What it means | Shipping example |
+| --- | --- | --- |
+| **Proven** | The proof passed for every input the spec covers, under its stated assumptions. | Checkout applies the $50 cutoff after discounts. |
+| **Tested** | The tests passed for specific examples. | A browser test checks the displayed fee. |
+| **Trusted** | The proof relies on an assumption it doesn't check. | The coupon service returns a valid discount. |
+| **Not applicable** | The property is outside this spec. | How fast the page loads. |
 
 <p align="center">
   <picture>
@@ -92,17 +104,9 @@ PDD Kit never overstates what is proven. For any code it ships, it returns one o
 
 ## Project status
 
-PDD Kit is a research prototype from [Microsoft Research](https://www.microsoft.com/en-us/research/) and [GitHub Next](https://githubnext.com), under active development. The project is subject to significant change between releases. Each release's notes on the [Releases page](https://github.com/githubnext/pdd-kit/releases) list its changes.
+PDD Kit is a research prototype from [Microsoft Research](https://www.microsoft.com/en-us/research/) and [GitHub Next](https://githubnext.com). It can change significantly between [releases](https://github.com/githubnext/pdd-kit/releases). See [GitHub issues](https://github.com/githubnext/pdd-kit/issues) for planned work and known problems.
 
-**What it is for.** PDD Kit adds formal verification to the coding agent you already use. It plans a spec with you, proves your code against it, and adds the proof checks to your build and CI. It isn't a proof tool of its own: it runs existing ones. Empirical testing is used to cover code that cannot be formally verified.
-
-**What it doesn't do.** Know these limits before you rely on a result:
-
-- A proof covers only what its formal spec says. A passing proof can't show that the spec matches your original intent.
-- Code that no verifier tool checks, and calls that a proof can't see into, stay trusted. Tests check them, and a report names each one with its reason.
-- PDD Kit currently only supports a limited number of languages. See [Supported languages](#supported-languages) for more info.
-
-**What's next.** Planned work and known problems are tracked in [GitHub issues](https://github.com/githubnext/pdd-kit/issues). Contributions are welcome: see [Contributing](#contributing).
+A proof covers only the rules in the spec. Review the rules and assumptions before you rely on the result. Not every language or feature supports a proof on the code itself. See [Supported languages](#supported-languages).
 
 ## Getting started
 
@@ -110,15 +114,15 @@ Install PDD Kit once, then ask your coding agent to verify your code.
 
 ### Requirements
 
-- macOS, Linux or Windows, on an x64 or arm64 processor.
-- [Node.js](https://nodejs.org) 24.20 or later.
+- macOS, Linux, or Windows on an x64 or arm64 processor.
+- [Node.js](https://nodejs.org) 24.20 or later with `npm` on your `PATH`.
 - At least one [supported coding agent](#supported-agents).
 
 For the full list, see [Install PDD Kit](docs/getting-started/installation.md#before-you-begin).
 
 ### Install
 
-The installer downloads PDD Kit from [GitHub Releases](https://github.com/githubnext/pdd-kit/releases) and installs it for your user only, without `sudo`. It adds PDD Kit to every [supported agent](#supported-agents) it finds.
+The installer downloads PDD Kit from [GitHub Releases](https://github.com/githubnext/pdd-kit/releases) for your user account only. You don't need administrator rights. To choose specific agents or preview the changes, see [installer options](docs/getting-started/installation.md#choose-options).
 
 On macOS and Linux, run:
 
@@ -179,42 +183,36 @@ On Windows, run in PowerShell:
 
 ### Run your first verification task
 
-Start your coding agent in your project folder, then ask to verify your code depending on your objective:
+Open your project in your coding agent and describe what you want to verify. For example:
 
-- **Starting from scratch (Greenfield):** PDD Kit defaults to **Lean** if you don't specify a target language.
+| Task | What to ask |
+| --- | --- |
+| Existing project | Verify my codebase. |
+| New project | Build a verified checkout service. Charge $5 for shipping if the total after discounts is under $50. Otherwise, shipping is free. |
+| Migration | Migrate checkout into this service. Preserve the shipping rules and show me which behaviors you can prove equivalent. |
+
+Your agent follows the target project's language and conventions. For a new project or migration without a target language, it defaults to **Lean**.
+
+#### Review the plan
+
+For one small, pure function, your agent can work directly in the conversation. For larger tasks, it writes a plan and a research page for each operation. Start with these files in your project. The links open examples from PDD Kit itself:
+
+- [`plans/__plan__.md`](plans/__plan__.md) links to each operation's guarantees, decisions, and assumptions.
+- [`research/__research__.md`](research/__research__.md) links to the evidence and proof strategy for each operation.
+
+During planning, your agent adds missing function signatures and contracts where the code will ship. It keeps existing function bodies. To get a plan without source changes, ask for **plan only**.
+
+#### Start the proof
+
+If progress pauses, check for an unanswered question. Confirming the behavior doesn't start the proof. When the plan says `Status: ready to prove` and the rules match what you want, tell your agent:
 
 ```text
-Build me a full stack application from scratch.
+Prove the plan.
 ```
 
-- **Working in an existing project (Brownfield):** Your agent follows the current project's language and conventions.
+Your agent finishes the code in those same files, runs the verifier and tests, and reports what passed or what stopped it. If the spec needs to change, your agent brings the revised plan back to you.
 
-```text
-Verify my existing codebase.
-```
-
-- **Codebase Migration:** Your agent follows the target project's language and conventions.
-
-```text
-Migrate my current codebase to [NEW LANGUAGE GOES HERE] and verify semantic equivalence of the old code and new code as you go to ensure that behavioral parity is reached. Prefer idiomatic code in the new language.
-```
-
-#### Review the generated plan satisfies your intent
-
-PDD Kit generates a plan and a research page for each entrypoint, organized by module. It proves the code after you approve the plan. PDD Kit creates the following plan and research artifacts in your project:
-
-- [`plans/__plan__.md`](plans/__plan__.md) — a human-readable plan artifact of what the code must guarantee.
-- [`research/__research__.md`](research/__research__.md) — the evidence behind each guarantee and how to prove it for an agent to use.
-
-Review the plan artifact to ensure that it meets your system's requirements.
-
-You can review the module layout and contracts together. Your agent adds missing signatures in the files you'll ship and preserves existing function bodies. After you approve the plan, it finishes and proves the code in those same files.
-
-#### Handoff to agent to prove the correctness of your change using formal verification and testing
-
-Once you approve that the plan satisfies your intent, PDD Kit automatically hands off to an agent to formally verify and test the change. PDD Kit can make mathematical guarantees about components in your formal spec, but leaves properties that aren't provable to empirical verification or testing.
-
-See [Demos](docs/getting-started/demos.md) for walkthroughs, [example prompts for new projects and migrations](docs/getting-started/demos.md#new-projects-and-migrations), and CLI commands.
+See [Demos](docs/getting-started/demos.md) for a walkthrough, [example prompts for new projects and migrations](docs/getting-started/demos.md#new-projects-and-migrations), and commands.
 
 ## Supported languages
 
@@ -228,47 +226,44 @@ PDD Kit helps you prove code in place, in the same modules you build and ship:
 | **C** | Pulse |
 | **C#** | Pulse |
 
+For protocols and state machines, your agent can check a TLA+ model and compare it with the implementation through tests. A proof about the model alone doesn't prove the code. See [which tools can check your code](packages/core/docs/proof-backends.md).
+
 ## Supported agents
 
-| Agent | What setup does | Check | Guide |
-| --- | --- | --- | --- |
-| **Atomic** | Runs `atomic install PDD_KIT_DIR/apps/atomic-extension`. | `atomic list` | [README](apps/atomic-extension/README.md) |
-| **Pi** | Runs `pi install PDD_KIT_DIR/apps/pi-extension`. | `pi list` | [README](apps/pi-extension/README.md) |
-| **Claude Code** | Adds the PDD Kit marketplace and installs the `pdd-kit` plugin for your user. | `claude plugin details pdd-kit@pdd-kit` | [README](apps/claude-code-plugin/README.md) |
-| **Codex** | Adds the PDD Kit marketplace, installs the `pdd-kit` plugin, and adds the `pdd-kit` MCP server, which serves `ast_grep`. | `codex mcp list` | [README](apps/codex/README.md) |
-| **Copilot CLI** | Adds the PDD Kit marketplace and installs the `pdd-kit` plugin. | `copilot plugin list` | [README](apps/copilot/README.md) |
-| **Droid** | Adds the PDD Kit marketplace and installs the `pdd-kit` plugin for your user. | `droid plugin list` | [README](apps/droid-plugin/README.md) |
-| **Gemini CLI** | Links the PDD Kit extension. | `gemini extensions list` | [README](apps/gemini/README.md) |
-| **Kiro CLI** | On macOS and Linux, installs the PDD Kit power. | `ls ~/.kiro/powers/installed/pdd-kit` | [README](apps/kiro-cli/README.md) |
-| **OpenCode** | Adds the PDD Kit plugin to the `plugin` lists in `~/.config/opencode/opencode.json` and `tui.json`. | Those `plugin` lists | [README](apps/opencode-plugin/README.md) |
-| **Amp** | Links the PDD Kit plugin into `~/.config/amp/plugins/pdd-kit`, and adds the `pldb` MCP server unless Amp already has one. | `amp plugins list` | [README](apps/amp-plugin/README.md) |
+The installer supports these integrations. Choose your agent for setup instructions and examples:
 
-In the table, `PDD_KIT_DIR` is `~/.pdd-kit/app`, or your checkout.
+| Integration | Agents |
+| --- | --- |
+| Extension or package | [Atomic](apps/atomic-extension/README.md), [Pi](apps/pi-extension/README.md), [Gemini CLI](apps/gemini/README.md) |
+| Plugin | [Claude Code](apps/claude-code-plugin/README.md), [Codex](apps/codex/README.md), [Copilot CLI](apps/copilot/README.md), [Droid](apps/droid-plugin/README.md), [OpenCode](apps/opencode-plugin/README.md), [Amp](apps/amp-plugin/README.md) |
+| Power | [Kiro CLI](apps/kiro-cli/README.md) on macOS and Linux |
+
+See [what setup does for each agent](docs/getting-started/installation.md#what-setup-does-for-each-agent) and [how to check your integration](docs/reference/verifying-your-install.md#check-your-agents-integration).
 
 ## How it works
 
+Your agent uses PDD Kit's skills to decide what needs a plan. You approve the rules. The verifier checks the code against them.
+
 ```mermaid
 flowchart LR
-    ask["You describe<br/>the behavior"] --> route{"pdd-kit-manual"}
-    route -- "one small,<br/>pure function" --> inline["Inline work"]
-    route -- "several units or<br/>unclear intent" --> plan["pdd-plan<br/>spec, SPOTs,<br/>2 reviewers"]
-    plan -- "findings" --> plan
-    plan -- "you approve the plan" --> prove["pdd-prove<br/>proof, 2 adversaries"]
-    prove -- "code or proof<br/>broken" --> prove
-    prove -- "spec broken" --> plan
-    prove --> ship["pdd-ship<br/>build and CI gate"]
-    inline --> report["Report<br/>proven · tested<br/>trusted · not applicable"]
+    ask["You describe<br/>the behavior"] --> scope{"One small,<br/>pure function?"}
+    scope -- "Yes" --> inline["Check it directly"]
+    scope -- "No" --> plan["Your agent writes<br/>and tests the spec"]
+    plan -- "You approve" --> prove["Run the verifier<br/>and review the proof"]
+    prove -- "Spec needs revision" --> plan
+    prove -- "Checks pass" --> ship["Add checks to<br/>the build and CI"]
+    inline --> report["Report results<br/>and assumptions"]
     ship --> report
 ```
 
 <details>
 <summary>Planning, step by step</summary>
 
-`pdd-plan` settles intent before anyone proves code. Developers should play an active role in this process:
+The `pdd-plan` skill guides your agent through planning. Two reviewers check the spec and its examples before you approve the plan:
 
 ```mermaid
 flowchart LR
-    intent["Settle intent<br/>read code, ask what's open"] --> spec["Choose backends,<br/>write and check<br/>the spec and SPOTs"]
+    intent["Settle intent<br/>read code, ask what's open"] --> spec["Choose backends,<br/>write and check<br/>the spec and examples"]
     spec --> revA["Reviewer A"]
     spec --> revB["Reviewer B"]
     revA --> gate{"Both approve<br/>in one round?"}
@@ -282,7 +277,7 @@ flowchart LR
 <details>
 <summary>Proving, step by step</summary>
 
-`pdd-prove` proves the code against the approved spec. This happens autonomously without human oversight.
+The `pdd-prove` skill guides your agent through proof and repair. Two other agents try to find counterexamples. If the spec is wrong, you review the change before the proof continues:
 
 ```mermaid
 flowchart LR
@@ -365,7 +360,7 @@ PDD Kit is released under the MIT License: see [LICENSE.md](LICENSE.md). Third-p
 
 ## Maintainers
 
-PDD Kit is maintained by [Microsoft Research](https://www.microsoft.com/en-us/research/) and [GitHub Next](https://githubnext.com). Its maintainer are in the [CODEOWNERS](.github/CODEOWNERS) list.
+PDD Kit is maintained by [Microsoft Research](https://www.microsoft.com/en-us/research/) and [GitHub Next](https://githubnext.com). See [CODEOWNERS](.github/CODEOWNERS) for the list of maintainers.
 
 ## Support
 
