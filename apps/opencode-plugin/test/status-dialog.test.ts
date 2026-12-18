@@ -217,7 +217,7 @@ test("OpenCode 2: a card shows the chat once it is read, and a card closed while
     reads.push(read);
     return read.promise;
   });
-  const { ctx, commands, dialogs, escape } = fakeContext(project(true), 60);
+  const { ctx, commands, dialogs, escape } = fakeContext(project(true), 32);
   t.after(registerStatusCommand(ctx));
   const choose = async (row: number) => {
     commands[0]!.run();
@@ -228,6 +228,9 @@ test("OpenCode 2: a card shows the chat once it is read, and a card closed while
     assert.match(dialogs.at(-1)!.options.message, /Reading the chat/);
   };
   await choose(1);
+  const card = dialogs.at(-1)!.options;
+  assert.equal(card.title, "Contracts written and checked");
+  assert.match(card.message, /^Wrote the contracts /, "the dialog already shows the full title above its 24-column body");
   reads[0]!.resolve({ excerpt: { agent: "opencode", messages: [{ who: "tool", text: "the result" }], marked: 0 } });
   await eventually(() => /the result/.test(dialogs.at(-1)!.options.message), t);
   assert.equal(dialogs.at(-1)!.size, "large");

@@ -3,9 +3,12 @@
  * beside any agent. It supplies the panel's host from a plain terminal: the alternate screen, raw keys, columns that
  * count as the terminal draws them, and the terminal palette `show` prints with.
  */
+import { columnsOf, fitColumns, withoutAnsi } from "./columns.ts";
 import { terminalStyle } from "./render.ts";
 import { progressPanel, type PanelKey, type ProgressPanelHost } from "./view.ts";
 import { missingTerminal, screenWindow, watchAction } from "./watch-rules.ts";
+
+export { columnsOf, fitColumns, withoutAnsi };
 
 /** How long a lone Esc waits for the rest of an escape sequence before it counts as the Esc key, as terminal libraries wait. */
 export const escapeWaitMs = 50;
@@ -66,74 +69,6 @@ export const closesPanel = (key: string): boolean => watchAction(key) === "close
 
 /** Ctrl-C, which raw mode hands over as a key instead of a signal: it closes the panel from anywhere. */
 export { interruptKey } from "./watch-rules.ts";
-
-const ansi = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
-const graphemes = new Intl.Segmenter();
-
-/** East Asian wide and fullwidth characters, which a terminal draws two columns wide. */
-const wideRanges: readonly (readonly [number, number])[] = [
-  [0x1100, 0x115f], [0x2329, 0x232a], [0x2e80, 0x303e], [0x3041, 0x33ff], [0x3400, 0x4dbf], [0x4e00, 0x9fff], [0xa000, 0xa4cf],
-  [0xa960, 0xa97f], [0xac00, 0xd7a3], [0xf900, 0xfaff], [0xfe10, 0xfe19], [0xfe30, 0xfe6f], [0xff00, 0xff60], [0xffe0, 0xffe6],
-  [0x20000, 0x2fffd], [0x30000, 0x3fffd],
-];
-
-/** How many columns a terminal gives one grapheme: none for a control or a lone mark, two for a wide one or an emoji. */
-function graphemeColumns(grapheme: string): number {
-  const first = grapheme.codePointAt(0)!;
-  if (first < 0x20 || (first >= 0x7f && first < 0xa0) || /^[\p{Mn}\p{Me}\p{Cf}]/u.test(grapheme)) return 0;
-  if (/\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F/u.test(grapheme)) return 2;
-  return wideRanges.some(([low, high]) => first >= low && first <= high) ? 2 : 1;
-}
-
-/** `text` without its colour and other escape sequences. */
-export const withoutAnsi = (text: string): string => text.replace(ansi, "");
-
-/**
- * How many columns `text` takes in a terminal. Escape sequences take none. The panel's own marks, box lines and bar
- * cells take one, as they do outside East Asian locales, and East Asian wide characters and emoji take two.
- */
-export function columnsOf(text: string): number {
-  let columns = 0;
-  for (const { segment } of graphemes.segment(withoutAnsi(text))) columns += graphemeColumns(segment);
-  return columns;
-}
-
-/**
- * `text` cut to `width` columns, ending in `ellipsis` when cut. Its escape sequences are kept up to the cut, and a cut
- * text that had any ends by resetting them, so its colour never runs on past it.
- */
-export function fitColumns(text: string, width: number, ellipsis = "…"): string {
-  if (columnsOf(text) <= width) return text;
-  const room = width - columnsOf(ellipsis);
-  if (room < 0) return [...ellipsis].slice(0, Math.max(0, width)).join("");
-  let fitted = "";
-  let used = 0;
-  let styled = false;
-  let full = false;
-  const take = (plain: string) => {
-    for (const { segment } of graphemes.segment(plain)) {
-      if (full) return;
-      const columns = graphemeColumns(segment);
-      if (used + columns > room) {
-        full = true;
-        return;
-      }
-      fitted += segment;
-      used += columns;
-    }
-  };
-  let last = 0;
-  for (const match of text.matchAll(ansi)) {
-    take(text.slice(last, match.index));
-    if (!full) {
-      fitted += match[0];
-      styled = true;
-    }
-    last = match.index + match[0].length;
-  }
-  take(text.slice(last));
-  return `${fitted}${styled ? "\x1b[0m" : ""}${ellipsis}`;
-}
 
 /**
  * The lines that fit `rows`: all of them when they fit; else the box's top and bottom edges, the keys in the bottom

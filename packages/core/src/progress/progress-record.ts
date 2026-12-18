@@ -244,7 +244,10 @@ async function openLock(lock: string): Promise<number> {
  * handle and never removed, so no pdd-kit removes another's lock, and what it holds says nothing.
  */
 export async function holdingProgressLock<T>(files: ContainedWrites, root: string, work: () => Promise<T>): Promise<T> {
-  const lock = lockFile(root);
+  return holdingStateLock(files, lockFile(root), work);
+}
+
+async function holdingStateLock<T>(files: ContainedWrites, lock: string, work: () => Promise<T>): Promise<T> {
   await files.writeNew(lock, "");
   if (await files.kind(lock) !== "file") throw new Error(`${printedPath(lock)} isn't a regular file, so the record can't be locked`);
   const native = await loadNativeBinding();
@@ -323,14 +326,24 @@ export async function keepsProgress(root: string): Promise<boolean> {
  * ignore itself in git first. `name` must be a name in the state folder, `/` between its parts (see stateName): any
  * other, as one with `..`, an absolute path or a backslash, throws, and nothing is written.
  */
-export async function writeState(root: string, name: string, text: string): Promise<boolean> {
+export async function writeState(root: string, name: string, text: string | ((current: string | undefined) => string | undefined)): Promise<boolean> {
   if (!stateName.test(name)) throw new Error(`${JSON.stringify(name)} isn't a name in the state folder, so nothing was written`);
   const files = await containedFolder(root);
   try {
     if (await files.kind(stateFolder(root)) !== "folder") return false;
     await ensureIgnored(files, root);
-    await files.replace(join(stateFolder(root), name), Buffer.from(text));
-    return true;
+    const path = join(stateFolder(root), name);
+    if (typeof text === "string") {
+      await files.replace(path, Buffer.from(text));
+      return true;
+    }
+    return await holdingStateLock(files, `${path}.lock`, async () => {
+      const current = await files.read(path);
+      const updated = text(current?.text);
+      if (updated === undefined) return false;
+      await files.replace(path, Buffer.from(updated));
+      return true;
+    });
   } finally {
     files.close();
   }

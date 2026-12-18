@@ -2,6 +2,7 @@ import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { closeSync, existsSync, openSync } from "node:fs";
 import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 import { chmod, mkdir, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
@@ -198,6 +199,7 @@ test("the record's lock is the system's lock on its file: a lock file a stopped 
   const held = openSync(lock, "r");
   t.after(() => { try { closeSync(held); } catch {} });
   assert.equal(native.installLockTry(held), true);
+  assert.equal(await issueReceipt(root, "verus", "ready", 1), true, "a slow progress update does not block a failed receipt");
   await assert.rejects(changeProgress(root, async record => declarePlans(record, ["taken"])), RecordBusy);
   assert.ok(existsSync(lock), "the lock file is never removed");
   closeSync(held);
@@ -222,6 +224,62 @@ test("proved needs the plan's backend to have passed its trust account on the fi
   const proved = await progress(root, "record", "refunds", "proved");
   assert.equal(proved.code, 0, proved.err);
   assert.equal(proved.out, "⊢ PDD refunds ▓▓▓▓▓▓▓▓▓▓▓░ 88% · Proven · Next: make the build and CI check the proof\n");
+});
+
+test("a failed run replaces a passing receipt without starting git again", native, async t => {
+  const root = await project(t, true);
+  await seed(root, atAttack("refunds"));
+  const before = await worktreeState(root);
+  assert.ok(before);
+  const targets = [{ path: "lib.rs", folder: false }];
+  const record = (code: number, signal?: AbortSignal) => issueReceipt(root, "verus", "trust", code, targets, signal, before);
+  let starts = 0;
+  const count = () => { starts++; };
+  subscribe("child_process", count);
+  t.after(() => { unsubscribe("child_process", count); });
+
+  assert.ok(await record(0));
+  assert.ok(starts > 0);
+  await assert.rejects(record(1, AbortSignal.abort()), { name: "AbortError", code: "ABORT_ERR" });
+  assert.equal((await readReceipt(root, "verus", "trust"))?.runs[0]?.worktree, before);
+
+  starts = 0;
+  assert.equal(await record(1), false);
+  assert.equal(starts, 0);
+  const runs = (await readReceipt(root, "verus", "trust"))?.runs;
+  assert.deepEqual(runs?.map(run => [run.exitCode, run.worktree, run.targets]), [[1, undefined, targets]]);
+});
+
+test("a delayed pass cannot replace a newer failure for the same targets", native, async t => {
+  const root = await project(t, true);
+  await progress(root, "record", "a", "plan.intent");
+  t.mock.timers.enable({ apis: ["Date"], now: 2000 });
+  assert.ok(await issueReceipt(root, "verus", "ready", 1));
+  t.mock.timers.setTime(1000);
+  assert.equal(await issueReceipt(root, "verus", "ready", 0), false);
+  assert.equal((await readReceipt(root, "verus", "ready"))?.runs[0]?.exitCode, 1);
+  t.mock.timers.setTime(3000);
+  assert.ok(await issueReceipt(root, "verus", "ready", 0));
+  assert.equal((await readReceipt(root, "verus", "ready"))?.runs[0]?.exitCode, 0);
+});
+
+test("concurrent failures replace both passes and leave other targets covered", native, async t => {
+  const root = await project(t, true);
+  for (const path of ["a.rs", "b.rs"]) await writeFile(join(root, path), "fn f() {}\n");
+  const files = ["a.rs", "b.rs", "lib.rs"];
+  await planLinking(root, "refunds", files);
+  await seed(root, atAttack("refunds"));
+  const check = (path: string, code: number) => issueReceipt(root, "verus", "trust", code, [{ path, folder: false }]);
+  for (const path of files) assert.ok(await check(path, 0));
+
+  await Promise.all([check("a.rs", 1), check("b.rs", 1)]);
+  const refused = await progress(root, "record", "refunds", "proved");
+  assert.equal(refused.code, 1, refused.out);
+  assert.equal(refused.err, "proved wasn't recorded: proved needs a passing run of pdd-kit tool verus trust covering: a.rs, b.rs.\n");
+
+  await Promise.all([check("a.rs", 0), check("b.rs", 0)]);
+  const proved = await progress(root, "record", "refunds", "proved");
+  assert.equal(proved.code, 0, proved.err);
 });
 
 test("a failed run's receipt records no fingerprint of the files, so passing it off as a pass shows nothing proved", native, async t => {
@@ -529,7 +587,7 @@ test("the panel follows the record while open and closes on Esc, and only on Esc
   const rendered = () => new Promise<void>(done => void (wake = done));
   let closed = false;
   let first = rendered();
-  const panel = progressPanel(root, { ...plainHost, requestRender: () => { renders++; wake(); }, close: () => void (closed = true), isClose: data => data === "\x1b" });
+  const panel = progressPanel(root, { ...plainHost, ascii: false, requestRender: () => { renders++; wake(); }, close: () => void (closed = true), isClose: data => data === "\x1b" });
   t.after(() => panel.dispose());
   await first;
   assert.ok(panel.render(80).some(line => line.includes("● Contracts written and checked")));

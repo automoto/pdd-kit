@@ -314,13 +314,12 @@ export function panelRows(content: PanelContent, width: number, host: BoxHost, s
 /** A preview in a box: `scroll` lines down, as many lines as `height` holds, and the keys it takes in its bottom edge. */
 export function previewRows(preview: Preview, width: number, height: number, scroll: number, host: BoxHost & { putInPrompt?: unknown }): string[] {
   const style = styleOf(host);
-  const inner = Math.max(10, width - 4);
+  const inner = Math.max(1, width - 4);
   const lines = previewSpans(preview, inner, style).map(spans => spans.map(span => span.tone === undefined || host.paint === undefined ? span.text : host.paint(span.tone, span.text)).join(""));
   const room = Math.max(1, height - 2);
   const top = Math.max(0, Math.min(scroll, lines.length - room));
   const cues = panelCues.preview.filter(cue => cue !== "p put in prompt" || (host.putInPrompt !== undefined && preview.place !== undefined)).map(cue => host.ascii ? cue.replace("↑↓", "Up/Down") : cue);
-  const loading = preview.chat.state === "loading" && host.ascii ? lines.map(line => line.replace("…", "...")) : lines;
-  return boxed("PDD Kit", loading.slice(top, top + room), cues, width, inner, host);
+  return boxed("PDD Kit", lines.slice(top, top + room), cues, width, inner, host);
 }
 
 /**

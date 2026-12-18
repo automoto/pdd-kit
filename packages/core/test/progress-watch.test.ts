@@ -44,6 +44,7 @@ test("columns count as a terminal draws them: the panel's marks, box lines and b
   assert.equal(columnsOf("\x1b[1mPDD Kit\x1b[22m \x1b[32m✓\x1b[39m"), 9);
   assert.equal(columnsOf("退款"), 4);
   assert.equal(columnsOf("ok 👍"), 5);
+  assert.equal(columnsOf("1️⃣"), 2);
   assert.equal(columnsOf("e\u0301"), 1);
 });
 
@@ -267,7 +268,7 @@ test("under a real pseudo-terminal, pdd-kit tool progress watch draws the panel 
   const bin = resolve(import.meta.dirname, "..", "..", "..", "bin", "pdd-kit.mjs");
   const quoted = (word: string) => `'${word.replaceAll("'", "'\\''")}'`;
   const command = `stty cols 90 rows 30; exec ${[process.execPath, bin, "tool", "progress", "watch", "--project", root].map(quoted).join(" ")}`;
-  const child = spawnProgram(script!, ["-qec", command, "/dev/null"], { env: { ...process.env, SHELL: "/bin/sh", TERM: "xterm-256color", LANG: "C.UTF-8" } });
+  const child = spawnProgram(script!, ["-qec", command, "/dev/null"], { env: { ...process.env, SHELL: "/bin/sh", TERM: "xterm-256color", LC_ALL: "C.UTF-8" } });
   t.after(() => child.kill());
   let shown = "";
   child.stdout.on("data", chunk => void (shown += String(chunk)));

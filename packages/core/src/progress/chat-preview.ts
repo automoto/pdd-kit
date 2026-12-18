@@ -1,3 +1,4 @@
+import { wrapText } from "./columns.ts";
 import { agentNames, placeTime, type ChatPlace } from "./chat-place.ts";
 import type { ChatFound, ChatMessage, ChatReaders, ChatUnreachable } from "./chat-readers/reader.ts";
 import type { Step } from "./progress-rules.ts";
@@ -81,30 +82,7 @@ export function previewFound(preview: Preview, found: ChatFound, readers: ChatRe
 
 const whoWords: Record<ChatMessage["who"], string> = { you: "You", agent: "Agent", tool: "Tool" };
 
-/** `text` broken at spaces and line breaks into lines of at most `room` characters; a word longer than that is broken too. */
-export function wrapText(text: string, room: number): string[] {
-  const lines: string[] = [];
-  for (const paragraph of text.split("\n")) {
-    let line = "";
-    for (const word of paragraph.split(" ")) {
-      let rest = word;
-      while ([...rest].length > room) {
-        if (line !== "") lines.push(line);
-        lines.push([...rest].slice(0, room).join(""));
-        rest = [...rest].slice(room).join("");
-        line = "";
-      }
-      const joined = line === "" ? rest : `${line} ${rest}`;
-      if ([...joined].length <= room) line = joined;
-      else {
-        lines.push(line);
-        line = rest;
-      }
-    }
-    lines.push(line);
-  }
-  return lines;
-}
+export { wrapText };
 
 /** A line of a preview: its spans, painted by the panel. */
 export type PreviewLine = Span[];
@@ -114,25 +92,36 @@ const hhmm = (at: string | undefined) => at === undefined || Number.isNaN(Date.p
 /**
  * A preview as lines `columns` wide: the title, the card, then the chat. Each message is labelled with who said it and
  * when, its words indented below; the marked message also says "this step" in words, so it never rests on colour alone.
+ * A dialog that draws its own title can omit it here, even when the title would take several lines.
  */
-export function previewSpans(preview: Preview, columns: number, style: RenderStyle = {}): PreviewLine[] {
-  const room = Math.max(8, columns);
-  const indent = "  ";
-  const lines: PreviewLine[] = [[{ text: preview.title, tone: "strong" }]];
-  for (const paragraph of preview.card) for (const line of wrapText(paragraph, room)) lines.push([{ text: line }]);
+export function previewSpans(preview: Preview, columns: number, style: RenderStyle = {}, options: { omitTitle?: boolean } = {}): PreviewLine[] {
+  const room = Math.max(1, columns);
+  const lines: PreviewLine[] = [];
+  function paragraph(text: string, tone?: Tone, indent = "") {
+    for (const line of wrapText(text, room - indent.length, undefined, style.ascii ? "." : "…")) lines.push([{ text: indent + line, ...tone === undefined ? {} : { tone } }]);
+  }
+  if (!options.omitTitle) paragraph(preview.title, "strong");
+  for (const text of preview.card) paragraph(text);
   lines.push([]);
   const chat = preview.chat;
-  if (chat.state === "loading") lines.push([{ text: "Reading the chat…", tone: "muted" }]);
+  if (chat.state === "loading") paragraph(style.ascii ? "Reading the chat..." : "Reading the chat…", "muted");
   else if (chat.state === "unreachable") {
-    for (const line of wrapText(chat.why, room)) lines.push([{ text: line, tone: "attention" }]);
-    for (const known of chat.known) for (const line of wrapText(known, room)) lines.push([{ text: line, tone: "muted" }]);
+    paragraph(chat.why, "attention");
+    for (const known of chat.known) paragraph(known, "muted");
   } else if (chat.state === "found") {
-    lines.push([{ text: `In ${chat.agent}${chat.session === undefined ? "" : `, session ${chat.session}`}`, tone: "muted" }]);
+    paragraph(`In ${chat.agent}${chat.session === undefined ? "" : `, session ${chat.session}`}`, "muted");
     chat.messages.forEach((message, index) => {
       const here = index === chat.marked;
       const tone: Tone | undefined = here ? "now" : message.who === "tool" ? "muted" : undefined;
-      lines.push([{ text: `${whoWords[message.who]}${hhmm(message.at)}`, tone: "strong" }, ...here ? [{ text: style.ascii ? " - this step" : " · this step", tone: "now" as const }] : []]);
-      for (const line of wrapText(printedTextKeepingLines(message.text), room - indent.length)) lines.push([{ text: `${indent}${line}`, ...tone === undefined ? {} : { tone } }]);
+      const label = `${whoWords[message.who]}${hhmm(message.at)}`;
+      const mark = style.ascii ? " - this step" : " · this step";
+      if (here && label.length + mark.length <= room) {
+        lines.push([{ text: label, tone: "strong" }, { text: mark, tone: "now" }]);
+      } else {
+        paragraph(label, "strong");
+        if (here) paragraph("this step", "now");
+      }
+      paragraph(printedTextKeepingLines(message.text), tone, room > 2 ? "  " : "");
     });
   }
   return lines;

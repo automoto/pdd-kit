@@ -63,7 +63,7 @@ async function statusList(root: string): Promise<{ heading: string; options: Sta
 }
 
 /** A preview as plain lines `columns` wide for OpenCode's dialog, under the dialog's own title. */
-const previewText = (preview: Preview, columns = dialogColumns) => previewSpans(preview, columns).slice(1).map(spans => spans.map(span => span.text).join("")).join("\n");
+const previewText = (preview: Preview, columns = dialogColumns) => previewSpans(preview, columns, {}, { omitTitle: true }).map(spans => spans.map(span => span.text).join("")).join("\n");
 
 /**
  * Registers /pdd-status in OpenCode 1: a dialog that lists each recorded step and each answered question of the project

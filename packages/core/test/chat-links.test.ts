@@ -145,6 +145,30 @@ test("show --links lists the answered questions, numbers each row that opens, an
   assert.equal((await progress(root, "open", "1", "--expect", "bad")).code, 2);
 });
 
+test("a quick check hides the plan's percentage and decisions until the plan is shown again", native, async t => {
+  setVariables(t, noAgents);
+  const root = await project(t);
+  await mkdir(join(root, "plans"));
+  await writeFile(join(root, "plans", "refunds.md"), "## Decisions\n\n- **Rounding.** **Answer:** half up.\n");
+  const show = async () => {
+    const { percent, opens } = JSON.parse((await progress(root, "show", "--format", "json", "--links")).out);
+    return { percent, opens };
+  };
+  assert.equal((await progress(root, "record", "refunds", "plan.intent")).code, 0);
+  const plan = await show();
+  assert.equal(plan.percent, 6);
+  assert.equal(plan.opens[1].label, "Rounding");
+
+  assert.equal((await progress(root, "record", "--quick", "quick.checking", "--note", "checking clamp")).code, 0);
+  const quick = await show();
+  assert.equal(quick.percent, null);
+  assert.deepEqual(quick.opens.map((row: { label: string }) => row.label), ["checking clamp"]);
+  assert.match((await progress(root, "open", "2")).err, /There is no number 2/);
+
+  assert.equal((await progress(root, "record", "--quick", "quick.done")).code, 0);
+  assert.deepEqual(await show(), plan);
+});
+
 test("open prints the card and the chat around its mark, or why it can't, and refuses a number it doesn't have", native, async t => {
   setVariables(t, { ...noAgents, PI_SESSION_ID: "p1" });
   const root = await project(t);
@@ -161,6 +185,11 @@ test("open prints the card and the chat around its mark, or why it can't, and re
   assert.ok(lines.includes("You · 00:00"), opened.out);
   assert.ok(lines.includes("  Answered: Paint what survives"), opened.out);
   assert.ok(lines.includes("Tool · 00:00 · this step"), opened.out);
+  const narrow = await progress(root, "open", "1", "--width", "16");
+  assert.equal(narrow.code, 0, narrow.err);
+  assert.ok(narrow.out.split("\n").every(line => [...line].length <= 16), narrow.out);
+  assert.match(narrow.out, /^What it should\ndo, and how to\ncheck it\n/);
+  assert.match(narrow.out, /Tool · 00:00\nthis step\n/);
   assert.equal((await progress(root, "open", "9")).code, 1);
   assert.equal((await progress(root, "open", "nine")).code, 2);
   setVariables(t, { PI_SESSION_ID: "gone" });
@@ -190,12 +219,26 @@ test("each reader names how to reopen its session, and Amp's chat is out of reac
   for (const reader of Object.values(coreReaders)) assert.ok(reader.resume("s1")?.includes("s1"), reader.agent);
 });
 
+test("preview headings wrap at terminal columns without detaching accents or splitting emoji", () => {
+  const title = "responsabilite\u0301";
+  const headings = (title: string, width: number) => previewSpans({ title, card: [], chat: { state: "none" } }, width)
+    .slice(0, -1).map(line => line.map(span => span.text).join(""));
+  assert.deepEqual(headings(title, 14), [title]);
+  assert.deepEqual(headings("核对退款金额与汇率", 16), ["核对退款金额与汇", "率"]);
+  assert.deepEqual(headings("a👩‍💻b", 3), ["a👩‍💻", "b"]);
+  assert.deepEqual(headings("a界b", 1), ["a", "…", "b"]);
+});
+
 test("a preview wraps long words and lines to its width, and shows a chat's control characters as text", () => {
   assert.deepEqual(wrapText("a bb ccc", 4), ["a bb", "ccc"]);
   assert.deepEqual(wrapText("abcdefghij", 4), ["abcd", "efgh", "ij"]);
+  assert.deepEqual(wrapText("a𐐀b", 1), ["a", "𐐀", "b"]);
+  assert.deepEqual(wrapText("ab", -3), ["a", "b"]);
   assert.deepEqual(wrapText("one\ntwo", 10), ["one", "two"]);
   const shown = previewSpans({ title: "t", card: [], chat: { state: "found", agent: "Pi", messages: [{ who: "agent", text: "\x1b[31mred" }], marked: 0 } }, 40);
   assert.ok(shown.some(spans => spans.some(span => span.text === "  \\u{1b}[31mred")), JSON.stringify(shown));
+  const tiny = previewSpans({ title: "t", card: [], chat: { state: "found", agent: "Pi", messages: [{ who: "agent", text: "ok" }], marked: 0 } }, 1);
+  assert.deepEqual(tiny.slice(-2).map(row => row[0]?.text), ["o", "k"]);
 });
 
 const plainHost = { measure: (text: string) => [...text].length, fit: (text: string, width: number) => [...text].slice(0, width).join("") };
@@ -212,7 +255,7 @@ test("the panel's pointer moves over the steps that open, Enter opens a step's c
   let closed = false;
   const prompt: string[] = [];
   let next = rendered();
-  const panel = progressPanel(root, { ...plainHost, requestRender: () => wake(), close: () => void (closed = true), isClose: data => data === "\x1b", keyOf: data => keys[data], rows: () => 30, putInPrompt: text => void prompt.push(text) });
+  const panel = progressPanel(root, { ...plainHost, ascii: false, requestRender: () => wake(), close: () => void (closed = true), isClose: data => data === "\x1b", keyOf: data => keys[data], rows: () => 30, putInPrompt: text => void prompt.push(text) });
   t.after(() => panel.dispose());
   await next;
   const list = panel.render(90);
@@ -238,6 +281,18 @@ test("the panel's pointer moves over the steps that open, Enter opens a step's c
   assert.equal(closed, true);
   assert.equal(prompt.length, 1);
   assert.equal(parseChatReference(/\((pdd-chat:[^)]+)\)$/.exec(prompt[0]!)![1]!)?.marker, second);
+});
+
+test("the preview wraps the whole session id and the ASCII loading message inside its border", () => {
+  const session = "11111111-2222-4333-8444-555555555555";
+  const card = { title: "A long question about refunds", card: [] };
+  const found = previewRows({ ...card, chat: { state: "found", agent: "Pi", session, messages: [], marked: 0 } }, 40, 10, 0, plainHost);
+  assert.ok(found.every(line => plainHost.measure(line) <= 40), found.join("\n"));
+  assert.ok(found.includes(`│ ${session} │`));
+  const loading = previewRows({ ...card, chat: { state: "loading" } }, 21, 10, 0, { ...plainHost, ascii: true });
+  assert.ok(loading.every(line => plainHost.measure(line) <= 21), loading.join("\n"));
+  assert.ok(loading.some(line => line.includes("Reading the")));
+  assert.ok(loading.some(line => line.includes("chat...")));
 });
 
 test("a preview scrolls within the rows it has, never past its end, and its cues fit a narrow screen in ASCII", () => {

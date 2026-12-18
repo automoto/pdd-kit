@@ -6,7 +6,7 @@ import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { eventually } from "../../../packages/core/test/support/eventually.ts";
-import { temporary, withVariables } from "../../../packages/core/test/support/hermetic.ts";
+import { setVariables, temporary, withVariables } from "../../../packages/core/test/support/hermetic.ts";
 import { needsNativeAddon } from "../../../tests/support/native-addon.ts";
 import pddKit, { pddKitSkillPaths } from "../index.ts";
 
@@ -125,7 +125,8 @@ describe("PDD Kit for Pi", () => {
     await extension.fire("session_shutdown", {});
   });
 
-  test("/pdd-status opens the checklist over the chat in the theme's colours, each status also named in words, and Esc closes it", async () => {
+  test("/pdd-status opens the checklist over the chat in the theme's colours, each status also named in words, and Esc closes it", async t => {
+    setVariables(t, { TERM: "xterm-256color", LC_ALL: "C.UTF-8" });
     const project = join(scratch, "progress-project-panel");
     await mkdir(join(project, ".pdd-kit", "state"), { recursive: true });
     await writeFile(join(project, ".pdd-kit", "state", "progress.json"), JSON.stringify({ version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step: "plan.spec", tries: { review: 0, attack: 0 }, backends: [], history: [{ step: "plan.spec", at: "2026-12-11T10:00:00.000Z" }] }] }));

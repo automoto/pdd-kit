@@ -87,7 +87,10 @@ const longest = 600;
 /** A message's words as the preview keeps them: trimmed, and cut at `longest` characters with an ellipsis. */
 export const messageText = (text: string): string => {
   const trimmed = text.trim();
-  return [...trimmed].length <= longest ? trimmed : `${[...trimmed].slice(0, longest - 1).join("")}…`;
+  if (trimmed.length <= longest) return trimmed;
+  // Each code point takes at most two UTF-16 units. Read one extra to detect overflow even if every character is a pair.
+  const prefix = [...trimmed.slice(0, longest * 2 + 1)];
+  return prefix.length <= longest ? trimmed : `${prefix.slice(0, longest - 1).join("")}…`;
 };
 
 /** The text parts of a message's content, as most agents store it: a string, or a list of `{ type: "text", text }` parts. */

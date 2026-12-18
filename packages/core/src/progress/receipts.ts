@@ -190,16 +190,24 @@ export async function inFingerprint(root: string, paths: readonly string[], sign
  */
 export async function issueReceipt(root: string, backend: string, tool: string, exitCode: number, targets: readonly ReceiptTarget[] = [], signal?: AbortSignal, before?: string): Promise<boolean> {
   // An exit status is a whole number, as the proved rules below read it: anything else is no run to record.
+  const at = new Date().toISOString();
   if (!Number.isSafeInteger(exitCode) || !await keepsProgress(root)) return false;
-  // Only a passing run records the files' fingerprint, so a failed run's receipt edited to read as a pass matches no files.
-  const now = await worktreeState(root, signal) ?? "";
+  // A failed run replaces any earlier pass on these targets without a fingerprint.
+  // Leave cancellation to worktreeState so it still rejects before writing a receipt.
+  const completedFailure = exitCode !== 0 && !signal?.aborted;
+  const now = completedFailure ? "" : await worktreeState(root, signal) ?? "";
   const stable = before === undefined || currentProof(exitCode, before, now);
   const worktree = recordedWorktree(exitCode, stable ? now : "") || undefined;
-  const run: ReceiptRun = { exitCode, worktree, targets: [...targets], at: new Date().toISOString() };
-  const earlier = (await readReceipt(root, backend, tool))?.runs ?? [];
-  const runs = [run, ...earlier.filter(other => targetsKey(other.targets) !== targetsKey(run.targets))].slice(0, keptRuns);
-  const receipt: Receipt = { backend, tool, runs };
-  return await writeState(root, receiptName(backend, tool), `${JSON.stringify({ version: 3, ...receipt }, null, 2)}\n`) && stable;
+  const run: ReceiptRun = { exitCode, worktree, targets: [...targets], at };
+  const key = targetsKey(run.targets);
+  const written = await writeState(root, receiptName(backend, tool), text => {
+    const earlier = parseReceipt(text, backend, tool)?.runs ?? [];
+    if (exitCode === 0 && earlier.some(other => other.exitCode !== 0 && other.at > at && targetsKey(other.targets) === key)) return undefined;
+    const runs = [run, ...earlier.filter(other => targetsKey(other.targets) !== key)].slice(0, keptRuns);
+    const receipt: Receipt = { backend, tool, runs };
+    return `${JSON.stringify({ version: 3, ...receipt }, null, 2)}\n`;
+  });
+  return written && stable;
 }
 
 const isTarget = (value: unknown): value is ReceiptTarget =>
@@ -225,6 +233,14 @@ function runOf(value: unknown): ReceiptRun | undefined {
 export async function readReceipt(root: string, backend: string, tool: string): Promise<Receipt | undefined> {
   try {
     const text = await readProjectFile(root, join(stateFolder(root), receiptName(backend, tool)));
+    return parseReceipt(text, backend, tool);
+  } catch {
+    return undefined;
+  }
+}
+
+function parseReceipt(text: string | undefined, backend: string, tool: string): Receipt | undefined {
+  try {
     if (text === undefined) return undefined;
     const value: unknown = JSON.parse(text);
     if (typeof value !== "object" || value === null) return undefined;

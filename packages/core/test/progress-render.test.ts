@@ -8,6 +8,7 @@ import { test, type TestContext } from "node:test";
 
 import { applyClaim, emptyRecord, progressFile, type ProgressRecord } from "../src/progress/progress-record.ts";
 import { progressBar, progressChecklist, progressGroups, progressLine, progressNowNext, progressPercent, progressTitle, terminalStyle, type Tone } from "../src/progress/render.ts";
+import { columnsOf } from "../src/progress/watch.ts";
 import { panelRows, progressDisplay, progressViewAt } from "../src/progress/view.ts";
 import { eventually } from "./support/eventually.ts";
 
@@ -103,6 +104,33 @@ test("in a narrow terminal the checklist keeps every status word whole, moves a 
     "  ○ Build and CI check the…  to do",
   ]);
   assert.ok(progressChecklist(reviewing(), {}, { width: 80 }).every(line => [...line].length <= 80));
+});
+
+test("a wide quick note and a stopped step with a chat link fit narrow checklists", () => {
+  const quick = applyClaim(emptyRecord(), { target: { kind: "quick" }, step: "quick.checking", note: "核对退款金额与汇率" }, at);
+  const stopped = blocked();
+  stopped.plans[0]!.history.at(-1)!.chat = { at, marker: "pk1234abcd", sessions: [{ agent: "pi", session: "abc" }] };
+  for (const record of [quick, stopped]) {
+    const lines = progressChecklist(record, {}, { width: 18, decisions: [], footnote: true });
+    assert.ok(lines.every(line => columnsOf(line) <= 18), lines.join("\n"));
+    if (record === stopped) {
+      assert.match(lines.join("\n"), /stopped/);
+      assert.match(lines.join("\n"), /chat #\d+/);
+    }
+  }
+});
+
+test("a label with only room for an ellipsis keeps the status in its column", () => {
+  const record = planAt("refunds", "plan.intent");
+  const ascii = { ascii: true };
+  assert.ok(progressChecklist(record, {}, { width: 18 }).includes("  ● …  now"));
+  for (const [width, dots] of [[20, "."], [21, ".."], [22, "..."]] as const) {
+    const lines = progressChecklist(record, {}, { width, style: ascii });
+    assert.ok(lines.includes(`  [>] ${dots}  now`), lines.join("\n"));
+    assert.ok(lines.every(line => line.length <= width));
+  }
+  assert.equal(progressLine(record, {}, 1), "…");
+  assert.equal(progressLine(record, {}, 2, ascii), "..");
 });
 
 test("a terminal that can't show the marks gets ASCII ones, in the checklist, the bar and the line's prefix", () => {

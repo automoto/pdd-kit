@@ -7,6 +7,7 @@ import { test } from "node:test";
 
 import { coreReaders, findChatPlace, withHostReaders } from "../src/progress/chat-find.ts";
 import type { ChatPlace } from "../src/progress/chat-place.ts";
+import { excerptMessages, toolResult } from "../src/progress/chat-readers/reader.ts";
 import { storedSessionReader } from "../src/progress/chat-readers/session-format.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
@@ -14,6 +15,21 @@ const place: ChatPlace = { marker: "pk1234abcd", at: "2026-12-12T09:00:00.000Z",
 const line = "Chat mark: pk1234abcd";
 const entry = (message: object) => ({ type: "message", message });
 const output = (toolCallId: string) => entry({ role: "toolResult", toolName: "bash", toolCallId, content: line });
+
+test("the preview counts whole characters and finds a mark beyond the part it shows", () => {
+  const full = "🦉".repeat(600);
+  const prefix = "x".repeat(598) + "🦉";
+  const excerpt = excerptMessages([
+    { who: "you", text: `  ${full}  ` },
+    { who: "agent", text: `${full}a` },
+    toolResult(`${prefix}${"y".repeat(65536)}\n${line}`, "c2"),
+  ], place.marker, "c2");
+  assert.deepEqual(excerpt, { marked: 2, messages: [
+    { who: "you", text: full },
+    { who: "agent", text: `${"🦉".repeat(599)}…` },
+    { who: "tool", text: `${prefix}…`, call: "c2" },
+  ] });
+});
 
 test("Pi spends one file on a newer quote before it can select the named call in the older file", { skip: needsNativeAddon }, async () => {
   const home = temporary("lookup-pi-");
