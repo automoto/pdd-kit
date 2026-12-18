@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
+import { registerHooks } from "node:module";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -27,6 +28,7 @@ function fakeAmp(workspaceRoot: string | null, statusItems?: { text?: string; re
   const tools: any[] = [];
   const commands: { id: string; options: Record<string, unknown>; handler(ctx: unknown): Promise<void> }[] = [];
   const skills: string[] = [];
+  const notices: string[] = [];
   const handlers = new Map<string, () => void>();
   const disposers: (() => void)[] = [];
   const subscription = { unsubscribe() {} };
@@ -37,7 +39,12 @@ function fakeAmp(workspaceRoot: string | null, statusItems?: { text?: string; re
     registerTool: (definition: any) => { tools.push(definition); return subscription; },
     registerCommand: (id: string, options: Record<string, unknown>, handler: (ctx: unknown) => Promise<void>) => { commands.push({ id, options, handler }); return subscription; },
     registerSkill: async ({ path }: { path: string }) => { skills.push(path); return subscription; },
-    on: (event: string, handler: () => void) => { handlers.set(event, handler); return subscription; },
+    ui: { notify: async (message: string) => { notices.push(message); } },
+    on: (event: string, handler: () => void) => {
+      assert.ok(!handlers.has(event), `duplicate handler for ${event}`);
+      handlers.set(event, handler);
+      return subscription;
+    },
     onDispose: (callback: () => void) => { disposers.push(callback); return subscription; },
     ...statusItems === undefined ? {} : {
       experimental: {
@@ -49,7 +56,7 @@ function fakeAmp(workspaceRoot: string | null, statusItems?: { text?: string; re
       },
     },
   };
-  return { amp, tools, commands, skills, events: () => [...handlers.keys()], fire: (event: string) => handlers.get(event)!(), dispose: () => { for (const callback of disposers) callback(); } };
+  return { amp, tools, commands, skills, notices, events: () => [...handlers.keys()], fire: (event: string) => handlers.get(event)!(), dispose: () => { for (const callback of disposers) callback(); } };
 }
 
 /** A project folder with a progress record of one plan at `step`. */
@@ -110,6 +117,30 @@ test("the status line shows the project's verification progress, follows its rec
   assert.equal(items[0]!.removed, true, "unloading the plugin removes its status item");
 });
 
+test("one session.start handler refreshes progress and shows the update notice", async t => {
+  // A checkout has version 0.0.0, so supply a notice as a release would.
+  const core = `export * from ${JSON.stringify(import.meta.resolve("@githubnext/pdd-kit-core"))}; export const updateNotice = () => "Update available";`;
+  const hooks = registerHooks({
+    resolve(specifier, context, next) {
+      if (specifier === "@githubnext/pdd-kit-core") return { url: `data:text/javascript,${encodeURIComponent(core)}`, shortCircuit: true };
+      return next(specifier, context);
+    },
+  });
+  t.after(() => hooks.deregister());
+  const { default: plugin } = await import(new URL("../.plugin-root/index.ts?release", import.meta.url).href);
+  const now = Date.parse("2026-12-11T10:00:04.999Z");
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now });
+  const items: { text?: string; removed: boolean }[] = [];
+  const host = fakeAmp(projectAt("progress-session", "ship.done").folder, items);
+  t.after(host.dispose);
+  await plugin(host.amp);
+  assert.equal(items[0]!.removed, false);
+  t.mock.timers.setTime(now + 1); // The item is due to disappear, but its timer hasn't fired.
+  host.fire("session.start");
+  assert.deepEqual(host.notices, ["Update available"]);
+  await eventually(() => items[0]!.removed, { signal: t.signal });
+});
+
 test("Amp releases the completed item while idle and creates a fresh item for the next run", async t => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.parse("2026-12-11T10:00:04.999Z") });
   const project = projectAt("progress-finished", "ship.done");
@@ -141,11 +172,11 @@ test("a project with no progress record shows no status item until a record appe
   assert.equal(items[0]!.text, "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing and checking the contracts · Next: reviewers check them", "the record's watch draws it with no event from Amp");
 });
 
-test("an Amp without the experimental status items still loads the plugin and listens for nothing", async () => {
+test("an Amp without the experimental status items still loads the plugin and listens only for a session start, for the update notice", async () => {
   const host = fakeAmp(projectAt("progress-no-api", "plan.spec").folder);
   await pddKit(host.amp as never);
   assert.equal(host.tools.length, 1);
-  assert.deepEqual(host.events(), []);
+  assert.deepEqual(host.events(), ["session.start"]);
 });
 
 /** Runs the palette's pdd-status command as Amp would, and returns each dialog it showed. */

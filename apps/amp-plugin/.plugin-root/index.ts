@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { PluginAPI, StatusItem } from "@ampcode/plugin";
-import { astGrepTool, progressDisplay, progressView, runAstGrep, type AstGrepParams } from "@githubnext/pdd-kit-core";
+import { astGrepTool, progressDisplay, progressView, runAstGrep, updateNotice, type AstGrepParams } from "@githubnext/pdd-kit-core";
 
 export const description = "PDD Kit: plan a spec with you, prove your code against it, and search code by its syntax tree with ast_grep.";
 
@@ -23,13 +23,12 @@ export function bundledSkills(): string[] {
  * has a progress record, redrawn when a session starts, after each tool and turn, and whenever the record changes.
  * Status items are an experimental Amp API, so an Amp without it shows nothing.
  */
-async function showProgress(amp: PluginAPI, cwd: string): Promise<void> {
+async function showProgress(amp: PluginAPI, cwd: string): Promise<(() => void) | undefined> {
   const experimental = amp.experimental;
   if (experimental === undefined) return;
   let item: StatusItem | undefined;
   const display = progressDisplay();
   const refresh = () => void display.refresh();
-  amp.on("session.start", refresh);
   amp.on("tool.result", refresh);
   amp.on("agent.end", refresh);
   amp.onDispose(() => display.stop());
@@ -44,6 +43,7 @@ async function showProgress(amp: PluginAPI, cwd: string): Promise<void> {
       }
     },
   });
+  return refresh;
 }
 
 /**
@@ -87,5 +87,10 @@ export default async function pddKit(amp: PluginAPI): Promise<void> {
   amp.registerCommand("pdd-status", { title: "pdd-status", category: "PDD Kit", description: "Where verification stands in this project" }, async ctx => {
     await ctx.ui.confirm({ title: "PDD Kit", message: await statusMessage(cwd), confirmButtonText: "Close" });
   });
-  await showProgress(amp, cwd);
+  const refresh = await showProgress(amp, cwd);
+  amp.on("session.start", () => {
+    refresh?.();
+    const notice = updateNotice({ inProcess: true });
+    if (notice !== undefined) amp.ui.notify(notice).catch(() => {});
+  });
 }

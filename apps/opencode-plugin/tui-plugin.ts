@@ -1,4 +1,4 @@
-import { coreReaders, findChatPlace, panelChecklist, planDecisions, previewFound, previewOf, previewSpans, progressDisplay, progressRoot, progressViewAt, readerContext, type Decision, type Openable, type Preview, type ProgressView } from "@githubnext/pdd-kit-core";
+import { coreReaders, findChatPlace, panelChecklist, planDecisions, previewFound, previewOf, previewSpans, progressDisplay, progressRoot, progressViewAt, readerContext, updateNotice, type Decision, type Openable, type Preview, type ProgressView } from "@githubnext/pdd-kit-core";
 
 /** The terminal OpenCode draws in, as its renderer reports it: how many columns it has, and when that changes. */
 interface Terminal {
@@ -24,6 +24,7 @@ interface OpenCode1TuiApi {
     dialog: { replace(render: () => unknown, onClose?: () => void): void };
     DialogSelect(props: { title: string; options: { title: string; value: string; description?: string; category?: string }[]; onSelect?(option: { value: string }): void; skipFilter?: boolean }): unknown;
     DialogAlert(props: { title: string; message: string; onConfirm?(): void }): unknown;
+    toast?(input: { variant?: "info"; message: string }): void;
   };
 }
 
@@ -149,6 +150,8 @@ interface OpenCode2TuiContext {
       confirm(options: { title: string; message: string; label: { confirm: string; cancel: string } }): Promise<boolean | undefined>;
       select<Value>(options: { title: string; options: { title: string; value: Value; footer: string; category: string }[] }): Promise<Value | undefined>;
     };
+    /** A short message in a corner, as OpenCode 2's plugin docs show it. */
+    toast?: { show(options: { variant?: "info"; message: string }): void };
   };
 }
 
@@ -318,6 +321,10 @@ export function pddKitTui(lineView: (colours: () => LineColours) => LineView) {
       api.slots.register({ slots: { session_prompt_right: session.draw, home_bottom: home.drawRow } });
       const unregister = registerStatusDialog(api);
       if (unregister !== undefined) api.lifecycle.onDispose(unregister);
+      // Asked only where it can be shown: a notice given out is shown nowhere else that day.
+      const ui = api.ui;
+      const notice = ui?.toast && updateNotice({ inProcess: true });
+      if (notice) ui?.toast?.({ variant: "info", message: notice });
     },
     setup: (ctx: OpenCode2TuiContext): (() => void) => {
       const colours = () => ({ muted: ctx.theme.text.muted, attention: ctx.theme.text.feedback.warning.base, stopped: ctx.theme.text.feedback.error.base });
@@ -329,6 +336,9 @@ export function pddKitTui(lineView: (colours: () => LineColours) => LineView) {
         ctx.ui.slot({ append: "home.footer.status", render: home.draw }),
       ];
       const unregister = registerStatusCommand(ctx);
+      const toast = ctx.ui.toast;
+      const notice = toast && updateNotice({ inProcess: true });
+      if (notice) toast.show({ variant: "info", message: notice });
       return () => {
         for (const dispose of claims) dispose();
         stop();

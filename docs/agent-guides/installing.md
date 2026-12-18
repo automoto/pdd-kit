@@ -32,6 +32,10 @@ An install writes `.pdd-kit-tool.json` when it finishes in a folder it made, or 
 ## What an update and uninstall do
 
 - **An update** moves the new copy into place from a new folder next to the installed one. From the old copy it removes only recorded files that still hold what the installer put there. Anything else stays in `~/.pdd-kit/app.old-…/app`, and the installer names it.
+- **`pdd-kit update`** (`packages/core/src/update.ts`) stops before lookup for a source checkout (version `0.0.0` or no `.pdd-kit-installer`) or with `PDD_KIT_OFFLINE=1`. Run the installed copy's installer only for a newer stable release. Pass the exact tag, including a legacy `v`, with `--version` (`-Version` on Windows). The installer checks SHA-256 and, when possible, build provenance. It warns when it can't check provenance and stops if a check fails.
+  - Run `install.sh` on bash's stdin or `install.ps1` as a PowerShell script block. Run as a file in the installed copy, either would treat it as a checkout. Pass the path, tag and agent list to PowerShell through the environment, never as command text.
+  - `pdd-kit setup --agents` records the selected IDs in `agents` in `~/.pdd-kit/setup.json`. Pass them back with `--agents` (`-Agents` on Windows). Setup without `--agents` removes that field but writes the record, even if it's just `{}`. Only a missing record means skip setup (`--minimal` or `-Minimal`). An unreadable or malformed record or an unknown agent stops the update before installation.
+  - Both installers replace the app before writing the command and running setup. A nonzero exit doesn't tell you which version is installed. Advise `pdd-kit --version` and, if setup failed, `pdd-kit setup` with the original selection.
 - **A copy an earlier installer cloned and built** carries the clone's mark, `.git/pdd-kit-installer`, or the record. The installers still own it, and an update replaces it with a release. They no longer build from source: on a machine no release is built for, they stop and point at `CONTRIBUTING.md`.
 - **`pdd-kit uninstall`** removes each agent's integration, the command, its `PATH` entry, and the installer's copy as an update removes the old one.
   - `--purge` also removes setup's record, and each marked folder in `~/.pdd-kit/tools`, whole, with anything a person put inside it.
@@ -66,6 +70,7 @@ These test files cover the installers, setup and uninstall:
 | --- | --- |
 | `tests/install.test.ts` | `install.sh` with fake releases, `gh`, `npm` and `git`: the record, updates, links, staging folders |
 | `tests/install-windows.test.ts` | `install.ps1` and `install.cmd`, on Windows CI only |
+| `packages/core/test/update.test.ts` | When `pdd-kit update` runs the installer, the arguments on both platforms, and what to do after failure |
 | `packages/setup/test/uninstall.test.ts` | What `pdd-kit uninstall` removes, keeps and names, with and without `--purge`, and changes while it asks |
 | `packages/setup/test/setup-windows.test.ts` | Setup and uninstall on Windows CI: `.cmd` agents, Amp's junction, the `PATH` entry |
 | `packages/core/test/backends-install.test.ts` | The toolchain mark |

@@ -7,9 +7,10 @@
 export type RoutedRequest =
   | { command: "tool"; args: string[] }
   | { command: "mcp" }
+  | { command: "update" }
   | { command: "setup"; args: string[] }
   | { command: "uninstall"; args: string[] }
-  | { command: "help"; topic: "mcp" | undefined }
+  | { command: "help"; topic: "mcp" | "update" | undefined }
   | { command: "version" }
   | { command: "usage-error"; problem: string };
 
@@ -20,10 +21,10 @@ export type LeadingRoute =
   | { command: "uninstall"; args: string[] }
   | { command: "parse" };
 
-/** Whether `word` names one of pdd-kit's commands: tool, mcp, setup, uninstall or help. */
+/** Whether `word` names one of pdd-kit's commands: tool, mcp, update, setup, uninstall or help. */
 export function isCommandWord(word: string): boolean {
-  //@ ensures \result <==> word === "tool" || word === "mcp" || word === "setup" || word === "uninstall" || word === "help"
-  return word === "tool" || word === "mcp" || word === "setup" || word === "uninstall" || word === "help";
+  //@ ensures \result <==> word === "tool" || word === "mcp" || word === "update" || word === "setup" || word === "uninstall" || word === "help"
+  return word === "tool" || word === "mcp" || word === "update" || word === "setup" || word === "uninstall" || word === "help";
 }
 
 /**
@@ -67,6 +68,10 @@ export function routeParsed(positionals: string[], help: boolean, version: boole
   //@ ensures !version && positionals.length === 1 && (positionals[0] === "help" || positionals[0] === "setup" || positionals[0] === "uninstall") ==> \result === { command: "help", topic: undefined }
   //@ ensures !version && positionals.length === 2 && (positionals[0] === "help" || positionals[0] === "setup" || positionals[0] === "uninstall") && positionals[1] === "tool" ==> \result === { command: "tool", args: ["--help"] }
   //@ ensures !version && positionals.length === 2 && (positionals[0] === "help" || positionals[0] === "setup" || positionals[0] === "uninstall") && positionals[1] === "mcp" ==> \result === { command: "help", topic: "mcp" }
+  //@ ensures !version && positionals.length > 0 && positionals[0] === "update" && help ==> \result === { command: "help", topic: "update" }
+  //@ ensures !version && positionals.length === 1 && positionals[0] === "update" && !help ==> \result === { command: "update" }
+  //@ ensures !version && positionals.length > 1 && positionals[0] === "update" && !help ==> \result === { command: "usage-error", problem: "pdd-kit update takes no arguments, not \"" + positionals.slice(1).join(" ") + "\"." }
+  //@ ensures !version && positionals.length === 2 && (positionals[0] === "help" || positionals[0] === "setup" || positionals[0] === "uninstall") && positionals[1] === "update" ==> \result === { command: "help", topic: "update" }
   //@ ensures !version && positionals.length === 2 && (positionals[0] === "help" || positionals[0] === "setup" || positionals[0] === "uninstall") && (positionals[1] === "help" || positionals[1] === "setup" || positionals[1] === "uninstall") ==> \result === { command: "help", topic: undefined }
   //@ ensures !version && positionals.length > 2 && (positionals[0] === "help" || positionals[0] === "setup" || positionals[0] === "uninstall") ==> \result === { command: "usage-error", problem: "pdd-kit help takes one command, not \"" + positionals.slice(1).join(" ") + "\"." }
   if (positionals.length > 0 && !isCommandWord(positionals[0]!)) return { command: "usage-error", problem: `pdd-kit has no command "${positionals[0]}".` };
@@ -87,8 +92,14 @@ export function routeParsed(positionals: string[], help: boolean, version: boole
     if (positionals.length === 1) return { command: "mcp" };
     return { command: "usage-error", problem: `pdd-kit mcp takes no arguments, not "${positionals.slice(1).join(" ")}".` };
   }
+  if (positionals[0] === "update") {
+    if (help) return { command: "help", topic: "update" };
+    if (positionals.length === 1) return { command: "update" };
+    return { command: "usage-error", problem: `pdd-kit update takes no arguments, not "${positionals.slice(1).join(" ")}".` };
+  }
   if (positionals.length > 2 || (positionals.length === 2 && !isCommandWord(positionals[1]!))) return { command: "usage-error", problem: `pdd-kit help takes one command, not "${positionals.slice(1).join(" ")}".` };
   if (positionals.length === 2 && positionals[1] === "tool") return { command: "tool", args: ["--help"] };
   if (positionals.length === 2 && positionals[1] === "mcp") return { command: "help", topic: "mcp" };
+  if (positionals.length === 2 && positionals[1] === "update") return { command: "help", topic: "update" };
   return { command: "help", topic: undefined };
 }

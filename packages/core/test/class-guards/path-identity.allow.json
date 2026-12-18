@@ -22,6 +22,13 @@
   },
   {
     "rule": "PI-1",
+    "file": "apps/codex/.plugin-root/scripts/pdd-kit.mjs",
+    "symbol": "installedPddKit",
+    "count": 1,
+    "reason": "A standalone script that node runs as plain JavaScript, so it can't import the TypeScript door; it keeps its own path handling."
+  },
+  {
+    "rule": "PI-1",
     "file": "apps/gemini/.plugin-root/scripts/pdd-kit.mjs",
     "symbol": "installedPddKit",
     "count": 1,

@@ -10,6 +10,11 @@ import { printedPath, printedTail } from "./printed-path.ts";
 
 /** What `pdd-kit setup` remembers between runs, so it changes or removes only what it made. */
 export interface SetupState {
+  /**
+   * The agents the person named with --agents in setup's last run, by id, so pdd-kit update sets up only these again;
+   * absent after a run without --agents, which sets up every agent it finds.
+   */
+  agents?: string[];
   /** A fingerprint of every file of the Kiro CLI power setup installed: Kiro CLI keeps no record of a power's source. */
   kiroPower?: string;
   /**

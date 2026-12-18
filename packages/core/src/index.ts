@@ -11,3 +11,4 @@ export type { Openable, StepEntry } from "./progress/render.ts";
 export { progressBar, progressGroups, progressPercent, progressStrip, progressTitle, type Mark, type ProgressGroup, type ProgressItem } from "./progress/render.ts";
 export { progressChecklist, progressLine } from "./progress/render.ts";
 export { readProgress, progressRoot, type ProgressRecord } from "./progress/progress-record.ts";
+export { updateNotice, type UpdateNoticeOptions } from "./update-check.ts";

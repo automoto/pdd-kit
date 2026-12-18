@@ -1,24 +1,26 @@
-import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
 import { formatEntries, formatToolHelp, type ToolHelp } from "./backends/tool-help.ts";
 import { routeLeadingWords, routeParsed } from "./cli-route.ts";
+import { runUpdate, updateHelp } from "./update.ts";
+import { pddKitVersion } from "./update-check.ts";
 
-/** This pdd-kit's version, from its package.json. */
-export const pddKitVersion = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
+export { pddKitVersion };
 
 /**
- * pdd-kit's commands: `tool` runs the proof backends' tools, `mcp` serves ast_grep to an agent, `setup` and
- * `uninstall` add PDD Kit to the agents on this machine and take it out again, `help` prints help.
+ * pdd-kit's commands: `tool` runs the proof backends' tools, `mcp` serves ast_grep to an agent, `update` installs the
+ * latest release, `setup` and `uninstall` add PDD Kit to the agents on this machine and take it out again, `help`
+ * prints help.
  */
-export const commands = ["tool", "mcp", "setup", "uninstall", "help"] as const;
+export const commands = ["tool", "mcp", "update", "setup", "uninstall", "help"] as const;
 export type Command = (typeof commands)[number];
 
 export type CliRequest =
   | { command: "tool"; args: string[] }
   | { command: "mcp" }
+  | { command: "update" }
   | { command: "setup" | "uninstall"; args: string[] }
-  | { command: "help"; topic?: "mcp" }
+  | { command: "help"; topic?: "mcp" | "update" }
   | { command: "version" }
   | { command: "usage-error"; problem: string };
 
@@ -30,6 +32,7 @@ export interface CliIo {
 const overviews: Record<Command, string> = {
   tool: "Runs a proof backend's tools, routes a unit to its backend, checks plans, and prints an agent shell's environment.",
   mcp: "Serves the ast_grep tool to a coding agent over the Model Context Protocol (MCP), on stdin and stdout.",
+  update: updateHelp.summary,
   setup: "Sets up PDD Kit for each coding agent on this machine, or updates it.",
   uninstall: "Removes PDD Kit from each coding agent and from this machine.",
   help: "Prints this help, or one command's help.",
@@ -61,9 +64,10 @@ export const mcpHelp: ToolHelp = {
   expectedOutput: "Nothing on the terminal: the agent lists ast_grep among its tools.",
 };
 
-/** What `pdd-kit --help` and `pdd-kit help` print, or `pdd-kit help mcp`. `pdd-kit help tool` is `pdd-kit tool --help` (parseCommandLine). */
-export function usage(topic?: "mcp"): string {
+/** What `pdd-kit --help` and `pdd-kit help` print, or `pdd-kit help mcp` or `update`. `pdd-kit help tool` is `pdd-kit tool --help` (parseCommandLine). */
+export function usage(topic?: "mcp" | "update"): string {
   if (topic === "mcp") return formatToolHelp(mcpHelp);
+  if (topic === "update") return formatToolHelp(updateHelp);
   return [
     "Runs PDD Kit's proof-backend tools, and serves its ast_grep tool to coding agents.",
     ["Usage:", "  pdd-kit <command> [args…]", "  pdd-kit help [<command>]"].join("\n"),
@@ -109,6 +113,8 @@ export function parseCommandLine(args: readonly string[]): CliRequest {
  */
 export async function runCli(request: Exclude<CliRequest, { command: "tool" | "mcp" | "setup" | "uninstall" }>, io: CliIo): Promise<number> {
   switch (request.command) {
+    case "update":
+      return runUpdate(io);
     case "usage-error":
       io.err(`${request.problem}\n${usageHint}\n`);
       return 2;

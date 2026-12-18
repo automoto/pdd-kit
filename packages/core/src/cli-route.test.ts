@@ -220,6 +220,34 @@ export function spotMcpOneWord(): RoutedRequest {
 }
 test("spotMcpOneWord", () => assert.deepEqual(spotMcpOneWord(), { command: "usage-error", problem: "pdd-kit mcp takes no arguments, not \"a\"." }));
 
+// pdd_spot: update alone updates PDD Kit.
+//@ ensures \result === { command: "update" }
+export function spotUpdateAlone(): RoutedRequest {
+  return routeParsed(["update"], false, false);
+}
+test("spotUpdateAlone", () => assert.deepEqual(spotUpdateAlone(), { command: "update" }));
+
+// pdd_spot: update --help is the update help.
+//@ ensures \result === { command: "help", topic: "update" }
+export function spotUpdateHelp(): RoutedRequest {
+  return routeParsed(["update"], true, false);
+}
+test("spotUpdateHelp", () => assert.deepEqual(spotUpdateHelp(), { command: "help", topic: "update" }));
+
+// pdd_spot: pdd-kit help update is the update help.
+//@ ensures \result === { command: "help", topic: "update" }
+export function spotHelpUpdate(): RoutedRequest {
+  return routeParsed(["help", "update"], false, false);
+}
+test("spotHelpUpdate", () => assert.deepEqual(spotHelpUpdate(), { command: "help", topic: "update" }));
+
+// pdd_spot: update with words after it is a usage error that quotes them.
+//@ ensures \result === { command: "usage-error", problem: "pdd-kit update takes no arguments, not \"now please\"." }
+export function spotUpdateWords(): RoutedRequest {
+  return routeParsed(["update", "now", "please"], false, false);
+}
+test("spotUpdateWords", () => assert.deepEqual(spotUpdateWords(), { command: "usage-error", problem: "pdd-kit update takes no arguments, not \"now please\"." }));
+
 // pdd_spot: help alone is the help.
 //@ ensures \result === { command: "help", topic: undefined }
 export function spotHelpAlone(): RoutedRequest {

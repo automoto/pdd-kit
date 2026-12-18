@@ -216,6 +216,34 @@ prove_correct spotMcpOneWord by
   simp [isCommandWord_spec] at h
   exact h
 
+prove_correct spotUpdateAlone by
+  velvet_vcgen [spotUpdateAlone]
+  simp only [Pure.spotUpdateAlone]
+  have h := routeParsed_spec #["update"] false false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotUpdateHelp by
+  velvet_vcgen [spotUpdateHelp]
+  simp only [Pure.spotUpdateHelp]
+  have h := routeParsed_spec #["update"] true false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotHelpUpdate by
+  velvet_vcgen [spotHelpUpdate]
+  simp only [Pure.spotHelpUpdate]
+  have h := routeParsed_spec #["help", "update"] false false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotUpdateWords by
+  velvet_vcgen [spotUpdateWords]
+  simp only [Pure.spotUpdateWords]
+  have h := routeParsed_spec #["update", "now", "please"] false false
+  simp [isCommandWord_spec] at h
+  exact h
+
 prove_correct spotHelpAlone by
   velvet_vcgen [spotHelpAlone]
   simp only [Pure.spotHelpAlone]

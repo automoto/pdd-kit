@@ -178,6 +178,8 @@ export async function runSetup(args: readonly string[], io: SetupIo, env: NodeJS
       if (compact) io.err(`${agent.label} setup failed: ${outcome.why}\n`);
     }
   }
+  if (request.selected !== undefined) state.agents = request.selected.map(agent => agent.id);
+  else delete state.agents;
   writeState(machine, state);
   if (!compact) {
     io.out(`\n${table(rows)}\n`);

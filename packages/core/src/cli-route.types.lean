@@ -6,6 +6,7 @@ import LemmaScript
 inductive RoutedRequest where
   | tool (args : Array String) : RoutedRequest
   | mcp : RoutedRequest
+  | update : RoutedRequest
   | setup (args : Array String) : RoutedRequest
   | uninstall (args : Array String) : RoutedRequest
   | help (topic : Option String) : RoutedRequest
@@ -23,7 +24,7 @@ deriving Repr, Inhabited
 namespace Pure
 
 def isCommandWord (word : String) : Bool :=
-  word = "tool" ∨ word = "mcp" ∨ word = "setup" ∨ word = "uninstall" ∨ word = "help"
+  word = "tool" ∨ word = "mcp" ∨ word = "update" ∨ word = "setup" ∨ word = "uninstall" ∨ word = "help"
 
 def routeLeadingWords (args : Array String) : LeadingRoute :=
   if args.size > 0 ∧ args[0]! = "tool" then
@@ -74,15 +75,27 @@ def routeParsed (positionals : Array String) (help : Bool) (version : Bool) : Ro
               else
                 RoutedRequest.«usage-error» ("pdd-kit mcp takes no arguments, not \"" ++ (String.intercalate " " (positionals.extract 1 positionals.size).toList) ++ "\".")
           else
-            if positionals.size > 2 ∨ positionals.size = 2 ∧ ¬(isCommandWord positionals[1]!) then
-              RoutedRequest.«usage-error» ("pdd-kit help takes one command, not \"" ++ (String.intercalate " " (positionals.extract 1 positionals.size).toList) ++ "\".")
-            else
-              if positionals.size = 2 ∧ positionals[1]! = "tool" then
-                RoutedRequest.tool #["--help"]
+            if positionals[0]! = "update" then
+              if help then
+                RoutedRequest.help (some "update")
               else
-                if positionals.size = 2 ∧ positionals[1]! = "mcp" then
-                  RoutedRequest.help (some "mcp")
+                if positionals.size = 1 then
+                  RoutedRequest.update
                 else
-                  RoutedRequest.help none
+                  RoutedRequest.«usage-error» ("pdd-kit update takes no arguments, not \"" ++ (String.intercalate " " (positionals.extract 1 positionals.size).toList) ++ "\".")
+            else
+              if positionals.size > 2 ∨ positionals.size = 2 ∧ ¬(isCommandWord positionals[1]!) then
+                RoutedRequest.«usage-error» ("pdd-kit help takes one command, not \"" ++ (String.intercalate " " (positionals.extract 1 positionals.size).toList) ++ "\".")
+              else
+                if positionals.size = 2 ∧ positionals[1]! = "tool" then
+                  RoutedRequest.tool #["--help"]
+                else
+                  if positionals.size = 2 ∧ positionals[1]! = "mcp" then
+                    RoutedRequest.help (some "mcp")
+                  else
+                    if positionals.size = 2 ∧ positionals[1]! = "update" then
+                      RoutedRequest.help (some "update")
+                    else
+                      RoutedRequest.help none
 
 end Pure

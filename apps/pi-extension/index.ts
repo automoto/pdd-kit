@@ -4,7 +4,7 @@ import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Key, matchesKey, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { astGrepSummary, astGrepTool, progressDisplay, progressPanel, pldbServer, runAstGrep, sessionEnvironment, type AstGrepToolDetails, type PanelKey } from "@githubnext/pdd-kit-core";
+import { astGrepSummary, astGrepTool, progressDisplay, progressPanel, pldbServer, runAstGrep, sessionEnvironment, updateNotice, type AstGrepToolDetails, type PanelKey } from "@githubnext/pdd-kit-core";
 
 /**
  * The theme colour of each tone in the /pdd-status panel: green for done, the accent for the step under way, red for a
@@ -76,6 +76,8 @@ export default function pddKit(pi: ExtensionAPI): void {
     prependPath(environment.pathPrepend);
     Object.assign(process.env, environment.env);
     if (ctx.hasUI) await progress.start(ctx.cwd, { setStatus: (key, text) => ctx.ui.setStatus(key, text), ...ctx.ui.theme === undefined ? {} : { paint: themePaint(ctx.ui.theme) } });
+    const notice = ctx.hasUI ? updateNotice({ inProcess: true }) : undefined;
+    if (notice !== undefined) ctx.ui.notify(notice, "info");
   });
 
   pi.registerCommand("pdd-status", {

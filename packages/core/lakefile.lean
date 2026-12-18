@@ -525,6 +525,10 @@ lean_lib UnzipRules where
   srcDir := "src/backends"
   roots := #[`«unzip-rules.types», `«unzip-rules.def», `«unzip-rules.proof», `«unzip-rules.test.types», `«unzip-rules.test.def», `«unzip-rules.test.proof»]
 
+lean_lib UpdateRules where
+  srcDir := "src"
+  roots := #[`«update-rules.types», `«update-rules.def», `«update-rules.proof», `«update-rules.test.types», `«update-rules.test.def», `«update-rules.test.proof»]
+
 -- src/backends/verifier-access-rules.ts and its tests
 lean_lib VerifierAccessRules where
   srcDir := "src/backends"

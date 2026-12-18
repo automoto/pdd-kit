@@ -233,11 +233,39 @@ To see what setup would change, run `pdd-kit setup --dry-run`.
 
 ## Update
 
-To update to the latest stable release, [run the installer](#run-the-installer) from `main` without a version or prerelease option. Don't reuse a command from an older release's notes: it requests that exact version.
+To update to the latest stable release, run:
+
+```bash
+pdd-kit update
+```
+
+`pdd-kit update` asks GitHub for the latest stable release. If your version is as new or newer, it says so and changes nothing. It never installs a prerelease or downgrades your copy. If GitHub requires a sign-in, run `gh auth login` first. `PDD_KIT_OFFLINE=1` stops the command before it contacts GitHub. `PDD_KIT_NO_UPDATE_CHECK=1` doesn't block a manual update.
+
+For a newer release, the installer that came with your copy checks the download's SHA-256 and, when possible, its [build provenance](../reference/verifying-your-install.md#check-a-release-download). If it can't check provenance, it warns you. A failed check stops the update.
+
+The update leaves your projects and their progress records alone. After replacing your copy, the installer repeats your last setup and tells you which agents to restart or reload:
+
+- If you last ran `pdd-kit setup --agents claude,codex`, for example, it sets up only Claude Code and Codex.
+- If you ran setup without `--agents`, it sets up every supported agent it finds.
+- If there's no `~/.pdd-kit/setup.json`, as after a fresh `--minimal` install, it skips setup. If the record is unreadable or invalid, the update stops before installation.
+
+If the installer stops, run `pdd-kit --version` to see which version is installed. The new version may already be in place. If setup failed, fix the error and run `pdd-kit setup` again with the same agent selection. Running `pdd-kit update` again won't repeat setup if you're already up to date.
+
+You can also [run the installer](#run-the-installer) from `main` without a version or prerelease option. Don't reuse a command from an older release's notes: it requests that exact version.
 
 The installer removes only the files that it installed earlier. A file that you added or changed stays in `~/.pdd-kit/app.old-…/app`. The installer prints the folder name.
 
-If you installed from a checkout, do these steps:
+### Update notices
+
+PDD Kit checks for a release in the background at most once every 24 hours. Your agents share the result. They show a notice for the same release at most once in that time. A notice never installs anything.
+
+> PDD Kit 0.0.9 is available (installed: 0.0.8). Run `pdd-kit update` to update.
+
+To turn off notices and background checks, set `PDD_KIT_NO_UPDATE_CHECK=1`. In Codex, review the session hook in `/hooks` after each update. Kiro CLI doesn't show notices because its hooks can't display text to you.
+
+### Source checkouts
+
+If you installed from a checkout, `pdd-kit update` doesn't replace it. Do these steps:
 
 1. In the checkout, run `git pull`.
 1. Run the installer from the checkout again. It installs changed dependencies and runs setup.

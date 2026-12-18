@@ -175,7 +175,7 @@ On Windows, run in PowerShell:
 & ([scriptblock]::Create((gh api repos/githubnext/pdd-kit/contents/scripts/install.ps1 -H "Accept: application/vnd.github.raw" | Out-String)))
 ```
 
-- **Update:** run the [installer](#install) again without a version. In a checkout, run `git pull`, then run the installer from the checkout.
+- **Update:** run `pdd-kit update`. If your version doesn't have that command, rerun the [installer](#install) without a version. See [update notices and source checkouts](docs/getting-started/installation.md#update).
 - **Uninstall:** run `pdd-kit uninstall`. It lists what it removes and keeps, asks you to type `yes`, and keeps your plans.
 - **Full guide:** see [Install PDD Kit](docs/getting-started/installation.md), [Verify your install](docs/reference/verifying-your-install.md) and [Troubleshooting](docs/getting-started/troubleshooting.md).
 

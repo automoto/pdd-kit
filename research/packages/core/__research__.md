@@ -13,4 +13,6 @@ The core routes commands, runs proof tools and provides search and progress APIs
 - [progress](progress/__research__.md)
 - [session](session/__research__.md)
 - [tools](tools/__research__.md)
+- [update](update/__research__.md)
+- [update-check](update-check/__research__.md)
 - [workflows](workflows/__research__.md)

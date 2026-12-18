@@ -166,6 +166,10 @@ test("--agents sets up only the agents it names, and says which of them it didn'
   assert.ok(w.calls().every(call => call.startsWith("claude ")));
   assert.match(out, /^Codex +not found: no codex in an absolute PATH folder$/m);
   assert.doesNotMatch(out, /^Gemini CLI/m);
+  const record = () => JSON.parse(readFileSync(join(w.home, ".pdd-kit", "setup.json"), "utf8")) as { agents?: string[] };
+  assert.deepEqual(record().agents, ["claude", "codex"], "pdd-kit update sets up these again");
+  assert.equal((await w.setup()).status, 0);
+  assert.equal(record().agents, undefined, "a run without --agents sets up every agent it finds");
 });
 
 test("rejects an agent it doesn't know", { skip }, async () => {

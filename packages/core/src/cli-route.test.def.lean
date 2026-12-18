@@ -161,6 +161,26 @@ method spotMcpOneWord  returns (res : RoutedRequest)
   do
     return Pure.spotMcpOneWord
 
+method spotUpdateAlone  returns (res : RoutedRequest)
+  ensures ensures_1: (res = RoutedRequest.update : Prop)
+  do
+    return Pure.spotUpdateAlone
+
+method spotUpdateHelp  returns (res : RoutedRequest)
+  ensures ensures_1: (res = RoutedRequest.help (some "update") : Prop)
+  do
+    return Pure.spotUpdateHelp
+
+method spotHelpUpdate  returns (res : RoutedRequest)
+  ensures ensures_1: (res = RoutedRequest.help (some "update") : Prop)
+  do
+    return Pure.spotHelpUpdate
+
+method spotUpdateWords  returns (res : RoutedRequest)
+  ensures ensures_1: (res = RoutedRequest.«usage-error» "pdd-kit update takes no arguments, not \"now please\"." : Prop)
+  do
+    return Pure.spotUpdateWords
+
 method spotHelpAlone  returns (res : RoutedRequest)
   ensures ensures_1: (res = RoutedRequest.help none : Prop)
   do

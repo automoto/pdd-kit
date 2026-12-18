@@ -29,14 +29,15 @@ export const progressStatusLineHelp: ToolHelp = {
 };
 
 export const progressHookHelp: ToolHelp = {
-  summary: "Prints the status line for a plugin's after-tool hook, only when it changed in that session.",
-  usage: "pdd-kit tool progress hook <gemini|copilot>",
+  summary: "Prints what a plugin's hook shows: an update notice, and the status line when it changed.",
+  usage: "pdd-kit tool progress hook <gemini|copilot|session-start>",
   details: [
-    "PDD Kit's Gemini CLI and Copilot CLI plugins run it after each tool, with the hook's JSON on stdin. The session is its session_id (or sessionId), and the project its cwd, else GEMINI_PROJECT_DIR or COPILOT_PROJECT_DIR, else the current folder.",
+    "PDD Kit's Gemini CLI and Copilot CLI plugins run it after each tool, with the hook's JSON on stdin. The session is its session_id (or sessionId), and the project its cwd, else GEMINI_PROJECT_DIR or COPILOT_PROJECT_DIR, else the current folder. The session-start hook of PDD Kit's Claude Code, Droid and Codex plugins runs it as session-start, for the update notice only.",
     "It prints the plain status line, with no colour and without the bar's cells, which a screen reader reads out one by one, only when the project has a progress record and the line differs from the last one shown to that session, which it keeps in .pdd-kit/state/shown/. Every line it prints stays in the session's history, so it prints a line only when it changed.",
-    "gemini: {\"systemMessage\":\"<line>\"}, else {}. copilot: one line {\"type\":\"progress\",\"message\":\"<line>\"}, else nothing.",
+    "Above it, at most once a day, it prints \"PDD Kit <new> is available (installed: <old>). Run `pdd-kit update` to update.\" when the last lookup found a newer stable release. It looks the latest release up in the background at most once a day, keeps it in ~/.pdd-kit/state/update-check.json, and never waits for it. PDD_KIT_NO_UPDATE_CHECK=1 or PDD_KIT_OFFLINE=1 turns the lookup and the notice off; a source checkout never shows it.",
+    "gemini: {\"systemMessage\":\"<lines>\"}, else {}. copilot: one line {\"type\":\"progress\",\"message\":\"<lines>\"}, else nothing. session-start: {\"systemMessage\":\"<notice>\"}, else nothing.",
   ],
-  arguments: [{ term: "<gemini|copilot>", description: "The agent whose hook runs it: Gemini CLI or Copilot CLI." }],
+  arguments: [{ term: "<gemini|copilot|session-start>", description: "The hook that runs it: Gemini CLI's or Copilot CLI's after each tool, or the session-start hook of Claude Code, Droid or Codex." }],
   options: [],
   exitCodes: agentExitCodes("even when the record can't be read or the line shown can't be kept"),
   example: "echo '{\"session_id\":\"6338fc5c\",\"cwd\":\"/work/shop\"}' | pdd-kit tool progress hook gemini",

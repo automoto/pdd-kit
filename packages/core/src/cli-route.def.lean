@@ -7,7 +7,7 @@ import «cli-route.spec»
 set_option velvet.semantics.termination "total"
 
 method isCommandWord (word : String) returns (res : Bool)
-  ensures ensures_1: (res ↔ word = "tool" ∨ word = "mcp" ∨ word = "setup" ∨ word = "uninstall" ∨ word = "help" : Prop)
+  ensures ensures_1: (res ↔ word = "tool" ∨ word = "mcp" ∨ word = "update" ∨ word = "setup" ∨ word = "uninstall" ∨ word = "help" : Prop)
   do
     return Pure.isCommandWord word
 
@@ -36,7 +36,11 @@ method routeParsed (positionals : Array String) (help : Bool) (version : Bool) r
   ensures ensures_12: (¬(version) → positionals.size = 1 → positionals[0]! = "help" ∨ positionals[0]! = "setup" ∨ positionals[0]! = "uninstall" → res = RoutedRequest.help none : Prop)
   ensures ensures_13: (¬(version) → positionals.size = 2 → positionals[0]! = "help" ∨ positionals[0]! = "setup" ∨ positionals[0]! = "uninstall" → positionals[1]! = "tool" → res = RoutedRequest.tool #["--help"] : Prop)
   ensures ensures_14: (¬(version) → positionals.size = 2 → positionals[0]! = "help" ∨ positionals[0]! = "setup" ∨ positionals[0]! = "uninstall" → positionals[1]! = "mcp" → res = RoutedRequest.help (some "mcp") : Prop)
-  ensures ensures_15: (¬(version) → positionals.size = 2 → positionals[0]! = "help" ∨ positionals[0]! = "setup" ∨ positionals[0]! = "uninstall" → positionals[1]! = "help" ∨ positionals[1]! = "setup" ∨ positionals[1]! = "uninstall" → res = RoutedRequest.help none : Prop)
-  ensures ensures_16: (¬(version) → positionals.size > 2 → positionals[0]! = "help" ∨ positionals[0]! = "setup" ∨ positionals[0]! = "uninstall" → res = RoutedRequest.«usage-error» ("pdd-kit help takes one command, not \"" ++ (String.intercalate " " (positionals.extract 1 positionals.size).toList) ++ "\".") : Prop)
+  ensures ensures_15: (¬(version) → positionals.size > 0 → positionals[0]! = "update" → help → res = RoutedRequest.help (some "update") : Prop)
+  ensures ensures_16: (¬(version) → positionals.size = 1 → positionals[0]! = "update" → ¬(help) → res = RoutedRequest.update : Prop)
+  ensures ensures_17: (¬(version) → positionals.size > 1 → positionals[0]! = "update" → ¬(help) → res = RoutedRequest.«usage-error» ("pdd-kit update takes no arguments, not \"" ++ (String.intercalate " " (positionals.extract 1 positionals.size).toList) ++ "\".") : Prop)
+  ensures ensures_18: (¬(version) → positionals.size = 2 → positionals[0]! = "help" ∨ positionals[0]! = "setup" ∨ positionals[0]! = "uninstall" → positionals[1]! = "update" → res = RoutedRequest.help (some "update") : Prop)
+  ensures ensures_19: (¬(version) → positionals.size = 2 → positionals[0]! = "help" ∨ positionals[0]! = "setup" ∨ positionals[0]! = "uninstall" → positionals[1]! = "help" ∨ positionals[1]! = "setup" ∨ positionals[1]! = "uninstall" → res = RoutedRequest.help none : Prop)
+  ensures ensures_20: (¬(version) → positionals.size > 2 → positionals[0]! = "help" ∨ positionals[0]! = "setup" ∨ positionals[0]! = "uninstall" → res = RoutedRequest.«usage-error» ("pdd-kit help takes one command, not \"" ++ (String.intercalate " " (positionals.extract 1 positionals.size).toList) ++ "\".") : Prop)
   do
     return Pure.routeParsed positionals help version

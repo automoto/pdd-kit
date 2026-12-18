@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 
 import { firstSet } from "../packages/core/src/agent-variable-rules.ts";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
-import { agentSkillsDir, agentVariablesModule, agentVariablesScript, coreSkillNames, coreSkillsDir, launcherDir, launcherScripts, mcpLauncher, mcpStartScripts, plugins, pluginsWithMcpLauncher, pluginsWithMcpStartScripts, pluginsWithProgressHook, pluginsWithSessionHook, pluginsWithSkillCopies, progressHookScripts, repoRoot, sessionHookScripts } from "../scripts/sync-skill-copies.ts";
+import { agentSkillsDir, agentVariablesModule, agentVariablesScript, coreSkillNames, coreSkillsDir, launcherDir, launcherScripts, mcpLauncher, mcpStartScripts, plugins, pluginsWithLauncher, pluginsWithMcpLauncher, pluginsWithMcpStartScripts, pluginsWithProgressHook, pluginsWithSessionHook, pluginsWithSkillCopies, progressHookScripts, repoRoot, sessionHookScripts } from "../scripts/sync-skill-copies.ts";
 import { sessionFolders } from "../packages/core/src/session-rules.ts";
 
 type Json = Record<string, any>;
@@ -136,7 +136,8 @@ test("the pdd-status skill ships only in the Copilot CLI, Codex and Kiro CLI plu
 });
 
 const scriptCopies = [
-  ...launcherScripts.flatMap((script) => pluginsWithMcpLauncher.map((plugin) => [plugin, script] as const)),
+  ...launcherScripts.flatMap((script) => pluginsWithLauncher.map((plugin) => [plugin, script] as const)),
+  ...pluginsWithMcpLauncher.map((plugin) => [plugin, basename(mcpLauncher)] as const),
   ...mcpStartScripts.flatMap((script) => pluginsWithMcpStartScripts.map((plugin) => [plugin, script] as const)),
   ...sessionHookScripts.flatMap((script) => pluginsWithSessionHook.map((plugin) => [plugin, script] as const)),
   ...progressHookScripts.flatMap((script) => pluginsWithProgressHook.map((plugin) => [plugin, script] as const)),
@@ -345,13 +346,13 @@ test("the MCP start script runs the launcher with the Node in the first absolute
   assert.deepEqual([entry, node, realpathSync(cwd!), rest], ["pdd-kit-mcp.mjs", nodeInOddFolder(), project, []]);
 });
 
-test("the session hook's start script runs session-env.mjs the same way on macOS and Linux, and runs nothing on Windows", () => {
+test("the session hook's start script runs session-env.mjs with Node from the first absolute PATH folder that has it", () => {
   const record = join(scratch("record"), "record.txt");
   const project = plantedProject(record);
   const result = runStartScript(copyStartScript("session-env", "session-env.mjs", record), pathWithNode(), project);
   assert.equal(result.status, 0, result.stderr);
   const ran = runs(record).map(([entry, node, cwd]) => [entry, node, realpathSync(cwd!)]);
-  assert.deepEqual(ran, posix ? [["session-env.mjs", nodeInOddFolder(), project]] : []);
+  assert.deepEqual(ran, [["session-env.mjs", nodeInOddFolder(), project]]);
 });
 
 test("without Node in an absolute PATH folder, the MCP start script says how to install it and the hook's start script exits quietly", () => {
@@ -481,6 +482,64 @@ test("Copilot CLI's progress hook command, run in PowerShell as Copilot runs it 
   assert.deepEqual([result.status, result.stdout.trim(), result.stderr], [0, hookLine("copilot", project, hookInput).trim(), ""]);
 });
 
+const sessionInstall = () => {
+  const home = scratch("install");
+  const bin = join(home, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, posix ? "pdd-kit" : "pdd-kit.cmd"), "");
+  writeFileSync(join(bin, "pdd-kit.mjs"), `
+    const args = process.argv.slice(2).join(" ");
+    if (args === "tool env --shell sh") console.log("export FROM_PDD_KIT=1");
+    if (args === "tool progress hook session-start") console.log(JSON.stringify({ systemMessage: "Update available" }));
+  `);
+  const envFile = join(home, "env.sh");
+  writeFileSync(envFile, "export ORIGINAL=1\n");
+  return {
+    ...posix ? {} : withoutPath(),
+    PATH: [bin, dirname(process.execPath)].join(delimiter),
+    HOME: home,
+    PDD_KIT_TOOLS_HOME: join(home, "tools"),
+    CLAUDE_ENV_FILE: envFile,
+  };
+};
+
+test("Codex: the installed SessionStart hook prints the update notice without writing to an inherited CLAUDE_ENV_FILE", () => {
+  const dir = "apps/codex/.plugin-root";
+  const manifest = readJson(`${dir}/plugin.json`);
+  const hooks = readJson(`${dir}/${manifest.extensions["com.openai"].hooks}`).hooks.SessionStart;
+  assert.equal(hooks.length, 1);
+  assert.equal(hooks[0].hooks.length, 1);
+  const [hook] = hooks[0].hooks;
+  assert.equal(hook.type, "command");
+  const root = pluginCopy(dir);
+  assert.deepEqual(filesUnder(join(root, "scripts")), ["agent-variables.mjs", "pdd-kit.mjs", "progress-hook", "progress-hook.cmd", "progress-hook.mjs"]);
+  const env = { ...sessionInstall(), PLUGIN_ROOT: root };
+  const shell = posix ? "/bin/sh" : join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const result = spawnSync(shell, posix ? ["-c", hook.command] : ["-NoProfile", "-Command", hook.commandWindows], {
+    cwd: scratch("project"),
+    input: "{}",
+    encoding: "utf8",
+    env,
+    timeout: 30_000,
+  });
+  assert.deepEqual([result.status, result.stdout.trim(), result.stderr], [0, '{"systemMessage":"Update available"}', ""]);
+  assert.equal(readFileSync(env.CLAUDE_ENV_FILE, "utf8"), "export ORIGINAL=1\n");
+});
+
+test("Droid: SessionStart prints the notice on both platforms but appends shell exports only on POSIX", () => {
+  const dir = pluginDir(".factory-plugin/marketplace.json");
+  const { command } = readJson(`${dir}/hooks/hooks.json`).hooks.SessionStart[0].hooks[0];
+  const env = { ...sessionInstall(), DROID_PLUGIN_ROOT: pluginCopy(dir) };
+  // Without Bash, Droid 1.33.0 rewrites the plugin variable for cmd.exe and wraps a quoted command.
+  const shell = posix ? "/bin/sh" : process.env.ComSpec ?? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe");
+  const args = posix ? ["-c", command] : ["/d", "/s", "/c", `"${command.replace("${DROID_PLUGIN_ROOT}", "%DROID_PLUGIN_ROOT%")}"`];
+  const result = spawnSync(shell, args, {
+    cwd: scratch("project"), input: "{}", encoding: "utf8", env, timeout: 30_000, windowsVerbatimArguments: !posix,
+  });
+  assert.deepEqual([result.status, result.stdout.trim(), result.stderr], [0, '{"systemMessage":"Update available"}', ""]);
+  assert.equal(readFileSync(env.CLAUDE_ENV_FILE, "utf8"), posix ? "export ORIGINAL=1\nexport FROM_PDD_KIT=1\n" : "export ORIGINAL=1\n");
+});
+
 const sessionEnv = join(repoRoot, launcherDir, "session-env.mjs");
 
 const writeEnvPrinter = (dir: string, output: string, status: number) => {
@@ -539,7 +598,7 @@ test("the session-start hook leaves the env file alone when pdd-kit is missing o
   assert.equal(readFileSync(envFile, "utf8"), "export FROM_ANOTHER_HOOK=1\n");
 });
 
-test("the session-start hook does nothing when the agent gives it no env file", () => {
+test("the session-start hook exits quietly without pdd-kit or an env file", () => {
   const project = scratch("project");
   const result = runSessionEnv({ PATH: scratch("empty") }, project);
   assert.equal(result.status, 0, result.stderr);

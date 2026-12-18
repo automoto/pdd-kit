@@ -1,0 +1,10 @@
+#!/bin/sh
+set -f
+script="${0%/*}/progress-hook.mjs"
+IFS=:
+for dir in $PATH; do
+  case $dir in
+    /*) if [ -f "$dir/node" ] && [ -x "$dir/node" ]; then exec "$dir/node" "$script" "$@"; fi ;;
+  esac
+done
+exit 0

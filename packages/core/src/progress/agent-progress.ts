@@ -1,6 +1,7 @@
 /**
  * PDD Kit's progress as the agents with no in-process status API draw it: the command an agent's statusLine setting
- * runs (Claude Code, Copilot CLI, Droid), and the after-tool hook of a plugin (Gemini CLI, Copilot CLI).
+ * runs (Claude Code, Copilot CLI, Droid), and a plugin's hook (Gemini CLI and Copilot CLI after each tool; Claude Code,
+ * Droid and Codex at session start, for the update notice).
  */
 import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
@@ -9,6 +10,7 @@ import { join, resolve } from "node:path";
 
 import { containedFolder, type ContainedWrites } from "../backends/contained-writes.ts";
 import { runProcess } from "../workflows/lib/processes.ts";
+import { updateNotice } from "../update-check.ts";
 import { emptyRecord, holdingProgressLock, progressFile, progressRoot, stateFolder, writeState } from "./progress-record.ts";
 import { openBelow } from "./project-files.ts";
 import { progressLine, terminalStyle } from "./render.ts";
@@ -18,8 +20,11 @@ import { progressViewAt, statusViewAt } from "./view.ts";
 export const statusLineAgents = ["claude", "copilot", "droid"] as const;
 export type StatusLineAgent = (typeof statusLineAgents)[number];
 
-/** The agents whose plugin runs `pdd-kit tool progress hook` after each tool. */
-export const hookAgents = ["gemini", "copilot"] as const;
+/**
+ * What a plugin's hook runs it for: Gemini CLI and Copilot CLI after each tool, and `session-start` for the session-start
+ * hook that Claude Code, Droid and Codex run, which shows only the update notice.
+ */
+export const hookAgents = ["gemini", "copilot", "session-start"] as const;
 export type HookAgent = (typeof hookAgents)[number];
 
 /** What an agent hands the command it runs: its JSON on stdin, the environment, and the folder the command runs in. */
@@ -29,6 +34,8 @@ export interface AgentCall {
   cwd: string;
   platform?: NodeJS.Platform;
   signal?: AbortSignal;
+  /** The update notice to show now, if any: updateNotice's unless a test names another. */
+  updateNotice?: () => string | undefined;
 }
 
 const inputLimit = 1024 * 1024;
@@ -196,18 +203,23 @@ async function changedLine(agent: HookAgent, session: string, folder: string): P
 }
 
 /**
- * What a plugin's after-tool hook prints: the plain status line without its bar (chatLine), in the JSON the agent
- * shows its user, only when it changed in that session. Gemini CLI gets `{"systemMessage":"<line>"}`, else `{}`; Copilot
- * CLI gets one line `{"type":"progress","message":"<line>"}`, else nothing. The session is the stdin's session_id
- * (sessionId for Copilot's own payload), and the project its cwd, else the folder the agent names in GEMINI_PROJECT_DIR
- * or COPILOT_PROJECT_DIR, else the one the hook runs in.
+ * What a plugin's hook prints. At session start (`session-start`, for Claude Code, Droid and Codex) only the update
+ * notice, as `{"systemMessage":"<notice>"}`, which those agents show the person, else nothing. After each tool, for
+ * Gemini CLI and Copilot CLI, the update notice and the plain status line without its bar (chatLine), the line only when
+ * it changed in that session: Gemini CLI as `{"systemMessage":"<lines>"}`, else `{}`; Copilot CLI as one line
+ * `{"type":"progress","message":"<lines>"}`, else nothing. The session is the stdin's session_id (sessionId for
+ * Copilot's own payload), and the project its cwd, else the folder the agent names in GEMINI_PROJECT_DIR or
+ * COPILOT_PROJECT_DIR, else the one the hook runs in.
  */
 export async function progressHook(agent: HookAgent, call: AgentCall): Promise<string> {
+  const notice = (call.updateNotice ?? (() => updateNotice({ env: call.env })))();
+  if (agent === "session-start") return notice === undefined ? "" : `${JSON.stringify({ systemMessage: notice })}\n`;
   const payload = payloadOf(call.input);
   const session = typeof payload.session_id === "string" ? payload.session_id : typeof payload.sessionId === "string" ? payload.sessionId : "";
   const projectDir = named(call.env[agent === "gemini" ? "GEMINI_PROJECT_DIR" : "COPILOT_PROJECT_DIR"]);
   const folder = resolve(call.cwd, named(payload.cwd) ?? projectDir ?? ".");
   const line = await changedLine(agent, session, folder).catch(() => undefined);
-  if (agent === "gemini") return `${JSON.stringify(line === undefined ? {} : { systemMessage: line })}\n`;
-  return line === undefined ? "" : `${JSON.stringify({ type: "progress", message: line })}\n`;
+  const message = [notice, line].filter(text => text !== undefined).join("\n");
+  if (agent === "gemini") return `${JSON.stringify(message === "" ? {} : { systemMessage: message })}\n`;
+  return message === "" ? "" : `${JSON.stringify({ type: "progress", message })}\n`;
 }

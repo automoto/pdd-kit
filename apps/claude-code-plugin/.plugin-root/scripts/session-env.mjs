@@ -28,3 +28,10 @@ if (envFile && !windows) {
     process.stderr.write(`PDD Kit couldn't set this session's environment: ${error.message}\n`);
   }
 }
+
+// The agent shows the person a hook's {"systemMessage": …}; pdd-kit prints one only when a newer PDD Kit is out.
+try {
+  const installed = installedPddKit();
+  const result = installed && runPddKit(installed, ["tool", "progress", "hook", "session-start"], { stdio: ["ignore", "pipe", "ignore"], encoding: "utf8", timeout: 8_000 });
+  if (result?.status === 0) process.stdout.write(result.stdout);
+} catch {}

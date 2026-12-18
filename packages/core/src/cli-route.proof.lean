@@ -10,4 +10,5 @@ prove_correct routeLeadingWords by
   velvet_vcgen [routeLeadingWords] with finish [Pure.routeLeadingWords]
 
 prove_correct routeParsed by
-  velvet_vcgen [routeParsed] with finish [Pure.routeParsed, Pure.isCommandWord, CliRoute.join_rest_of_size_two]
+  velvet_vcgen [routeParsed]
+  all_goals grind (splits := 16) [Pure.routeParsed, Pure.isCommandWord, CliRoute.join_rest_of_size_two]

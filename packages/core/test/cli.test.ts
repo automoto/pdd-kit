@@ -37,12 +37,12 @@ test("pdd-kit --version prints the package's version", () => {
   assert.equal(stdout, `pdd-kit ${version}\n`);
 });
 
-test("pdd-kit help lists its commands, tool, mcp, setup, uninstall and help, and no other", () => {
+test("pdd-kit help lists its commands, tool, mcp, update, setup, uninstall and help, and no other", () => {
   const { code, stdout } = run(process.execPath, [pddKit, "help"]);
   assert.equal(code, 0);
   assert.match(stdout, /^  help /m);
   const listed = stdout.slice(stdout.indexOf("Commands:\n"), stdout.indexOf("\n\nOptions:")).split("\n").slice(1).flatMap(line => /^  (\S+)/.exec(line)?.[1] ?? []);
-  assert.deepEqual(listed, ["tool", "mcp", "setup", "uninstall", "help"]);
+  assert.deepEqual(listed, ["tool", "mcp", "update", "setup", "uninstall", "help"]);
 });
 
 test("pdd-kit setup and pdd-kit uninstall run from the setup package, with their own options and help", () => {

@@ -10,6 +10,7 @@
   "keywords": ["formal-verification", "proof-driven-development", "verus", "lemmascript", "tla", "ast-grep"],
   "extensions": {
     "com.openai": {
+      "hooks": "./hooks/hooks.json",
       "interface": {
         "displayName": "PDD Kit",
         "shortDescription": "Prove your code against a spec you approve",
