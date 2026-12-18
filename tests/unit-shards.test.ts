@@ -32,7 +32,7 @@ const relativeTargets = (repository: Repository): Targets => file => [...reposit
   .filter(path => repository.files.includes(path));
 
 test("a unit shares a group with each unit it imports from, and theirs in turn, but not with one it reaches through another module or names", () => {
-  const groups = unitGroups(repository, units, relativeTargets(repository)).map(group => [...group].sort()).sort((left, right) => left[0]!.localeCompare(right[0]!));
+  const groups = unitGroups(units, relativeTargets(repository)).map(group => [...group].sort()).sort((left, right) => left[0]!.localeCompare(right[0]!));
   assert.deepEqual(groups, [
     ["packages/core/src/folder-rules.test.ts", "packages/core/src/folder-rules.ts", "packages/core/src/path-rules.test.ts", "packages/core/src/path-rules.ts"],
     ["packages/core/src/name-rules.ts"],
@@ -147,7 +147,7 @@ test("units group by their imports as the trust gate resolves them, with the pin
   const targets = gateTargets(ts!, repository, "/repository");
   assert.deepEqual(targets("packages/core/src/uses-lib.ts"), ["packages/lib/src/shared.ts", "packages/deep/src/sub.ts"], "a workspace package's name leads to each tracked file its package.json exports under that subpath, under any condition however nested");
 
-  const groups = unitGroups(repository, units, gateTargets(ts!, repository, "/repository")).map(group => [...group].sort()).sort((left, right) => left[0]!.localeCompare(right[0]!));
+  const groups = unitGroups(units, targets).map(group => [...group].sort()).sort((left, right) => left[0]!.localeCompare(right[0]!));
   assert.deepEqual(groups, [
     ["packages/core/src/folder-rules.ts", "packages/core/src/path-rules.ts"],
     ["packages/core/src/loose.ts"],
@@ -188,6 +188,30 @@ test("a change touches a unit through its own TypeScript or Lean files, or a mod
   assert.deepEqual(touched("packages/core/src/helper.ts"), ["packages/core/src/name-rules.ts", "packages/core/src/slug-rules.test.ts", "packages/core/src/slug-rules.ts"], "lsc reads what a unit imports, however deep: name-rules reaches it through plain.ts");
   assert.deepEqual(touched("README.md"), []);
   assert.match(touched("packages/core/src/stray.lean") as string, /src\/stray\.lean is a Lean file named after no unit/);
+});
+
+test("a runner plan resolves only the imports it follows, once per file and afresh for each plan", () => {
+  const tree: Record<string, string> = {
+    "src/a.ts": 'import { helper } from "./helper.ts";', "src/a.def.lean": "",
+    "src/b.ts": "export const b = 1;", "src/b.def.lean": "",
+    "src/helper.ts": 'import settings from "./settings.json";',
+    "src/settings.json": "{}",
+    "src/caller.ts": 'import { b } from "./b.ts";',
+    "src/unrelated.ts": "export const other = 1;",
+  };
+  const repository = { files: Object.keys(tree), read: (path: string) => tree[path]! };
+  const resolve = relativeTargets(repository);
+  const reads: string[] = [];
+  const targets = (path: string) => { reads.push(path); return resolve(path); };
+
+  runnerPlan(repository, 2, targets);
+  assert.deepEqual(reads.sort(), ["src/a.ts", "src/b.ts"]);
+
+  reads.length = 0;
+  const changed = ["src/settings.json", "src/caller.ts"].map(path => ({ path, deleted: false }));
+  const { parts } = runnerPlan(repository, 2, targets, changed);
+  assert.deepEqual(parts.flatMap(part => part.generated).sort(), ["src/a.def.lean", "src/b.def.lean"]);
+  assert.deepEqual(reads.sort(), ["src/a.ts", "src/b.ts", "src/caller.ts", "src/helper.ts"]);
 });
 
 test("a pull request's runners share only the groups its change touches, each chosen generated file on one runner; one that needs every unit proves them all", () => {

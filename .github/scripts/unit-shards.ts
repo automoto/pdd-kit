@@ -84,11 +84,18 @@ function typeImportSpecifiers(ts: Ts, file: string, text: string): string[] {
   return found;
 }
 
-/** Each tracked TypeScript or JavaScript file's import targets. */
-export function imports(repository: Repository, targets: Targets): Map<string, Set<string>> {
-  const edges = new Map<string, Set<string>>();
-  for (const path of repository.files) if (/\.(?:[cm]?ts|[cm]?js|tsx|jsx)$/.test(path)) edges.set(path, new Set(targets(path)));
-  return edges;
+/** Resolve imports on demand. Grouping and change detection share one plan's answers, never a later plan's. */
+function importsOf(tracked: ReadonlySet<string>, targets: Targets): Targets {
+  const edges = new Map<string, string[]>();
+  return file => {
+    if (!tracked.has(file) || !/\.(?:[cm]?ts|[cm]?js|tsx|jsx)$/.test(file)) return [];
+    let found = edges.get(file);
+    if (found === undefined) {
+      found = [...new Set(targets(file))];
+      edges.set(file, found);
+    }
+    return found;
+  };
 }
 
 /**
@@ -97,8 +104,7 @@ export function imports(repository: Repository, targets: Targets): Map<string, S
  * checks the file the import names, so a trust gate run over one group finds every proof the group's units import. A
  * unit that reaches another only through a module that isn't a unit, or by naming its file, imports no proof from it.
  */
-export function unitGroups(repository: Repository, units: readonly string[], targets: Targets): string[][] {
-  const edges = imports(repository, targets);
+export function unitGroups(units: readonly string[], targets: Targets): string[][] {
   const group = new Map(units.map(unit => [unit, unit]));
   const find = (unit: string): string => {
     const parent = group.get(unit)!;
@@ -108,7 +114,7 @@ export function unitGroups(repository: Repository, units: readonly string[], tar
     return root;
   };
   for (const unit of units) {
-    for (const imported of edges.get(unit) ?? []) if (group.has(imported)) group.set(find(imported), find(unit));
+    for (const imported of targets(unit)) if (group.has(imported)) group.set(find(imported), find(unit));
   }
   const groups = new Map<string, string[]>();
   for (const unit of units) groups.set(find(unit), [...(groups.get(find(unit)) ?? []), unit]);
@@ -216,14 +222,15 @@ export function runnerPlan(repository: Repository, total: number, targets: Targe
   const tracked = new Set(repository.files);
   const generated = repository.files.filter(file => file.endsWith(".def.lean"));
   const units = generated.map(file => unitOf(tracked, file));
-  let groups = unitGroups(repository, units, targets);
+  const resolveImports = importsOf(tracked, targets);
+  let groups = unitGroups(units, resolveImports);
   let why = "every unit";
   if (changed !== undefined) {
     const orphan = units.find(unit => unit.endsWith(".def.lean"));
     const everything = provesEverything(changed) ?? (orphan === undefined ? undefined : `${orphan} has no TypeScript file beside it, which the steps below check its source by, so the change can't be read against it`);
     if (everything !== undefined) why = `every unit: ${everything}`;
     else {
-      const touched = touchedUnits(repository, units, changed.map(change => change.path), targets);
+      const touched = touchedUnits(repository, units, changed.map(change => change.path), resolveImports);
       if (typeof touched === "string") why = `every unit: ${touched}`;
       else {
         groups = groups.filter(group => group.some(unit => touched.has(unit)));
@@ -291,7 +298,6 @@ export function provesEverything(changed: readonly Change[]): string | undefined
  * Lean modules. A string, why every unit is touched, when a changed Lean file is named after no unit.
  */
 export function touchedUnits(repository: Repository, units: readonly string[], changed: readonly string[], targets: Targets): Set<string> | string {
-  const edges = imports(repository, targets);
   // Each Lean file's unit is the one with the longest name it starts with, so `x.test.def.lean` is x.test's, not x's.
   const owner = new Map<string, { unit: string; stem: string }>();
   for (const unit of units) {
@@ -312,13 +318,13 @@ export function touchedUnits(repository: Repository, units: readonly string[], c
   for (const unit of units) {
     const reached = new Set([unit]);
     const next = [unit];
-    while (next.length > 0) for (const target of edges.get(next.pop()!) ?? []) if (!reached.has(target)) { reached.add(target); next.push(target); }
+    while (next.length > 0) for (const target of targets(next.pop()!)) if (!reached.has(target)) { reached.add(target); next.push(target); }
     if ([...reached].some(path => changedSet.has(path))) touched.add(unit);
   }
   // A changed file that imports a unit touches it: the trust gate checks that nothing outside the tests imports a test
   // file that holds a refuted SPOT, among everything else it reads of each unit.
   const unitSet = new Set(units);
-  for (const path of changed) for (const target of edges.get(path) ?? []) if (unitSet.has(target)) touched.add(target);
+  for (const path of changed) for (const target of targets(path)) if (unitSet.has(target)) touched.add(target);
   // A unit whose Lean files import a touched unit's Lean files, directly or through other Lean files, is touched too, and
   // so on, since its proofs build on them. Lean finds module `A.«b.c»` at A/b.c.lean under a library's source folder, so
   // an import leads to each tracked Lean file whose path ends so. Only files the units' own Lean files reach count.
