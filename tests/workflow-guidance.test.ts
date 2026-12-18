@@ -207,8 +207,11 @@ test("clarification compares the same case visually and confirmation links only 
   const voice = await skill("pdd-voice");
   assert.match(voice, /same concrete starting state and input for each option/i);
   assert.match(voice, /branch per variant[^.]*diagram/i);
+  assert.match(voice, /align [^.]*outcomes/i);
   const artifact = await skill("create-plan-artifact");
   const review = artifact.slice(artifact.indexOf("## Review the plan with the engineer"), artifact.indexOf("## Answer questions"));
+  assert.match(review, /one [^.]*question about [^.]*behavior/i);
+  assert.match(review, /keep [^.]*progress[^.]*proof approval out/i);
   assert.match(review, /walkthrough .*in the question itself.*before the choices/i);
   assert.match(review, /→[^>]*→.*Plan: `plans\/[^`]+\.md`/);
   assert.match(review, /group[^.]*`__plan__\.md`/);
@@ -244,14 +247,25 @@ test("an answered review with uncommitted source lines stays with the agent unti
   assert.match(handoff, /`plan\.write` [^.]*pin[^.]*links/i);
   assert.match(handoff, /`pdd-kit tool plan check plans\/<key>\.md`[^]*?`Status: ready to prove`[^]*?`pdd-kit tool progress record <key> plan\.ready`/);
   assert.match(handoff, /before [^.]*report[^.]*`waitingOn`/i);
-  const artifact = await skill("create-plan-artifact");
-  assert.match(artifact, /existing commit [^.]*lines/i);
-  assert.match(artifact, /permission [^.]*local commit/i);
-  assert.match(artifact, /unrelated changes/i);
   const prove = await skill("pdd-prove");
   assert.match(prove, /`plan\.ready`[^.]*`approved`[^.]*`prove\.implement`/);
   assert.match(prove, /refus[^.]*stop [^.]*sequence/i);
   assert.match(prove, /don't use `blocked` during planning/i);
+});
+
+test("only missing source links call for a scoped local commit without asking, not routine progress", async () => {
+  const artifact = await skill("create-plan-artifact");
+  assert.match(artifact, /existing commit [^.]*exact lines/i);
+  assert.match(artifact, /commit only [^.]*reviewed [^.]*locally [^.]*without asking/i);
+  assert.match(artifact, /draft[^.]*no commits[^.]*local links/i);
+  assert.match(artifact, /unrelated changes[^.]*staged/i);
+  assert.match(artifact, /never push without permission/i);
+  assert.match(artifact, /pin [^.]*links[^.]*rerun [^.]*check/i);
+  const manual = await skill("pdd-kit-manual");
+  assert.match(manual, /recording [^.]*progress [^.]*no commit/i);
+  for (const text of [manual, await skill("pdd-plan"), artifact]) {
+    assert.doesNotMatch(text, /permission for a local commit|ask [^.]*to commit/i);
+  }
 });
 
 test("plan and proof reviews follow the same model preference without counting versions as families", async () => {

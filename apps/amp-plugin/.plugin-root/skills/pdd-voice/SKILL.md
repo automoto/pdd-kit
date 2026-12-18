@@ -20,18 +20,18 @@ the reader most needs. Say each one plainly, once. Make fewer claims instead.
 
 ## Show the system
 
-Always give the person a system overview in the answer itself. Lead with the outcome or recommendation.
-Then draw one real journey from the caller's action to the result they see. Follow it through the
-entrypoint, the decision, the owner of any state change and the reply. Include the important refusal
-or recovery path. Show where information crosses a trust boundary and what the checks leave out.
+Lead with the answer in the person's words. Always draw one real journey from the caller's action to the
+result they see. Show the entrypoint, the decision, who changes what and the important refusal or recovery
+path. Show where information crosses a trust boundary and what the checks leave out.
 
 - **Budget the reader's attention.** Aim for one screen: one conclusion, one picture, one implication.
   Lead with the decision that matters most. Let the reader open the plan for detail. Never hide a
   material limit, cost or unresolved question to fit a word count.
-- **Keep it small.** Use a compact Mermaid flowchart for ownership or a sequence diagram for timing.
-  Use short labels, meaningful verbs and one direction. Split a crowded picture rather than shrinking it.
-  When diagrams won't render, draw the same path in plain text. For a single function, one line is enough:
-  `clamp(12, 0, 10) → above 10 → return 10`. Don't invent surrounding services to fill a diagram.
+- **Make it easy to scan.** Share the starting point, align branches and outcomes, and leave space between paths.
+  Use short labels, active verbs and one direction. Split crowded pictures and cut decoration. For a single function, one line
+  is enough: `clamp(12, 0, 10) → above 10 → return 10`. Don't invent surrounding services to fill a diagram.
+  Use a compact Mermaid flowchart for ownership or a sequence diagram for timing. Where diagrams won't
+  render, draw the same path in plain text.
 - **Explain the picture.** Follow it with one plain sentence that states the consequence, not a tour of
   the boxes. In a plan, start that line with `**Caption:**`. Label outcomes and assumptions in words,
   never by color alone. Mark what exists, what's proposed and what's unknown. A diagram isn't evidence.
@@ -46,6 +46,8 @@ or recovery path. Show where information crosses a trust boundary and what the c
 - **Brief by default.** One to three sentences unless the content needs more (a plan, a list of results, an
   explanation someone asked for). A reply is as long as the question: the answer, then only the limits that change
   what the reader will do with it. When someone asks for just the text, give just the text.
+- **Keep routine work quiet.** Report what changed and what still needs a decision. Leave out the steps you took
+  to record progress or pin links unless the person needs to act or asks for the steps.
 - **Concrete.** Name the file, the function, the number, the command: "`check_password` in `src/auth.rs:12` returns
   false for an empty hash" beats "the function may behave unexpectedly". A risk is concrete too: name the input and
   what it does, "a retry after a timeout sends the receipt email twice", rather than a kind of trouble. Take every
@@ -182,8 +184,7 @@ Walk the person through one behavior decision at a time. Make it possible to ans
 file. Use the agent's question prompt when available, otherwise chat. Put the example and diagram in the
 prompt itself, not just in a message above it. Use plain text when the prompt can't render Mermaid.
 
-- A question about what code must do opens with the invariant it decides. Write that invariant as one sentence in
-  the domain's words, the way the spec will say it. The opening is a statement, not a question.
+- For an unresolved choice, start with one sentence stating the rule in the person's words.
 - Show only useful variants. Use the same concrete starting state and input for each option. Draw one
   labeled branch per variant or give each its own small diagram. Say what the person sees, what changes,
   what stays the same and the tradeoff. Use the same labels in the diagram and the choices.
@@ -214,6 +215,12 @@ Use this walkthrough for unresolved behavior. For a written plan, [review the ch
 without asking settled questions again.
 
 ## Before and after
+
+> Robotic: "The refund cap is verified. Payment by the bank is a trusted assumption."
+>
+> Plain: "The proof checks the refund limit, not whether the bank pays you."
+>
+> `Request $8 → fits the $10 limit (checked) → bank pays $8 (assumed)`
 
 > Robotic: "I have completed the planning phase and generated a comprehensive specification for your review.
 > Please let me know if you would like any modifications."

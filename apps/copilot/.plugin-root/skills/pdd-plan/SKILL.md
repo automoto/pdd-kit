@@ -268,8 +268,9 @@ Don't repeat an answered question or rewind a plan that's already proving.
   Show it to the engineer, then record `plan.intent-review` only when asking for confirmation again.
 - **Matches my intent:** record the work that remains immediately. Use `plan.write` while pinning source links
   or updating the draft, `plan.check` for checks and `plan.review --try <round>` for another review.
-  If the source isn't committed, follow [the link instructions](../create-plan-artifact/SKILL.md#how-to-write-one)
-  now, not after implementation. Run `pdd-kit tool plan check plans/<key>.md` on the final plan.
+  If a link needs a local commit, [pin the reviewed source](../create-plan-artifact/SKILL.md#how-to-write-one)
+  now without a separate prompt. Honor requests for a draft, documentation only or no commits.
+  Run `pdd-kit tool plan check plans/<key>.md` on the final plan.
   Once the readiness conditions above hold, start the operation plan with `Status: ready to prove` and run
   `pdd-kit tool progress record <key> plan.ready`. Record `approved` only when the person explicitly asks
   to prove this plan. Confirming intent alone isn't that request.

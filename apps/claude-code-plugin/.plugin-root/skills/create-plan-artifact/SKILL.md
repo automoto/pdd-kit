@@ -105,12 +105,13 @@ A plan that fails this check isn't ready to prove. Check the documentation trees
 5. Write `plans/<key>.md` with each link to code at a commit on
    the repository's host (GitHub, Azure DevOps `version=GC<sha>`, GitLab, Bitbucket). Reuse an existing commit
    only if it contains the exact lines. Otherwise link the local files and name the symbols in the draft.
-6. Run `pdd-kit tool plan check plans/<key>.md` before asking for intent review. If uncommitted lines prevent
-   readiness, name the files and explain why. If the person wants only a draft or asked for no commits,
-   keep local links. Otherwise, if you need permission for a local commit, ask once and offer to keep a draft
-   instead. Respect a refusal. When authorized, commit only the reviewed changes. Leave unrelated changes
-   alone, even if staged. Never invent a commit. Never push without permission. Keep it a draft until you can
-   pin the links to the matching commit. After pinning, rerun the check.
+6. Run `pdd-kit tool plan check plans/<key>.md` before asking for intent review. If uncommitted lines
+   block readiness, keep the plan in draft until you can pin its links to a matching commit.
+   - If the person asked for a draft, documentation only or no commits, keep local links and name the affected files.
+   - Otherwise, commit only this plan's reviewed source changes locally without asking. Leave unrelated changes
+     untouched, even if staged. Never invent a commit. Never push without permission.
+   - If project rules prevent the commit, you can't isolate the changes or the commit fails, keep local links and say why.
+   - Once committed, pin the links to the exact lines and rerun the check.
 7. Read the pair as a newcomer, check the list below, then [validate both trees and report the counts](references/layout.md#validate-and-report).
    Hand back the paths with promises, open items, assumptions and exclusions.
 
@@ -133,18 +134,20 @@ For unresolved intent, [illustrate each useful variant](../pdd-voice/SKILL.md#qu
 with the same example. After writing or materially revising the plan, confirm the selected behavior.
 Don't reopen settled choices. On re-review lead with what changed.
 
-Give a short walkthrough **in the question itself** before the choices. The person should be able to
-answer without opening a file. Keep the title under 60 characters. Show one small diagram, the normal
-result, the important exception and any assumption that changes the answer. Use the caption to explain
-what the choice means instead of reading the diagram back. For example:
+Ask one short question about the behavior. Keep commits, progress and proof approval out of it.
+Give a short walkthrough **in the question itself** before the choices. Use a title under 60 characters
+and one small diagram contrasting the normal result with the important exception. State the consequence
+and any assumption that changes the answer. The person shouldn't need to open a file. For example:
 
-> Does this refund rule match what you meant?
+> Is this how refunds over the balance should work?
 >
-> `$10 left → refund $10 → $0 left`
+> ```text
+> $10 left to refund
+> ├─ Request $10 → refund $10 →  $0 left
+> └─ Request $12 → refuse     → $10 left
+> ```
 >
-> `$10 left → request $12 → refuse → $10 left`
->
-> A request over the balance fails in full. We assume the stored balance is correct.
+> We don't reduce the request to fit. We assume the stored balance is correct.
 >
 > Plan: `plans/Refunds/Limit/issue_refund.md`
 

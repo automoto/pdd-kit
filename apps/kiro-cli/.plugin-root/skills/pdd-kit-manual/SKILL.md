@@ -82,6 +82,8 @@ case-sensitive path below `plans/` without `.md`. For `plans/payments/issue_refu
 
 - `pdd-kit tool progress record <key> <step>` records a plan's step and prints the new status line. Show
   that line to the person when the step changes, since some agents have no status line of their own.
+- Recording progress needs no commit. If uncommitted source lines block plan readiness, follow the
+  [rules for pinning links](../create-plan-artifact/SKILL.md#how-to-write-one) without a separate prompt.
 - Keep the bar current. Record real transitions as they happen, including after answers and handoffs.
   On resume, after a project rename or if the bar looks stale, run `pdd-kit tool progress show --format json`
   in the current project. Compare the active key, step and `waitingOn` with the work and the latest answer.
