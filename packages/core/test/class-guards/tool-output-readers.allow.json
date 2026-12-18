@@ -386,13 +386,6 @@
   },
   {
     "rule": "TR-3",
-    "file": "packages/core/src/tools/ast-grep.ts",
-    "symbol": "formatResult",
-    "count": 1,
-    "reason": "orders text with localeCompare, by the user's locale; moves to code-unit order, with a test of the order it prints"
-  },
-  {
-    "rule": "TR-3",
     "file": "packages/core/src/workflows/lib/mutants.ts",
     "symbol": "mutantsOf",
     "count": 1,

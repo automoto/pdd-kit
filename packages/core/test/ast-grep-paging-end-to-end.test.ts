@@ -48,6 +48,20 @@ async function pageThrough(search: (skip: number) => Promise<string>): Promise<{
 }
 
 describe("paging ast_grep end to end", () => {
+  test("a file that spans pages stays together when path order differs from alphabetical order", { skip: needsNativeAddon }, async t => {
+    const root = temporary("pdd-kit-ast-order-");
+    t.after(() => rm(root, { recursive: true, force: true }));
+    await writeFile(join(root, "Z.py"), "1\n");
+    await writeFile(join(root, "a.py"), "1\n".repeat(50));
+
+    const { shown } = await pageThrough(async skip => {
+      const page = await runAstGrep({ pat: "1", paths: ["."], skip }, { cwd: root });
+      if (skip === 0) assert.deepEqual(page.details.files, ["Z.py", "a.py"]);
+      return page.content[0]?.text ?? "";
+    });
+    assert.deepEqual(shown, ["Z.py:1", ...Array.from({ length: 50 }, (_, i) => `a.py:${i + 1}`)]);
+  });
+
   test("while the files don't change, following each skip the limit line names shows every match exactly once, in order, through the tool the extensions call and through pdd-kit mcp", { skip: needsNativeAddon }, async () => {
     const root = temporary("pdd-kit-ast-paging-");
     try {

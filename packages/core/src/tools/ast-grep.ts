@@ -468,7 +468,8 @@ async function formatResult(
   const normalizedErrors = dedupeParseErrors(nativeResult.parseErrors, cwd, realCwd);
   const parseErrorsTotal = normalizedErrors.length;
   const parseErrors = normalizedErrors.slice(0, PARSE_ERROR_DISPLAY_LIMIT);
-  const files = [...grouped.keys()].sort((left, right) => left.localeCompare(right));
+  // Native search sorts by path before paging. Sorting each page again by locale can split a file's matches around another file.
+  const files = [...grouped.keys()];
   const fileMatches = files.map((path) => ({ path, count: grouped.get(path)?.length ?? 0 }));
   const details: AstGrepToolDetails = {
     matchCount: nativeResult.matches.length,
