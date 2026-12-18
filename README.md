@@ -14,25 +14,38 @@
   <a href="#install">Install</a> · <a href="#example">Example</a> · <a href="#how-it-works">How it works</a> · <a href="#supported-languages">Supported languages</a> · <a href="#supported-agents">Supported agents</a>
 </p>
 
-**Proof-Driven Development Kit (PDD Kit)** gives your coding agent skills and tools for formal verification. You describe what your code should do. Your agent works with you to define the rules your code must follow, writes proofs, and runs a verifier to check them.
+**Proof-Driven Development Kit (PDD Kit)** gives your coding agent skills and tools for formal verification. Your agent helps you describe what your code should do and turns that description into logical rules. It then writes proofs that the code satisfies these rules and runs a verifier to check them. It also adds these checks to your CI, so the code keeps following the rules as it changes.
 
 ## Why formal verification?
 
-Suppose your store offers free shipping on orders of $50 or more. Tests at $49.99 and $50.01 both pass, but your code still charges shipping at exactly $50.
+Suppose your store offers free shipping on orders of \$50 or more. Tests at \$49.99 and \$50.01 both pass, but your code still charges shipping at exactly \$50.
 
 Tests check examples. With [formal verification](https://en.wikipedia.org/wiki/Formal_verification), you can prove mathematically that the fee is correct for **every valid order total**, including the ones you didn't test.
 
 ## What does PDD Kit add to a verifier?
 
-A verifier checks your code against a precise set of rules called a *specification* (or *spec*). It can't tell you whether those rules capture what you meant.
+A verifier checks that your code meets a set of logical rules called a **specification** (or **spec**). Your job is to make sure the spec captures what you want your code to do. In fact, this is your **only** job with PDD Kit, and PDD Kit gives you lots of help with it.
 
-For example, you can prove that your shipping function calculates the right fee for any total it receives. **That proof can pass even if checkout sends the wrong total.**
+Getting the spec right is critical. You can prove that your shipping function meets its spec for any total it receives. **But if the spec is incomplete or wrong, your code can still calculate the wrong fee for some or all of those totals.**
 
-PDD Kit helps your agent trace the call back to checkout and ask you about the missing rule:
+PDD Kit helps you get the spec right in several ways. It:
 
-> A $10 coupon brings a $50 order down to $40. Should shipping still be free?
+- Steps you through the functions in your code that need a spec. These are typically a tiny fraction of your code.
+- Asks you questions in plain language to clarify exactly what you intend.
+- Reads the available code, tests, and documentation to work out what you likely intend.
+- Writes your intent as a spec in the proof language that matches your programming language.
+- Tests the spec to make sure **it** captures your intent: that it's neither too strict nor too loose, and that it agrees with your tests.
+- Identifies the external functions that have no proof of correctness, called the **trusted code base**, and suggests specs for them.
+- Runs tests on those external functions to check that their actual behavior matches these specs.
+- Tracks each proof attempt. If a proof is infeasible, it works with you to refine the spec or change your code to meet it, until the proof goes through.
+
+For example, to clarify your intent, PDD Kit might ask about this edge case in the checkout function:
+
+> A \$10 coupon brings a \$50 order down to \$40. Should shipping still be free?
 
 You decide which total counts. Your agent adds that rule to the spec for checkout and runs the [verifier for your language](#supported-languages).
+
+PDD Kit has a modular design, so new programming languages and their proof tools can be plugged in and connected to your coding agent. A single codebase can also mix languages, such as a TypeScript frontend and a Rust backend for a web service.
 
 ## Example
 
@@ -40,7 +53,7 @@ Here's how you and your agent could verify the shipping rule from checkout to th
 
 ### Decide what to prove
 
-You tell your agent, “Shipping costs $5. Make it free at $50.” Your agent reads the code, tests, and history, then asks about the cutoff. You confirm that exactly $50 qualifies.
+You point your agent at your codebase and say: “Shipping costs \$5. Make it free at \$50.” Your agent reads the code, tests, and history, then asks about the cutoff. You confirm that exactly \$50 qualifies.
 
 <p align="center">
   <picture>
@@ -51,7 +64,7 @@ You tell your agent, “Shipping costs $5. Make it free at $50.” Your agent re
 
 ### Prove the code
 
-Your agent writes a spec for the shipping function and checks examples against it. After you approve the plan, your agent runs the verifier. The proof fails because the function uses `>` instead of `>=`. Your agent fixes the comparison and reruns the check.
+Your agent writes a spec for the shipping function and checks examples against it. After you approve the plan, your agent runs the verifier. The proof fails because your code uses `>` instead of `>=`. Your agent fixes the comparison and reruns the check.
 
 <p align="center">
   <picture>
@@ -60,11 +73,11 @@ Your agent writes a spec for the shipping function and checks examples against i
   </picture>
 </p>
 
-### Specification testing
+### Test the spec
 
-Two independent agents look for cases where the proof passes but the store still charges the wrong fee. They find that checkout ignores a $10 coupon and sends the original $50 instead of the discounted $40.
+Two independent agents look for cases where the proof passes but the store still charges the wrong fee. They find that checkout ignores a \$10 coupon and sends the original \$50 instead of the discounted \$40.
 
-You confirm that the cutoff applies **after discounts**. Your agent revises the plan for your approval, fixes checkout, and proves that the $40 order costs $5 to ship.
+You confirm that the cutoff applies **after discounts**. Your agent revises the plan for your approval, fixes checkout, and proves that the \$40 order costs \$5 to ship.
 
 <p align="center">
   <picture>
@@ -84,13 +97,20 @@ Your agent adds the proof check to your build and continuous integration (CI). I
   </picture>
 </p>
 
-### Read the report
+### Read the report with your agent
 
-Your agent tells you what the proof covers, what tests checked, and what remains an assumption:
+PDD Kit produces several outputs:
+
+1. Specs and proofs written into your code, next to the code they cover.
+2. The annotated code, ready for a pull request.
+3. A proof check in your build and CI, so every later change is verified again.
+4. A structured report in the `plans/` folder at the root of your project. It describes the intent you captured, both formal and informal, and tells you what the proof covers, what tests checked, and what remains an assumption.
+
+Here's part of the report for the shipping example:
 
 | Label | What it means | Shipping example |
 | --- | --- | --- |
-| **Proven** | The proof passed for every input the spec covers, under its stated assumptions. | Checkout applies the $50 cutoff after discounts. |
+| **Proven** | The proof passed for every input the spec covers, under its stated assumptions. | Checkout applies the \$50 cutoff after discounts. |
 | **Tested** | The tests passed for specific examples. | A browser test checks the displayed fee. |
 | **Trusted** | The proof relies on an assumption it doesn't check. | The coupon service returns a valid discount. |
 | **Not applicable** | The property is outside this spec. | How fast the page loads. |
@@ -188,7 +208,7 @@ Open your project in your coding agent and describe what you want to verify. For
 | Task | What to ask |
 | --- | --- |
 | Existing project | Verify my codebase. |
-| New project | Build a verified checkout service. Charge $5 for shipping if the total after discounts is under $50. Otherwise, shipping is free. |
+| New project | Build a verified checkout service. Charge \$5 for shipping if the total after discounts is under \$50. Otherwise, shipping is free. |
 | Migration | Migrate checkout into this service. Preserve the shipping rules and show me which behaviors you can prove equivalent. |
 
 Your agent follows the target project's language and conventions. For a new project or migration without a target language, it defaults to **Lean**.
@@ -376,6 +396,8 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md). Do not report it in a
 
 PDD Kit builds on the work of these projects:
 
-- **Proof tools:** [Verus](https://github.com/verus-lang/verus), [LemmaScript](https://github.com/midspiral/lemmascript), [Lean 4](https://github.com/leanprover/lean4), [F\* and Pulse](https://github.com/FStarLang/FStar), [PAL](https://github.com/FStarLang/pal), [pal-csharp](https://github.com/FStarLang/pal-csharp), [KaRaMeL](https://github.com/FStarLang/karamel), the [Z3](https://github.com/Z3Prover/z3) solver, the [TLA+ tools](https://github.com/tlaplus/tlaplus) and [Apalache](https://github.com/apalache-mc/apalache).
+- **Proof tools:** [Verus](https://github.com/verus-lang/verus), [LemmaScript](https://github.com/midspiral/lemmascript), [Lean 4](https://github.com/leanprover/lean4), [F\* and Pulse](https://github.com/FStarLang/FStar), [PAL](https://github.com/FStarLang/pal), [pal-csharp](https://github.com/FStarLang/pal-csharp), [KaRaMeL](https://github.com/FStarLang/karamel), the [Z3](https://github.com/Z3Prover/z3) solver, the [TLA+ tools](https://github.com/tlaplus/tlaplus) and [Apalache](https://github.com/apalache-mc/apalache**.
+
+- **Spec checking:** [SPOT](https://risemsr.github.io/blog/2026-04-16-spotting-specs/)
 
 For each project's license and the version or commit that PDD Kit uses, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
