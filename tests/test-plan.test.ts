@@ -68,6 +68,31 @@ test("a test that lists a folder's files, such as a class guard, runs for any ch
   assert.deepEqual(chosen(["docs/notes.md"]), ["packages/core/test/class-guards/no-eval.test.ts"]);
 });
 
+test("a shared helper that lists a folder is read once, even through a cycle", () => {
+  const tree = repository({
+    "tests/first.test.ts": 'import "./helper.ts";',
+    "tests/second.test.ts": 'import "./cycle.ts";',
+    "tests/other.test.ts": 'import "../src/other.ts";',
+    "tests/helper.ts": 'import "./cycle.ts"; readdir("docs");',
+    "tests/cycle.ts": 'import "./helper.ts";',
+    "src/other.ts": 'export const folders = readdir(".");',
+  });
+  const order = ["tests/second.test.ts", "tests/other.test.ts", "tests/first.test.ts"];
+  const read = new Set<string>();
+  const result = affectedTests({ ...tree, read(path) {
+    assert.ok(!read.has(path), `read ${path} again`);
+    read.add(path);
+    return tree.read(path);
+  } }, order, ["docs/notes.md"]);
+  assert.deepEqual(result, { full: false, tests: ["tests/second.test.ts", "tests/first.test.ts"] });
+});
+
+test("the test glob can find a folder reader that git does not list", () => {
+  const file = "tests/generated.test.ts";
+  const tree = { files: [], read: (path: string) => path === file ? 'readdir(".");' : "" };
+  assert.deepEqual(affectedTests(tree, [file], ["docs/notes.md"]), { full: false, tests: [file] });
+});
+
 test("code loads a module by new URL or names it in a string, and a test of that code depends on the module", () => {
   assert.deepEqual(chosen(["packages/core/src/worker.ts"]), ["packages/core/test/class-guards/no-eval.test.ts", "packages/core/test/worker.test.ts"]);
   assert.deepEqual(chosen(["packages/core/src/spawned.ts"]), ["packages/core/test/class-guards/no-eval.test.ts", "packages/core/test/worker.test.ts"]);

@@ -108,8 +108,8 @@ function exportTarget(exports: unknown, subpath: string): string | undefined {
   return undefined;
 }
 
-/** Each code file's imports, re-exports and loads, resolved to tracked files. */
-export function imports(repository: Repository): Map<string, Set<string>> {
+/** Read each code file once, resolving its imports while its text is at hand. */
+function* modules(repository: Repository) {
   const tracked = new Set(repository.files);
   const packages = workspaces(repository);
   const resolve = (from: string, specifier: string): string[] => {
@@ -126,38 +126,33 @@ export function imports(repository: Repository): Map<string, Set<string>> {
     const path = normalize(join(workspace.dir, target)).split("\\").join("/");
     return tracked.has(path) ? [path] : [];
   };
-  const edges = new Map<string, Set<string>>();
   for (const path of repository.files) {
     if (!code.test(path)) continue;
-    edges.set(path, new Set(specifiers(repository.read(path)).flatMap(specifier => resolve(path, specifier))));
+    const text = repository.read(path);
+    yield { path, text, out: new Set(specifiers(text).flatMap(specifier => resolve(path, specifier))) };
   }
+}
+
+/** Each code file's imports, re-exports and loads, resolved to tracked files. */
+export function imports(repository: Repository): Map<string, Set<string>> {
+  const edges = new Map<string, Set<string>>();
+  for (const { path, out } of modules(repository)) edges.set(path, out);
   return edges;
 }
 
-/** The dependency graph: each code file's imports, resolved to tracked files, and the tracked files it names. */
-export function graph(repository: Repository): Map<string, Set<string>> {
+/** Tests also depend on files they name and can list folders through a shared helper. */
+function graph(repository: Repository) {
   const byName = new Map<string, string[]>();
   for (const path of repository.files) byName.set(basename(path), [...(byName.get(basename(path)) ?? []), path]);
-  const edges = imports(repository);
-  for (const [path, out] of edges) {
-    const text = repository.read(path);
-    for (const word of testSide(path) ? mentions(text) : quotedMentions(text)) for (const target of byName.get(word) ?? []) if (target !== path) out.add(target);
+  const edges = new Map<string, Set<string>>();
+  const listing = new Set<string>();
+  for (const { path, text, out } of modules(repository)) {
+    const test = testSide(path);
+    if (test && listsFolders(text)) listing.add(path);
+    for (const word of test ? mentions(text) : quotedMentions(text)) for (const target of byName.get(word) ?? []) if (target !== path) out.add(target);
+    edges.set(path, out);
   }
-  return edges;
-}
-
-/** Every file a test depends on: itself, what it imports or names, and so on through each code file it reaches. */
-export function dependencies(edges: ReadonlyMap<string, ReadonlySet<string>>, test: string): Set<string> {
-  const reached = new Set([test]);
-  const next = [test];
-  while (next.length > 0) {
-    for (const target of edges.get(next.pop()!) ?? []) {
-      if (reached.has(target)) continue;
-      reached.add(target);
-      next.push(target);
-    }
-  }
-  return reached;
+  return { edges, listing };
 }
 
 /**
@@ -172,14 +167,28 @@ export function affectedTests(repository: Repository, tests: readonly string[], 
     const reason = sharedGround(path);
     if (reason !== undefined) return { full: true, reason };
   }
-  const edges = graph(repository);
-  const reaches = new Map(tests.map(test => [test, dependencies(edges, test)]));
-  const reached = new Set([...reaches.values()].flatMap(paths => [...paths]));
+  const { edges, listing } = graph(repository);
+  // Walk from all tests together. Set iteration visits newly added files once, even through cycles.
+  const reached = new Set(tests);
+  const dependents = new Map<string, string[]>();
+  for (const path of reached) {
+    for (const target of edges.get(path) ?? []) {
+      reached.add(target);
+      const readers = dependents.get(target) ?? [];
+      readers.push(path);
+      dependents.set(target, readers);
+    }
+  }
   const unread = changed.find(path => !documentation(path) && !reached.has(path));
   if (unread !== undefined) return { full: true, reason: `no test reaches ${unread} through its imports or the files it names` };
-  const touched = new Set(changed);
-  const listing = (test: string) => [...reaches.get(test)!].some(path => testSide(path) && code.test(path) && listsFolders(repository.read(path)));
-  return { full: false, tests: tests.filter(test => listing(test) || [...reaches.get(test)!].some(path => touched.has(path))) };
+  // Walk back to the tests that reach a changed file or a helper that lists a folder.
+  const affected = new Set([...changed, ...listing]);
+  for (const path of affected) for (const reader of dependents.get(path) ?? []) affected.add(reader);
+  // The test globs can also find untracked tests. They have no edges but can still list folders.
+  for (const test of tests) {
+    if (!edges.has(test) && testSide(test) && code.test(test) && listsFolders(repository.read(test))) affected.add(test);
+  }
+  return { full: false, tests: tests.filter(test => affected.has(test)) };
 }
 
 /** How many runners share a list of test files: one per `perShard` files, at least one and at most `most`. */
