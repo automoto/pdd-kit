@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.0.10] - 2026-12-18
+
+PDD Kit 0.0.10 tells you when a stable release is available. You decide when to install it.
+
+- **Update on your schedule.** Rerun the installer once to get 0.0.10. For future releases, run `pdd-kit update`. It keeps your choice of agents and never downgrades your install. ([#701](https://github.com/githubnext/pdd-kit/pull/701) by [@disamhembere](https://github.com/disamhembere))
+- **See one notice, not one per agent.** Nine integrations share a daily background check. Set `PDD_KIT_NO_UPDATE_CHECK=1` to turn it off. In Codex, review the hook in `/hooks` after each update. ([#699](https://github.com/githubnext/pdd-kit/issues/699))
+- **Review one decision at a time.** One example shows the normal result and the exception. Progress updates need no commit. If a plan needs a permanent source link, the agent can commit just the reviewed changes locally without asking. Draft-only and no-commit requests still apply. ([#704](https://github.com/githubnext/pdd-kit/pull/704))
+- **See what gets installed.** The guides explain what PDD Kit adds to your agent and how it checks a specification. ([#700](https://github.com/githubnext/pdd-kit/pull/700), [#702](https://github.com/githubnext/pdd-kit/pull/702))
+
 ## [0.0.9] - 2026-12-17
 
 PDD Kit 0.0.9 shows how your system should behave before you approve a plan and keeps progress current when you rename a project.

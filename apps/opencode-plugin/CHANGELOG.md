@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.0.10] - 2026-12-18
+
+### Added
+
+- OpenCode shows a notice when a newer stable PDD Kit is out, at most once a day, when it starts.
+  ([#699](https://github.com/githubnext/pdd-kit/issues/699))
+
 ## [0.0.9] - 2026-12-17
 
 ### Fixed

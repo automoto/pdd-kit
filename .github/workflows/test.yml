@@ -897,6 +897,8 @@ jobs:
         run: node .github/scripts/unit-shards.ts ${{ matrix.shard }}/${{ needs.plan.outputs.lemmascript-runners }}
 
       - name: Check that the LemmaScript backend takes each of this runner's committed units, as pdd-kit tool backend does
+        env:
+          NODE_OPTIONS: --max-old-space-size=3072
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           node .github/scripts/unit-backends.ts

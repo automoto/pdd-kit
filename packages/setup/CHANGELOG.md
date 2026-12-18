@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.0.10] - 2026-12-18
+
+### Changed
+
+- `pdd-kit setup --agents` remembers the agents you named, so `pdd-kit update` sets up only those again.
+  ([#699](https://github.com/githubnext/pdd-kit/issues/699))
+
 ## [0.0.5] - 2026-12-15
 
 ### Changed

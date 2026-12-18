@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.0.10] - 2026-12-18
+
+### Changed
+
+- The agent records progress without a commit. When a plan needs a permanent link to code, the agent commits only the reviewed changes locally without asking. It respects requests for drafts, documentation only or no commits. Intent checks compare the expected result and the exception in one example. ([#703](https://github.com/githubnext/pdd-kit/issues/703))
+
 ## [0.0.9] - 2026-12-17
 
 ### Changed
