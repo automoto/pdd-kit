@@ -47,9 +47,10 @@ and asks one question: "Is this what my code must do?" Every word of it, and all
    or tools that produced it belong in the hand-off. A decision reads as the behavior it chose.
 8. **Tests kept back stay out.** A test or a mutant a reviewer keeps back to check the proof later stays unseen
    until approved; the hand-off says how many.
-9. **Write from the target modules.** Use the signatures and contracts `pdd-plan` put there, even for new
-   functions. Leave implementation and proofs to `pdd-prove`. For a request for the readable plan alone,
-   change only the documentation. Before the formal source exists, mark code `// proposed` and formal parts "Not written yet".
+9. **Write from the target modules.** For new functions, use the signatures and contracts `pdd-plan` put there.
+   If approved contracts lack a plan or research page, write the missing pages without changing the source.
+   For a plan-only request, change only the documentation. Mark proposed signatures `// proposed` and missing
+   parts "Not written yet". Leave implementation and proofs to [pdd-prove](../pdd-prove/SKILL.md#1-start-from-the-approved-spec).
 
 ## The shape
 
@@ -71,9 +72,10 @@ An operation plan has this shape from its first draft. Call SPOTs tests. These e
   and caption showing where this operation fits. State scope, preconditions, postconditions, observable effects
   and security boundaries. Put answers and open questions under `## Decisions`.
 - `# Entrypoints`: one heading, `## 1. …`, as the caller sees it, linked to the implementing source,
-  then `- **Description:** <one sentence on what it does for its caller>`. Then `### Formal Spec` holds its own fold,
-  "Formal spec": its whole contract, each promise's comment its invariant's sentence; `### Formal Model` holds "Formal
-  model" for a TLA+ model. Then `### Invariants`, one fold each, titled with that sentence (200 characters at most):
+  then `- **Description:** <one sentence on what it does for its caller>`. Under `### Formal Spec`, the fold
+  "Formal spec" shows the full signature and whole contract. Each promise comment repeats its invariant's sentence.
+  `### Formal Model` holds "Formal model" for a TLA+ model. Under `### Invariants`, give each invariant one
+  fold titled with its sentence (200 characters at most):
   its inline diagram and caption, then `**Formal spec**` and `**Formal model**` as they apply,
   then `**Tests**`. Each fold is a closed `<details>`, its title in `<summary>`. An open question about an
   invariant is one `Still open:` line in its fold.
@@ -83,9 +85,11 @@ An operation plan has this shape from its first draft. Call SPOTs tests. These e
   spec, `@test @checked @spot_x` against a model, `@test @refuted @refuted_x` for a test that states a wrong
   result, which the proof must show can't happen, `@planned` until its check runs. A formal group
   with no `@test` scenario quotes what the proofs assume.
-- **Formal groups**: `**Formal spec**` opens with the entrypoint's full
-  signature and whole contract, then the helper contracts, spec functions and lemmas it relies on, each a link and
-  its code, with this invariant's comment alone. `**Formal model**` holds the TLA+ model.
+- **Formal groups**: `**Formal spec**` repeats the entrypoint's full signature and whole contract.
+  Follow with the helper contracts, spec functions and lemmas it uses. Keep only this invariant's promise comment.
+  For a rule checked only by running the code, [quote the callee's contract alone](references/sections.md#the-formal-spec)
+  if only that contract states the rule. `**Formal model**` holds the TLA+ model.
+  Link each block to its source lines. Leave implementation and proof bodies in the source.
 - **Figures**: each diagram or image has a `**Caption:**` line right under it, in plain words, naming its colors.
 - `# Glossary`: relative links to shared glossaries, one per line, or one local fold,
   `<details><summary>Glossary</summary>`: "Shared vocabulary for humans and agents.", `##` clusters of `**Term**:` entries, then
@@ -132,7 +136,8 @@ engineer sees it before it is final.
 
 For unresolved intent, [illustrate each useful variant](../pdd-voice/SKILL.md#questions-to-the-person)
 with the same example. After writing or materially revising the plan, confirm the selected behavior.
-Don't reopen settled choices. On re-review lead with what changed.
+Don't reopen settled choices. If you're documenting unchanged, approved contracts, cite the approval
+instead of asking the person to confirm the same behavior again. On re-review lead with what changed.
 
 Ask one short question about the behavior. Keep commits, progress and proof approval out of it.
 Give a short walkthrough **in the question itself** before the choices. Use a title under 60 characters
@@ -159,8 +164,10 @@ Omit the research path from the question. The plan still links to its evidence a
 Offer **Matches my intent**, **Change the intent** (name the promise to change), **Explain or simplify**
 (another example or a diagram, with the same promises), and **Review the formal spec**. Use the agent's
 question prompt when available, otherwise chat. Record the answer under `## Decisions` in the operation plan.
-After the answer, follow `pdd-plan`’s [progress handoff](../pdd-plan/SKILL.md#after-an-answer) before continuing. Saving a decision doesn't advance the bar. When nobody can answer,
-leave the review open and say so in the hand-off; the plan stays labelled not reviewed, and work goes on.
+After the answer, follow `pdd-plan`’s [progress handoff](../pdd-plan/SKILL.md#after-an-answer) before continuing.
+Saving a decision doesn't advance the bar. If nobody answers, keep planning and report the intent review as open.
+Neither an unanswered question nor confirmation of intent authorizes proof.
+
 "This makes sense" is comprehension, not confirmation. Once the engineer confirms, the plan is the
 specification of record: when code or formal text later disagrees with it, report the disagreement and keep
 the plan as confirmed.
@@ -179,13 +186,13 @@ the plan's wording is wrong, offer a one-line fix, and edit the plan when asked.
 
 1. Do status, title and table precede Summary, Entrypoints and Glossary, with exactly one operation?
 2. Do the Summary bullets repeat the Description correctly, followed by navigation, the system view, scope and Decisions?
-3. Does the plan specify each entrypoint itself and say what remains unproven? Its own fold shows its
-   linked full signature and whole contract, and each outside call is a trusted piece.
+3. Does the plan specify the entrypoint itself and say what remains unproven? Its formal spec shows its
+   linked full signature and whole contract. Each outside call is a trusted piece.
 4. Is each invariant a closed fold under its entrypoint's `### Invariants`, titled with one plain sentence, opening
    with a diagram that fits its rule?
 5. Does every promise the engineer gave have an invariant: formally checked, tested, or trusted?
-6. Does each invariant have tests with real values, tagged with their evidence, and a formal group per check
-   holding the entrypoint's whole contract and the spec it uses, every hypothesis kept?
+6. Does each invariant have tests with real values, tagged with their evidence? Does each formal group
+   show the contract or model the tests check, with every hypothesis?
 7. Across the unit's pages, is every SPOT and refuted claim a scenario tagged with its own name?
 8. Does every claim keep its exact status, and every outcome link its source or read as "Still open"?
 9. Does a formal model appear exactly when an invariant is checked through a TLA+ model of its code?

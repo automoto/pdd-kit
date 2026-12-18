@@ -754,7 +754,7 @@ test("each problem's message says what to change, and plan check names them and 
   const message = planShapeMessage(found);
   assert.match(message, /^In this plan, 2 places break create-plan-artifact's shape:/);
   assert.match(message, /- "A loan that isn't overdue is due 14 days later": take out the line "2 tests: 2 proved"/);
-  assert.match(message, /- "The renewal email is sent once": take out the code that starts "cargo test renewal_email_sent_once": the only code is the formal spec or model/);
+  assert.match(message, /- "The renewal email is sent once": take out the code that starts "cargo test renewal_email_sent_once": the only code is the formal spec or model, in the entrypoint's formal fold or .*in an invariant's fold/);
   const dir = await loanRepository();
   try {
     await writeFile(join(dir, "broken.md"), broken);

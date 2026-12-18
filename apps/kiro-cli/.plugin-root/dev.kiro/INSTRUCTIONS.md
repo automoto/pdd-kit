@@ -1,10 +1,10 @@
 # PDD Kit
 
-PDD Kit turns plain-English requirements into formally verified code. It plans a spec with the person, proves the code against it with the proof backend that fits the language (Verus, LemmaScript, Pulse for C and C#, TLA+), and reports what is proved, tested, and trusted.
+PDD Kit turns plain-English requirements into formally verified code. It plans a spec with the person, proves the code against it with the proof backend that fits the language (Verus, LemmaScript, Pulse for C and C#, TLA+), and reports what is proven, tested, and trusted.
 
 ## Where to start
 
-Load the `pdd-kit-manual` skill for any request to verify, prove, or check code. It routes the request to `pdd-setup`, `pdd-plan`, `pdd-prove`, or `pdd-ship`.
+If a verification request names a backend, model or workflow step, load that skill directly. For other requests to verify, prove or formally check code, start with `pdd-kit-manual`. It routes the request to `pdd-setup`, `pdd-plan`, `pdd-prove`, or `pdd-ship`.
 
 ## Tools
 

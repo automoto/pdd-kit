@@ -74,6 +74,11 @@ test("Codex: the plugin is an Agent Plugins package with pldb and leaves pdd-kit
   assert.match(readFileSync(join(repoRoot, "apps/codex/README.md"), "utf8"), /codex mcp add pdd-kit -- "\$HOME\/\.local\/bin\/pdd-kit" mcp/);
 });
 
+function assertVerificationRouting(instructions: string) {
+  assert.match(instructions, /names [^.]*backend, model or [^.]*step[^.]*skill directly/i);
+  assert.match(instructions, /other requests to verify[^.]*`pdd-kit-manual`/i);
+}
+
 test("Kiro: the power is an Agent Plugins package with both MCP servers and keywords that activate it", () => {
   const manifest = assertAgentPluginManifest("apps/kiro-cli/.plugin-root/plugin.json");
   for (const keyword of ["prove", "verify", "spec", "verus", "lemmascript", "tla"]) assert.ok(manifest.keywords.includes(keyword), `keywords include ${keyword}`);
@@ -84,7 +89,7 @@ test("Kiro: the power is an Agent Plugins package with both MCP servers and keyw
     pldb: { type: "streamable-http", url: pldbServer.url },
   });
   const instructions = readFileSync(join(repoRoot, "apps/kiro-cli/.plugin-root/dev.kiro/INSTRUCTIONS.md"), "utf8");
-  assert.match(instructions, /pdd-kit-manual/);
+  assertVerificationRouting(instructions);
   assert.match(instructions, /absolute paths/);
 });
 
@@ -94,7 +99,7 @@ test("Gemini CLI: the extension names its context file and both MCP servers", ()
   assert.equal(extension.name, "pdd-kit");
   assert.equal(extension.version, rootVersion, "gemini-extension.json version matches package.json");
   assert.ok(existsSync(join(repoRoot, "apps/gemini/.plugin-root", extension.contextFileName)), `${extension.contextFileName} exists`);
-  assert.match(readFileSync(join(repoRoot, "apps/gemini/.plugin-root", extension.contextFileName), "utf8"), /pdd-kit-manual/);
+  assertVerificationRouting(readFileSync(join(repoRoot, "apps/gemini/.plugin-root", extension.contextFileName), "utf8"));
   assert.deepEqual(extension.mcpServers, {
     // The extension's own start script, never a bare `node`: Gemini CLI starts the server in the project folder, where
     // the command search on Windows looks first, so a bare `node` could run a program the project ships.

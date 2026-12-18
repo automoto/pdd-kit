@@ -52,8 +52,8 @@ and small, low-risk work is faster inline.
 
 | The request | Path |
 | --- | --- |
-| A new project, a migration or a missing module or function; several units or files; async, stateful or concurrent behavior; a list of requirements; intent to mine from history; a plan someone will approve before the code is proven | `pdd-plan`, then `pdd-prove` once the plan is approved |
-| Approved contracts exist and haven't changed | `pdd-prove` directly; don't plan again |
+| A new project, a migration or a missing module or function; several units or files; async, stateful or concurrent behavior; a list of requirements; intent to mine from history; a plan someone will approve before the code is proven | `pdd-plan`, then `pdd-prove` once the plan is ready and the person asks to prove it |
+| Approved contracts exist and haven't changed | `pdd-prove`. [Document any missing plan and research](../pdd-prove/SKILL.md#1-start-from-the-approved-spec) from the existing contracts without changing them. |
 | Small and low-risk: one pure function's contract or property, a counterexample hunt, a SPOT or two, or what a contract or proof says; or which backend takes some code and whether it can be verified at all | Inline, with the backend's own skill and `create-plan-artifact`. For which backend, `pdd-kit tool backend <file>…` asks each backend's own tool; then say whether the proof is in place or through a model, and what that leaves to tests |
 | A whole application, a service, or many entry points | One plan and research pair per entrypoint, even for shared state. Use `pdd-plan` one at a time, the riskiest first. Say the order and what each plan covers before you start |
 | Build, ship, CI gating, run or deploy | `pdd-ship` |
@@ -61,8 +61,8 @@ and small, low-risk work is faster inline.
 - **When unsure, plan.** Keep inline work for clearly small requests.
 - **Escalate instead of stretching.** If inline work grows (another unit, state, unsettled intent), stop,
   say so, and plan with what you found.
-- **Label inline results honestly.** Call a result proven only if a check you ran passed, citing the
-  command and its output; anything else is a draft contract.
+- **An inline check is not a reviewed proof.** Say exactly which property the checker established,
+  citing the command and its output. If no check passed, call the contract a draft.
 
 ## Set up first
 
@@ -106,9 +106,11 @@ case-sensitive path below `plans/` without `.md`. For `plans/payments/issue_refu
 - Ask only what changes what the code must do and no source settles, as `pdd-plan` describes. Decide
   everything else yourself as an assumed decision the user can override; never ask which backend or tool
   checks the code.
-- A verification request authorizes proof work, not unrelated behavior changes, weaker guarantees, new
-  trust assumptions, launches or deployments. Don't answer approval prompts for the user. If approval is
-  pending or the proof is blocked, report that rather than calling the code verified.
+- Neither a general request to verify nor confirmation of intent authorizes proving a new plan.
+  For each open question, the person must explicitly ask to prove the plan under its recorded assumption.
+  Don't answer approval prompts for the user. Report pending approval or a blocked proof.
+- Verification doesn't authorize unrelated behavior changes, weaker guarantees, new trust assumptions,
+  launches or deployments.
 
 ## Choose review models
 
@@ -131,8 +133,9 @@ people run is the code that was proven:
 - Each crate or package has one spec module, inside it, for the specs of outside types and the lemmas several
   files share.
 - Every assumption carries a `// TRUSTED: <why>` comment directly above it.
-- The SPOTs and their refuted variants are the project's own tests, marked `pdd_spot`, which the verifier proves
-  and the test runner runs.
+- For in-place backends, a SPOT (`pdd_spot`) is a test the verifier proves from the contract and the
+  project's test runner runs. Keep its deliberately false twin (`pdd_refute`) outside the normal test
+  run. The verifier must reject the wrong answer for the same call.
 
 Treat a [standalone spec](../pdd-plan/SKILL.md#standalone-specifications) like regular production code.
 Use the owning source module and a domain name, even when there's no implementation yet. A spec-only
@@ -154,9 +157,10 @@ Show the path with the actual outcomes. Report what was proven, what was tested,
 without checking, and what is not proven yet, in the plain, answer-first style of [pdd-voice](../pdd-voice/SKILL.md) and in
 [words a newcomer to the project follows](../pdd-voice/SKILL.md#words-from-inside-the-tools).
 
-- **The bar for a proof.** Proving succeeds only when two adversaries on different models fail to break
-  the claim in the same round, each citing its own checker command, exit code and output. Tests,
-  skipped verification and cached reports never count as proof.
+- **The bar for a proof.** Both independent adversaries must fail to break the claim in the same round,
+  each citing its own successful checker command, exit code and output. For registered backends,
+  `pdd-prove` then records `proved` with current passing receipts. Tests, skipped verification and
+  cached reports never count as proof.
 - **Models and ports.** A proof about a model or a port says nothing about the original code by itself;
   differential tests and trace replay tie them together as evidence, not proof.
 - **Trust.** Bindings, I/O and outside libraries are trusted unless separately verified. Each trusted
@@ -168,7 +172,7 @@ without checking, and what is not proven yet, in the plain, answer-first style o
 ## Planning and proving stay apart
 
 `pdd-plan` writes the plan, specs, SPOTs and models. It adds missing signatures in the target modules
-without implementing them or replacing existing bodies. After plan approval, `pdd-prove` completes and
+without implementing them or replacing existing bodies. Once authorized, `pdd-prove` completes and
 proves the code in those same modules. A spec that is wrong or can't be met goes back to `pdd-plan`.
 
 [references/examples.md](references/examples.md) maps typical prompts to the next action.

@@ -51,19 +51,22 @@ def transitionRefusal (current : String) (next : String) : String :=
         else
           "proving starts only after the person approves the plan: record approved once they say to prove it"
       else
-        if isResultStep next then
-          if isProvingStep current then
-            ""
-          else
-            "a proof's result follows proving: record prove.implement first"
+        if next = "proved" ∧ current ≠ "prove.attack" then
+          "record prove.attack --try N and finish both independent reviews in that round before recording proved"
         else
-          if isShippingStep next then
-            if current = "proved" ∨ isShippingStep current then
+          if isResultStep next then
+            if isProvingStep current then
               ""
             else
-              "shipping follows a passing proof: record proved first"
+              "a proof's result follows proving: record prove.implement first"
           else
-            "pdd-kit has no step " ++ next
+            if isShippingStep next then
+              if current = "proved" ∨ isShippingStep current then
+                ""
+              else
+                "shipping follows a passing proof: record proved first"
+            else
+              "pdd-kit has no step " ++ next
 
 def tryKindOf (step : String) : String :=
   if step = "plan.review" then
@@ -257,16 +260,13 @@ def gateStep (gate : String) (current : String) : String :=
   if gate = "plan check" ∧ (current = "plan.intent" ∨ current = "plan.backend" ∨ current = "plan.spec") then
     "plan.check"
   else
-    if gate = "trust" ∧ isProvingStep current then
-      "proved"
+    if gate = "trust-gate" ∧ (current = "ship.build" ∨ current = "ship.ci") then
+      "ship.done"
     else
-      if gate = "trust-gate" ∧ (current = "ship.build" ∨ current = "ship.ci") then
-        "ship.done"
+      if gate = "ready" ∧ current ≠ "setup.ready" then
+        "setup.ready"
       else
-        if gate = "ready" ∧ current ≠ "setup.ready" then
-          "setup.ready"
-        else
-          ""
+        ""
 
 def currentProof (exitCode : Int) (saved : String) (now : String) : Bool :=
   if saved = "" then
@@ -280,29 +280,23 @@ def proofToolOf (backend : String) : String :=
   else
     "trust"
 
-def backendGate (backend : String) (tool : String) (args : Array String) (exitCode : Int) (inProject : Bool) (recorded : Bool) : String :=
+def backendGate (tool : String) (args : Array String) (exitCode : Int) (inProject : Bool) (recorded : Bool) : String :=
   if exitCode ≠ 0 ∨ ¬(inProject) then
     ""
   else
     if tool = "trust-gate" ∧ args.contains "--check" then
       tool
     else
-      if ¬(recorded) then
-        ""
+      if recorded ∧ tool = "ready" then
+        tool
       else
-        if tool = "ready" then
-          tool
-        else
-          if tool = proofToolOf backend then
-            "trust"
-          else
-            ""
+        ""
 
 def planGate (gate : String) (subject : String) (slug : String) (backends : Array String) : Bool :=
   if gate = "plan check" then
     subject = slug
   else
-    if gate = "trust" ∨ gate = "trust-gate" then
+    if gate = "trust-gate" then
       backends.contains subject
     else
       false
@@ -354,6 +348,12 @@ def spotApprovalElsewhere  : String :=
 
 def spotPlanningAnytime  : String :=
   transitionRefusal "proved" "plan.spec"
+
+def spotNeedsReview  : String :=
+  transitionRefusal "prove.implement" "proved"
+
+def spotRepairNeedsReview  : String :=
+  transitionRefusal "prove.repair" "proved"
 
 def spotResultAfterProving  : String :=
   transitionRefusal "prove.attack" "proved"
@@ -505,7 +505,7 @@ def spotGatePlanCheck  : String :=
 def spotGatePlanCheckKeepsProving  : String :=
   gateStep "plan check" "prove.implement"
 
-def spotGateTrustProves  : String :=
+def spotGateTrustKeepsRepair  : String :=
   gateStep "trust" "prove.repair"
 
 def spotGateTrustBeforeApproval  : String :=
@@ -517,8 +517,8 @@ def spotGateShips  : String :=
 def spotGateReadyOnce  : String :=
   gateStep "ready" "setup.ready"
 
-def spotGateRepeat  : String :=
-  gateStep "trust" (gateStep "trust" "prove.attack")
+def spotGateTrustKeepsReview  : String :=
+  gateStep "trust" "prove.attack"
 
 def spotProofCurrent  : Bool :=
   currentProof 0 "ab12" "ab12"
@@ -529,20 +529,20 @@ def spotProofChanged  : Bool :=
 def spotProofUnreadable  : Bool :=
   currentProof 0 "" ""
 
-def spotTlcCounts  : String :=
-  backendGate "tla" "tlc" #["Safety.tla"] 0 true true
+def spotTlcLeavesReview  : String :=
+  backendGate "tlc" #["Safety.tla"] 0 true true
 
 def spotReadyCounts  : String :=
-  backendGate "verus" "ready" #[] 0 true true
+  backendGate "ready" #[] 0 true true
 
-def spotNoReceipt  : String :=
-  backendGate "verus" "trust" #[] 0 true false
+def spotTrustLeavesReview  : String :=
+  backendGate "trust" #[] 0 true true
 
 def spotGateWrite  : String :=
-  backendGate "verus" "trust-gate" #[] 0 true false
+  backendGate "trust-gate" #[] 0 true false
 
 def spotPlanBackend  : Bool :=
-  planGate "trust" "tla" "refunds" #["verus", "tla"]
+  planGate "trust-gate" "tla" "refunds" #["verus", "tla"]
 
 def spotWrongPlan  : Bool :=
   planGate "plan check" "verus" "refunds" #["verus"]

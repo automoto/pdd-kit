@@ -46,6 +46,7 @@ function earlierTransition(current: string | undefined, next: string): string | 
     return current === "approved" || inProving(current) ? undefined
       : `proving starts only after the person approves the plan: record approved once they say to prove it`;
   }
+  if (next === "proved" && current !== "prove.attack") return "record prove.attack --try N and finish both independent reviews in that round before recording proved";
   if (isResult(next)) {
     return inProving(current) ? undefined : `a proof's result follows proving: record prove.implement first`;
   }
@@ -112,7 +113,7 @@ function earlierPlanClaim(slugOk: boolean, slug: string, step: string, current: 
 }
 
 test("a claim fits, and its tries move, as the inline code decided, for every step a claim can name", () => {
-  const currents = [undefined, "plan.check", "plan.review", "plan.ready", "approved", "prove.implement", "prove.attack", "proved", "ship.build", "failed"];
+  const currents = [undefined, "plan.check", "plan.review", "plan.ready", "approved", "prove.implement", "prove.attack", "prove.repair", "proved", "ship.build", "failed"];
   for (const step of words) for (const current of currents) for (const count of [undefined, 0, 1, 2, 3, 6, 11]) for (const backend of [false, true]) for (const note of [undefined, "", "  ", "why"]) {
     const tries = { review: 2, attack: 3 };
     const kind = earlierKind(step);
@@ -167,16 +168,15 @@ test("a target covers a file the plan proves as the file itself, a folder holdin
   }
 });
 
-test("only the project's successful backend checks can trigger progress, with receipts for proof and setup", () => {
-  for (const [backend, tool, args, gate] of [
-    ["tla", "tlc", ["Safety.tla"], "trust"], ["tla", "trust", [], ""], ["verus", "tlc", [], ""],
-    ["lemmascript", "trust", ["src/a.ts"], "trust"], ["pulse-c", "ready", [], "ready"],
-    ["verus", "trust-gate", ["--check"], "trust-gate"], ["verus", "trust-gate", ["--check-only"], ""], ["verus", "report", [], ""],
+test("only successful setup and shipping checks advance backend progress", () => {
+  for (const [tool, args, gate] of [
+    ["tlc", ["Safety.tla"], ""], ["trust", ["src/a.ts"], ""], ["ready", [], "ready"],
+    ["trust-gate", ["--check"], "trust-gate"], ["trust-gate", ["--check-only"], ""], ["report", [], ""],
   ] as const) {
-    assert.equal(rules.backendGate(backend, tool, args, 0, true, true), gate);
-    assert.equal(rules.backendGate(backend, tool, args, 0, false, true), "");
-    assert.equal(rules.backendGate(backend, tool, args, 0, true, false), gate === "trust-gate" ? gate : "");
-    for (const failed of [-1, 1, 2, 125, 255]) assert.equal(rules.backendGate(backend, tool, args, failed, true, true), "");
+    assert.equal(rules.backendGate(tool, args, 0, true, true), gate);
+    assert.equal(rules.backendGate(tool, args, 0, false, true), "");
+    assert.equal(rules.backendGate(tool, args, 0, true, false), gate === "trust-gate" ? gate : "");
+    for (const failed of [-1, 1, 2, 125, 255]) assert.equal(rules.backendGate(tool, args, failed, true, true), "");
   }
 });
 
@@ -184,16 +184,15 @@ test("a plan check matches the slug and a backend check matches its membership, 
   const names = ["verus", "tla"];
   assert.equal(rules.planGate("plan check", "verus", "refunds", names), false);
   assert.equal(rules.planGate("plan check", "refunds", "refunds", names), true);
-  for (const gate of ["trust", "trust-gate"]) {
-    assert.equal(rules.planGate(gate, "verus", "verus", ["tla"]), false);
-    assert.equal(rules.planGate(gate, "tla", "refunds", names), true);
-  }
+  assert.equal(rules.planGate("trust-gate", "verus", "verus", ["tla"]), false);
+  assert.equal(rules.planGate("trust-gate", "tla", "refunds", names), true);
+  assert.equal(rules.planGate("trust", "tla", "refunds", names), false);
   assert.equal(rules.planGate("ready", "verus", "verus", names), false);
 });
 
 test("a gate's passing run records only its own step, from the steps before it in its stage, and never moves a plan back, for every step", () => {
-  const gates = { "plan check": ["plan.intent", "plan.backend", "plan.spec"], trust: [...proveSteps], "trust-gate": ["ship.build", "ship.ci"] } as const;
-  const stepOf = { "plan check": "plan.check", trust: "proved", "trust-gate": "ship.done" } as const;
+  const gates = { "plan check": ["plan.intent", "plan.backend", "plan.spec"], "trust-gate": ["ship.build", "ship.ci"] } as const;
+  const stepOf = { "plan check": "plan.check", "trust-gate": "ship.done" } as const;
   for (const current of words) {
     for (const gate of Object.keys(gates) as (keyof typeof gates)[]) {
       const step = rules.gateStep(gate, current);
@@ -203,6 +202,6 @@ test("a gate's passing run records only its own step, from the steps before it i
       assert.ok(rules.milestoneOf(step) >= rules.milestoneOf(current), `${gate} at ${current} moves the plan back`);
     }
     assert.equal(rules.gateStep("ready", current), current === "setup.ready" ? "" : "setup.ready", `ready at ${JSON.stringify(current)}`);
-    for (const other of ["", "plan.check", "proved", "Trust", "trust ", "tlc"]) assert.equal(rules.gateStep(other, current), "", `no gate ${JSON.stringify(other)} records a step`);
+    for (const other of ["", "plan.check", "proved", "trust", "Trust", "trust ", "tlc"]) assert.equal(rules.gateStep(other, current), "", `no gate ${JSON.stringify(other)} records a step`);
   }
 });

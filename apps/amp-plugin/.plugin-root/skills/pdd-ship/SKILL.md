@@ -16,7 +16,7 @@ a change that breaks the proof can't ship. This skill wires both into the projec
 Start from the project's own build, verification and integration commands: read `DEV_SETUP.md` or its
 equivalent first, and reuse its entry points, manifests, build directory and binding arrangement. In-place
 backends prove the code where it lives, so what ships is the user's own code with its ghost parts erased,
-and its SPOTs are the project's own tests. Keep each TLA+ model beside its source. Exclude
+and its positive SPOTs run in the project's own tests. Keep each TLA+ model beside its source. Exclude
 the model and its replay harness from the release artifact. Plans are context, never build targets.
 
 For native Lean, build the actual Lake targets and include every proof module in CI. Follow
@@ -47,10 +47,10 @@ asks for instructions), and don't deploy or publish without explicit authorizati
 
 ## Wire it in
 
-Use the operation's path under `plans/` without `.md` as its key, preserving casing. Record each step with
-`pdd-kit tool progress record <key> <step>` (`pdd-kit-manual`, Show the person where the run is): `ship.build` when you wire the build, `ship.ci` when you add the CI gate, and
-`ship.done` once `pdd-kit tool <backend> trust-gate --check` passes for each backend. That check records
-`ship.done` by itself when it passes; recording it again is harmless.
+For registered backends, start `ship.build` only after `pdd-prove` records `proved` following both
+independent reviews. A checker receipt alone isn't enough. Use the operation's path under `plans/`
+without `.md` as its key, preserving casing. Record `ship.build` when you wire the build and `ship.ci`
+when you add the CI gate with `pdd-kit tool progress record <key> <step>`.
 
 - **Build and package.** Make the build the project releases from (its release command, package build,
   container image or deployment pipeline) compile the verified implementation into the artifact,
@@ -82,6 +82,10 @@ Use the operation's path under `plans/` without `.md` as its key, preserving cas
 Then check it locally: run the release or package build, confirm the built artifact calls the verified
 code (an integration test against it), and run the CI step's commands. Editing CI files doesn't
 authorize pushing them or starting a remote run.
+
+For each in-place backend, run `pdd-kit tool <backend> trust-gate --check`. During shipping, a passing
+check records `ship.done` when every required gate is current. Check `pdd-kit tool progress show` first
+and record `ship.done` yourself if still missing after all checks pass, including for a TLA+-only plan.
 
 ## Run, use and deploy
 

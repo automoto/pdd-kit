@@ -155,53 +155,72 @@ These invented examples come from different kinds of code; they show the rules, 
 > Before: the contract `ensures settle_post(*old(account), *account, amount, r)`, then "the next section
 > states what this promises."
 >
-> After: the contract alone under `**Formal spec**`, and in the Glossary: "**`settle_post`**:" then "The result of a
-> **settlement**: with a balance of 50, `settle(30)` leaves 20, and `settle(60)` returns `Insufficient` and
-> leaves 50."
+> After: show the linked signature, contract and predicate under `**Formal spec**`. Define the predicate in the Glossary:
+>
+> **`settle_post`**:
+> The result of a **settlement**: with 50 available, `settle(30)` leaves 20.
+> With the same balance, `settle(60)` returns `Insufficient` and leaves 50.
 
 **A trusted piece.**
 
 > Before: "The wrapper is trusted to pass the value through untouched."
 >
-> After: its entry in the Glossary's Trusted Computing Base, the contract staying in the code:
+> After: quote the contract in the invariant's formal spec. Link it from the Glossary's Trusted Computing Base:
 >
 > ```markdown
 > **Reply writer** *(assumed)*:
 > Sends the **reply** it is given, byte for byte, and changes nothing else. → [`net.rs:40-46`](https://github.com/<owner>/<repo>/blob/<commit>/src/net.rs#L40-L46)
 > ```
 
-**A call's path, in its invariant's fold.**
+**The Summary and one invariant.**
 
-> Before: `POST /jobs → enqueue (auth, quota) → Store.put · Queue.push → 202 | 429`, or the same as a
-> numbered list of steps.
+> Before: the quota rule shows all four responses to `POST /jobs`. Its test queues a job instead of checking the refusal.
 >
-> After: the diagram:
->
-> ```mermaid
-> ---
-> title: A signed-in user with 2 of 5 jobs queues a third
-> ---
-> stateDiagram-v2
->     state "Checking sign-in and quota" as Checking
->     state "Saving the job" as Saving
->     state "Refused: 401" as Refused401
->     state "Refused: 429" as Refused429
->     state "Queued: 202" as Queued202
->     state "Failed: 500" as Failed500
->     [*] --> Checking: the user posts a job
->     Checking --> Refused401: [no valid sign-in]
->     Checking --> Refused429: [the user has 5 jobs queued]
->     Checking --> Saving: [signed in, under the quota]
->     Saving --> Queued202: the job is saved and queued
->     Saving --> Failed500: the save fails
->     Refused401 --> [*]
->     Refused429 --> [*]
->     Queued202 --> [*]
->     Failed500 --> [*]
-> ```
->
-> The fold's title then uses the diagram's own words, "Refused: 429 when the user has 5 jobs queued", and a
-> test walks one path: "Checking sign-in and quota", then "Saving the job", then "Queued: 202".
+> After: put all four responses in the Summary.
+
+```mermaid
+flowchart LR
+    post["POST /jobs"] -->|Not signed in| auth["401: refused"]
+    post -->|Signed in| quota{"Jobs queued?"}
+    quota -->|5| full["429: refused"]
+    quota -->|Fewer than 5| save["Save the job"]
+    save -->|Saved| queued["202: queued"]
+    save -->|Failed| error["500: save failed"]
+```
+
+**Caption:** `POST /jobs` returns 401 without sign-in and 429 at the limit of 5 queued jobs.
+Otherwise it returns 202 after queuing the job or 500 if the save fails.
+
+In the quota fold, show only the refusal. This example has a planned integration test and no formal contract.
+
+````markdown
+<details>
+<summary>POST /jobs returns 429 when a signed-in user already has 5 jobs queued</summary>
+
+```mermaid
+flowchart LR
+    user["Signed in, 5 jobs queued"] -->|POST /jobs| reply["429: refused"]
+```
+
+**Caption:** With 5 jobs queued, a signed-in user gets 429 for the sixth job.
+
+**Tests**
+
+<details>
+<summary>Scenario: the service refuses a sixth job</summary>
+
+```gherkin
+@integration @planned
+Scenario: the service refuses a sixth job
+  Given a signed-in user has 5 jobs queued
+  When  the user submits another job with POST /jobs
+  Then  the service returns 429
+```
+
+</details>
+
+</details>
+````
 
 ## Read it as a newcomer before you hand it back
 

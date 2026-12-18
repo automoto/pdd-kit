@@ -6,6 +6,7 @@ import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { pulseCsharp } from "../packages/core/src/backends/pulse-csharp/index.ts";
 import { verusBundleName } from "../packages/core/src/backends/verus/account.ts";
 import { verusRelease } from "../packages/core/src/backends/verus/release.ts";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
@@ -15,6 +16,25 @@ const core = join(skillsRoot, "core");
 const flat = (text: string) => text.replace(/\s+/g, " ");
 const skill = (name: string) => readFile(join(core, name, "SKILL.md"), "utf8");
 const reference = (name: string, file: string) => readFile(join(core, name, "references", file), "utf8");
+
+test("the Lean skills point TypeScript proofs to LemmaScript's trust gate and reject native_decide", async () => {
+  for (const name of ["lean-proof", "lean4"]) {
+    const guidance = flat(await skill(name));
+    assert.match(guidance, /(?:rejects?|refuses?|fails? on)\b[^.]*`native_decide`/i, name);
+    assert.match(guidance, /\.\.\/lemmascript-typescript\/SKILL\.md#trust-gate/, name);
+  }
+});
+
+test("C# setup reserves #if PAL for ghost declarations Release need not resolve, not the whole spec file", async () => {
+  for (const name of ["pdd-setup", "pulse-csharp"]) {
+    const specs = (await skill(name)).split(/\r?\n\r?\n/).find(block => block.includes("`PalSpecs.cs`"));
+    assert.ok(specs, name);
+    assert.match(flat(specs), /`#if PAL`[^.]*\bghost\b[^.]*\bRelease\b/, name);
+    assert.match(flat(specs), /\b(?:erased|omitted) calls?\b/i, name);
+  }
+  assert.doesNotMatch(flat(await skill("pdd-setup")), /spec module[^.]*seen only by the verifier/i);
+  assert.equal(pulseCsharp.setup.layout.specModule, "<project>/PalSpecs.cs");
+});
 
 /** The rule every backend skill states, in the words AGENTS.md uses for code. */
 const rule = /supports is checked against the installed tool: run it on a small probe, or read its source; never docs, memory or a list/;

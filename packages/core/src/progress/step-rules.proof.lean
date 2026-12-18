@@ -99,12 +99,8 @@ prove_correct gateStep by
   velvet_vcgen [gateStep] with (expose_names; try finish)
   · unfold Pure.gateStep; rfl
   · unfold Pure.gateStep
-    split_ifs with hCheck hTrust hGate hReady
+    split_ifs with hCheck hGate hReady
     · obtain ⟨-, hCurrent⟩ := hCheck
-      right; right; rcases hCurrent with rfl | rfl | rfl <;> decide
-    · obtain ⟨-, hCurrent⟩ := hTrust
-      unfold Pure.isProvingStep at hCurrent
-      simp only [decide_eq_true_eq] at hCurrent
       right; right; rcases hCurrent with rfl | rfl | rfl <;> decide
     · obtain ⟨-, hCurrent⟩ := hGate
       right; right; rcases hCurrent with rfl | rfl <;> decide
@@ -112,12 +108,8 @@ prove_correct gateStep by
     · left; rfl
   · generalize h : Pure.gateStep gate current = step
     unfold Pure.gateStep at h
-    split_ifs at h with hCheck hTrust hGate hReady <;> subst step
+    split_ifs at h with hCheck hGate hReady <;> subst step
     · obtain ⟨rfl, hCurrent⟩ := hCheck
-      rcases hCurrent with rfl | rfl | rfl <;> decide
-    · obtain ⟨rfl, hCurrent⟩ := hTrust
-      unfold Pure.isProvingStep at hCurrent
-      simp only [decide_eq_true_eq] at hCurrent
       rcases hCurrent with rfl | rfl | rfl <;> decide
     · obtain ⟨rfl, hCurrent⟩ := hGate
       rcases hCurrent with rfl | rfl <;> decide
@@ -138,7 +130,7 @@ prove_correct proofToolOf by
 
 prove_correct backendGate by
   velvet_vcgen [backendGate] with (expose_names; try finish)
-  all_goals (unfold Pure.backendGate Pure.proofToolOf; split_ifs <;> simp_all <;> grind)
+  all_goals (unfold Pure.backendGate; split_ifs <;> simp_all <;> grind)
 
 prove_correct planGate by
   velvet_vcgen [planGate] with (expose_names; try finish)
@@ -171,6 +163,14 @@ prove_correct spotApprovalElsewhere by
 
 prove_correct spotPlanningAnytime by
   velvet_vcgen [spotPlanningAnytime] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotNeedsReview by
+  velvet_vcgen [spotNeedsReview] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotRepairNeedsReview by
+  velvet_vcgen [spotRepairNeedsReview] with (expose_names; try finish)
   all_goals decide
 
 prove_correct spotResultAfterProving by
@@ -369,8 +369,8 @@ prove_correct spotGatePlanCheckKeepsProving by
   velvet_vcgen [spotGatePlanCheckKeepsProving] with (expose_names; try finish)
   all_goals decide
 
-prove_correct spotGateTrustProves by
-  velvet_vcgen [spotGateTrustProves] with (expose_names; try finish)
+prove_correct spotGateTrustKeepsRepair by
+  velvet_vcgen [spotGateTrustKeepsRepair] with (expose_names; try finish)
   all_goals decide
 
 prove_correct spotGateTrustBeforeApproval by
@@ -385,8 +385,8 @@ prove_correct spotGateReadyOnce by
   velvet_vcgen [spotGateReadyOnce] with (expose_names; try finish)
   all_goals decide
 
-prove_correct spotGateRepeat by
-  velvet_vcgen [spotGateRepeat] with (expose_names; try finish)
+prove_correct spotGateTrustKeepsReview by
+  velvet_vcgen [spotGateTrustKeepsReview] with (expose_names; try finish)
   all_goals decide
 
 prove_correct spotProofCurrent by
@@ -414,16 +414,16 @@ prove_correct spotCoverageGap by
 prove_correct spotCoverageEmpty by
   velvet_vcgen [spotCoverageEmpty] with finish
 
-prove_correct spotTlcCounts by
-  velvet_vcgen [spotTlcCounts] with (expose_names; try finish)
+prove_correct spotTlcLeavesReview by
+  velvet_vcgen [spotTlcLeavesReview] with (expose_names; try finish)
   all_goals decide
 
 prove_correct spotReadyCounts by
   velvet_vcgen [spotReadyCounts] with (expose_names; try finish)
   all_goals decide
 
-prove_correct spotNoReceipt by
-  velvet_vcgen [spotNoReceipt] with (expose_names; try finish)
+prove_correct spotTrustLeavesReview by
+  velvet_vcgen [spotTrustLeavesReview] with (expose_names; try finish)
   all_goals decide
 
 prove_correct spotGateWrite by

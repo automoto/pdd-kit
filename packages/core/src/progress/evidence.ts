@@ -127,9 +127,9 @@ async function provedRefusal(root: string, plan: PlanProgress | undefined, signa
     const exitCode = passed ? 0 : recorded[0]?.exitCode ?? 0;
     if (!Number.isSafeInteger(exitCode)) return `the recorded exit code for ${command} isn't a safe integer`;
     const problem = receiptProblem(recorded.length > 0, exitCode, current.length > 0, complete);
-    if (problem === "none") return `no run of ${command} is recorded for this project: run it, and record proved once it passes`;
+    if (problem === "none") return `no run of ${command} is recorded for this project: run it and finish independent review before recording proved`;
     if (problem === "failed") return `the last run of ${command} failed (exit ${recorded[0]!.exitCode}): fix what it named and run it again`;
-    if (problem === "stale") return `the project's files changed since ${command} last passed: run it again, and record proved once it passes`;
+    if (problem === "stale") return `the project's files changed since ${command} last passed: run it again and finish independent review before recording proved`;
     if (problem === "uncovered") {
       if ("refused" in inputs) return inputs.refused;
       const uncovered = files.filter(file => !checked.includes(file));

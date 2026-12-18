@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.0.11] - 2026-12-18
+
+PDD Kit 0.0.11 keeps proof review open when a checker passes. The agent can still record a repair and ask both reviewers to check it again.
+
+**Breaking change:** If you script progress, a passing `trust` or `tlc` command now saves evidence without recording `proved`. Start each review round with `pdd-kit tool progress record <key> prove.attack --try N`. Record `pdd-kit tool progress record <key> proved` only after both reviewers pass the same round. A repair needs a new round. ([#706](https://github.com/githubnext/pdd-kit/issues/706))
+
+- **Keep approval explicit.** The agent documents approved contracts without rewriting them. It asks before proving under an unresolved assumption. ([#706](https://github.com/githubnext/pdd-kit/issues/706))
+- **Read one rule at a time.** Plans show the full contract. Each rule’s diagram shows only the outcomes it promises. Reports can include the check command and result. ([#706](https://github.com/githubnext/pdd-kit/issues/706))
+- **Match the verifier.** The skills distinguish correct examples from deliberately false ones, keep C# declarations visible to Release builds and explain why LemmaScript rejects `native_decide`. ([#706](https://github.com/githubnext/pdd-kit/issues/706))
+- **Go straight to the skill.** Gemini CLI and Kiro CLI use the skill you name instead of always starting with the manual. ([#706](https://github.com/githubnext/pdd-kit/issues/706))
+
 ## [0.0.10] - 2026-12-18
 
 PDD Kit 0.0.10 tells you when a stable release is available. You decide when to install it.

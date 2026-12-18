@@ -55,7 +55,7 @@ passes records `setup.ready` too; recording it again is harmless.
 | `verus` | Rust, in place | On the functions in the crate, the crate's spec module, a `// TRUSTED:` comment above each assumption, and SPOTs in the crate's own tests | The host builds its own crate; plain `cargo build` erases the ghost code ([references/verus.md](references/verus.md)) |
 | `lemmascript` | TypeScript, in place | `//@` on the functions where they are, Lean beside them, the Lake package at the package root beside `package.json`, and SPOTs in the package's `*.test.ts` | The host runs the same TypeScript: its `//@` annotations are comments |
 | `pulse-c` | C, in place through PAL, or a Pulse rewrite extracted to C | Annotations on each function's first declaration: its prototype in the library header, the declaration every caller includes, or its definition when it has no prototype; one `pal_specs.h` per library, a copy of PAL's `pal.h` beside the header that includes it, and SPOTs in the library's C tests | In place, the host builds the same annotated C; extracted, it builds the C the rewrite beside it produces |
-| `pulse-csharp` | C#, in place through pal-csharp | Attributes on the C# members, one `PalSpecs.cs` per project compiled only with `PAL`, and SPOTs in the test project | The host builds the same C# with its attributes |
+| `pulse-csharp` | C#, in place through pal-csharp | Attributes on the C# members, one [`PalSpecs.cs`](../pulse-csharp/SKILL.md#where-things-go) per project, and SPOTs in the test project | Release builds without `PAL` but still resolves methods named in erased calls. Use `#if PAL` only for whole ghost declarations Release never needs. |
 | `tla` | A model of a protocol or state machine | `<Module>.model/` beside the owning source | The host keeps its code; trace replay ties model and code by tests, not proof |
 
 ### Load PDD Kit's environment
@@ -115,14 +115,16 @@ The command installs nothing. After an install, load the lines again so the shel
 
 ## 2. Lay out the project
 
-An in-place backend (Verus, LemmaScript, PAL, pal-csharp) proves the user's code where it lives and keeps
-everything in the user's own crate or package, with no folder of its own: each function's contract,
-invariants and proof hints sit on the function in the user's own file; each crate or package has one spec
-module, inside it and seen only by the verifier, for the specs of outside types and functions and the
-lemmas several files share (LemmaScript puts each import's contract beside the import instead, on a
-declaration TypeScript erases); every assumption carries a `// TRUSTED: <why>` comment directly above it;
-and the SPOTs are the project's own tests, each marked `pdd_spot`, that the verifier proves and the test
-runner runs. Keep each TLA+ model in `<Module>.model/` beside the code that owns the behavior. Use the
+In-place backends keep contracts, invariants and proof hints on the user's functions.
+Each crate or package has one spec module, inside it, for shared lemmas and contracts for outside calls. In TypeScript, put
+an import's contract beside the import on a declaration TypeScript erases. In C#, keep declarations
+that Release must resolve visible in `PalSpecs.cs`. Use `#if PAL` only for declarations Release never needs.
+
+Every assumption carries a `// TRUSTED: <why>` comment directly above it.
+Mark a correct example `pdd_spot` so the verifier proves it and the test runner runs it.
+Check its false twin (`pdd_refute`) outside the normal test run. The verifier must reject the wrong answer.
+
+Keep each TLA+ model in `<Module>.model/` beside the code that owns the behavior. Use the
 nearest common source owner for a shared protocol. Never copy code into a folder of its own and have the
 host import a proven core from there. Readable plans and research
 mirror the [target modules](../create-plan-artifact/references/layout.md) under `plans/` and `research/`,

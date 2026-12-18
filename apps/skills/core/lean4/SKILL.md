@@ -116,9 +116,13 @@ Keep scratch files in `/tmp` (or use `lean_run_code`), never in the repository.
 
 - `lake build` passes, with no `sorry` in the agreed scope. `declaration uses sorry` is only a warning to Lake;
   use `lake --wfail build` on the relevant targets to fail on warnings.
-- `#print axioms Name`, or `pdd-kit tool lemmascript report <file.ts> --axioms` for a file's modules, shows only `propext`,
-  `Classical.choice` and `Quot.sound`. `sorryAx` means a `sorry` is still reached; any other axiom, `native_decide`
-  or `implemented_by` is something trusted that someone must have agreed to.
+- For native Lean, check `#print axioms Name` for dependencies beyond `propext`, `Classical.choice` and
+  `Quot.sound`. `sorryAx` means an unfinished proof. Get explicit agreement for any extra trust, including
+  `native_decide` or `@[implemented_by]`.
+- For TypeScript, inspect `pdd-kit tool lemmascript report <file.ts> --axioms`. Beyond Lean's three standard
+  axioms, [LemmaScript's trust gate](../lemmascript-typescript/SKILL.md#trust-gate) allows only the `<f>_spec`
+  axioms `lsc` generates for externs. It rejects `native_decide`, `sorryAx`, `@[extern]` and `@[implemented_by]`
+  regardless of plan approval.
 - Every statement is exactly as it was.
 
 ## When the statement is false

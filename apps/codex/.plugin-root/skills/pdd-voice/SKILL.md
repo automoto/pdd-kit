@@ -22,7 +22,8 @@ the reader most needs. Say each one plainly, once. Make fewer claims instead.
 
 Lead with the answer in the person's words. Always draw one real journey from the caller's action to the
 result they see. Show the entrypoint, the decision, who changes what and the important refusal or recovery
-path. Show where information crosses a trust boundary and what the checks leave out.
+path. Show where information crosses a trust boundary and what the checks leave out. In a plan, put this
+journey in the Summary. Each invariant's diagram shows only the rule its title states.
 
 - **Budget the reader's attention.** Aim for one screen: one conclusion, one picture, one implication.
   Lead with the decision that matters most. Let the reader open the plan for detail. Never hide a
@@ -137,8 +138,12 @@ Readers see a plan, a pull request or a chat. pdd-kit's stages, your agent's too
 names from inside the tools, and a reader who has to decode them approves what they didn't follow. So write what
 the reader sees or decides, in words a newcomer to the project understands. Keep the code's own names
 (`issue_refund`, `POST /api/refunds`), and name a checker with what it does the first time: "Verus, the tool that
-checks Rust code against its spec". Name a command only to tell someone to run it, in code: "run `cargo verus
-verify` in `uploads/`".
+checks Rust code against its spec".
+
+Put commands in backticks. Distinguish what the reader should run from what you ran and the result you saw:
+
+- **Instruction:** "Run `pdd-kit tool plan check plans/jobs/enqueue.md` from the repository root."
+- **Evidence:** "`pdd-kit tool plan check plans/jobs/enqueue.md` exited 1. The quota diagram needs a caption."
 
 | Word from inside the tools | What to write |
 | --- | --- |

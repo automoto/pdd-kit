@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.0.11] - 2026-12-18
+
+### Fixed
+
+- Kiro CLI goes directly to the right skill when you name a verifier, model or workflow step. ([#706](https://github.com/githubnext/pdd-kit/issues/706))
+
 ## [0.0.4] - 2026-12-14
 
 ### Added

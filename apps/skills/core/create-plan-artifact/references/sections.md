@@ -31,11 +31,16 @@ picture stands in no fold of its own. The caption is one or two sentences with r
 each color the figure uses. A Mermaid `title:` stays a short heading, and an image's `alt` stays the screen-reader
 text; the caption is what everyone reads.
 
-The only code is the formal spec, or the formal model's code for a unit checked through one, inside an
-invariant's fold. The implementation, a signature, a trusted piece's contract and a command that runs a
-test stay in the code and are linked from the plan; Gherkin and Mermaid are pictures of behavior, not code in
-this sense. `pdd-kit tool plan check plans/<key>.md` refuses a description or other code outside its place, and such a
-plan isn't ready to prove until it is fixed.
+The plan shows only formal code. Put a [link to the source lines](#links-to-code) above each formal block.
+
+- In the entrypoint's `Formal spec` fold, show its full signature and whole contract with every promise comment.
+  Repeat both under `**Formal spec**` for each invariant it states, keeping only that invariant's own promise comment.
+  Include the [helper and trusted contracts](#the-formal-spec) the invariant relies on.
+- For a model, use the entrypoint's `Formal model` fold and each affected invariant's `**Formal model**` group.
+
+Keep implementation and proof bodies out of the plan. Gherkin scenarios and Mermaid diagrams describe behavior.
+Put check commands and their results in the hand-off, not in the plan. `pdd-kit tool plan check plans/<key>.md`
+refuses a description or code outside its place.
 
 A plan calls a SPOT, a concrete example the checker proves from the spec alone, a test: the Gherkin tag
 `@test`, the fold's `**Tests**` label and the Glossary say test, and the Glossary's Test entry lists SPOT
@@ -77,7 +82,7 @@ add the label, and leave the text as they wrote it.
 `# Entrypoints` has exactly one heading for the real entrypoint as its caller sees it (a route, a command,
 an exported function, a screen's component), linked to its code at a commit (see [Links to code](#links-to-code)):
 ``## 1. `<route or command>` → [`<function>`](<permalink>)``. The heading names the function the caller reaches,
-and each formal spec under it opens with that function's contract. For a protocol involving several operations,
+and each formal spec for a proof opens with that function's contract. For a protocol involving several operations,
 state each one's own guarantee, cross-link the participants and [share the model reasoning](layout.md#write-the-pair).
 
 The heading is about the entrypoint itself. Its invariants specify the function the caller reaches: the spec
@@ -101,8 +106,8 @@ drift apart:
 Then come its subsections, in this order, as they apply:
 
 - `### Formal Spec` holds the entrypoint's own fold, titled `Formal spec`, the label its invariants' folds give
-  the same group. It holds the link to the entrypoint's lines and its whole contract, the comment above each
-  promising clause the sentence of the invariant it states, so the contract reads as the list of its invariants.
+  the same group. Link the entrypoint's lines, then show its full signature and whole contract.
+  Each promise comment repeats the sentence of the invariant it states.
   An entrypoint whose own contract the proofs assume gets this fold too.
 - `### Formal Model` holds the fold `Formal model`, for an entrypoint checked through a TLA+ model: the
   model's statement of each invariant, its comment that invariant's sentence.
@@ -128,9 +133,9 @@ no other fold but its tests' disclosures, so its parts are labelled inside it:
 3. **`**Formal spec**`** for a check in place and **`**Formal model**`** for a check through a model, as they
    apply, each a bold label, never a fold (the folds titled so are the entrypoint's own), then links to lines and
    the code they link. Every invariant with a formal group
-   shows its own, even when the invariant above it shows the same contract or model: repeat it. The code is the
-   entrypoint's fold's code with this invariant's comment alone: the clauses that state it carry its sentence, and
-   the others show without their comments (see [The invariants' own words](#the-invariants-own-words)).
+   shows its own, even when the invariant above it shows the same contract or model: repeat it.
+   When repeating the entrypoint's contract, keep all clauses and only this invariant's promise comment
+   (see [The invariants' own words](#the-invariants-own-words)).
 4. **`**Tests**`**, last: one disclosure per test, `<details><summary>Scenario: <its name></summary>`, closed until a
    reader opens it. Each holds one `Scenario:` in Gherkin, named in plain words, with real values, the result that is
    forced, and what changes or stays the same; a computer use test's disclosure holds its captioned storyboard after it. The summary is `Scenario: `
@@ -143,10 +148,13 @@ a LemmaScript extern, a trusted PAL or pulse-csharp contract, a TLA+ assumption,
 contract. Its fold has the same parts in the same order, its formal group quoting that contract with this
 invariant's comment alone, and its tests' tags say what runs the code.
 Look for that contract before you conclude there is none: search the formal source for the invariant's sentence
-and for the contracts of the functions its tests run, and annotate an unannotated one. In the plan's repository,
-`pdd-kit tool plan check` refuses a fold with no formal group when a contract or a model there carries its sentence
-as a comment, and asks about a contract on its entrypoint that carries no invariant's sentence. Only an invariant
-with no contract or model anywhere holds its diagram and its tests alone.
+and for the contracts of the functions its tests run. Add missing annotations when writing the spec.
+For approved contracts or a documentation-only request, report missing annotations instead of editing the source.
+
+`pdd-kit tool plan check` looks for the invariant's sentence in contract and model comments in the repository.
+If it finds the sentence, it refuses a fold with no formal group. If the entrypoint's contract has no invariant
+comments, it asks whether that contract states the invariant. Only a rule with no contract or model anywhere
+holds its diagram and tests alone.
 
 An open question about the invariant is one `Still open:` line in its fold, as
 [Decisions and open questions](#decisions-and-open-questions) says.
@@ -209,7 +217,7 @@ Some diagrams that often fit, as starting points rather than a closed list:
 | --- | --- |
 | a state, and the moves allowed between states | `stateDiagram-v2`, with the forbidden move shown as refused |
 | an exchange between a caller and a service, an API or a protocol | `sequenceDiagram`, with the real request and reply |
-| a decision ("only when", "refused unless") | `flowchart`, the guard a diamond, with both outcomes |
+| a decision ("only when", "refused unless") | `flowchart`, with the condition in a diamond and only the outcomes this rule states |
 | data moving between components, or who owns what | `flowchart LR`, components as boxes and the data on the arrows |
 | the calls one entrypoint makes, in order | a call tree, `flowchart TD` |
 | a screen's structure | a component tree, `flowchart TD`, with the state that matters |
@@ -272,7 +280,7 @@ alone, each followed by the code it links, in a fence of the backend's own langu
    own contract. An entrypoint the checker trusts rather than proves (Verus's `external_body` with
    its `// TRUSTED:` reason) shows its contract all the same, and tests that run the code check its invariants,
    which carry no `@test` scenario. A stub still to be proven carries no such reason. An entrypoint with no contract
-   yet shows its code marked `// proposed`.
+   yet shows its proposed signature marked `// proposed`.
 2. **A helper's contract**, when the entrypoint's contract or a test of this invariant relies on it, such as
    the `ensures` that ties a validation helper to the spec, or a trusted piece's contract that states this
    invariant; the group still opens with the entrypoint's. When only a callee's contract states an invariant that
@@ -367,7 +375,9 @@ reasoning in research. Record the intent review here too. Never copy a private t
   answer and any chat link together in one top-level bullet. For example:
   `- **Refund deadline.** End of day or exact time? **Answer:** Exact time.`
 - **An open question** records the options and assumption instead of `**Answer:**`. In the affected fold write
-  "Still open: <question>. Until someone answers, the plan assumes <answer>." Don't claim approval.
+  "Still open: <question>. Until someone answers, the plan assumes <answer>." If the person explicitly requests
+  proof under that assumption, record the request separately. It doesn't answer the question or replace the
+  [readiness checks](../../pdd-plan/SKILL.md#6-write-the-plan).
 - **Calls you made yourself** (a design choice no caller sees, a bound to check, which piece the proofs
   trust) are written as the behavior they chose. Report each in the hand-off with its reason and, when you
   know one well, a long-maintained project that handles the same case the same way, so the engineer can
@@ -421,15 +431,15 @@ to the code, for which a trace replay gives evidence, a dependency's behavior) g
 link to its trusted contract in the code. A piece with no contract, such as a clock or the browser's
 rendering, links the code that relies on it. A piece another plan proves is still assumed here, and its entry
 says which plan proves it. `*(confirmed)*` replaces `*(assumed)*` once the engineer
-confirms it. The contract stays in the code, with its `// TRUSTED: <why>` comment directly above it: its
-declaration and **whole contract**, every hypothesis and the conclusion, body elided. These contracts are the
-plan's formal spec annotations for the logic the code depends on. A contract records an assumption about the
-real code, so each clause says what that code does, whatever a proof would need. The two directions fail
-differently: a conclusion stronger than the real code delivers lets proofs succeed on a false fact; a
-hypothesis weaker than the real code needs lets proven callers pass inputs the code mishandles.
+confirms it. Keep the `// TRUSTED: <why>` comment directly above the contract in the source. Quote the declaration
+and **whole contract** in the relevant invariant's formal spec. Keep every hypothesis and the conclusion, but omit
+the implementation body.
 
-An empirical test covers each clause, under the invariant that rests on it, whose fold quotes the same contract
-under its formal spec. A trusted conclusion gets a test
+A contract records an assumption about the real code. State what the code does, not what a proof needs.
+A conclusion stronger than the real code delivers lets proofs succeed on a false fact.
+A hypothesis weaker than the real code needs lets proven callers pass inputs the code mishandles.
+
+An empirical test covers each clause under the invariant that rests on it. A trusted conclusion gets a test
 that the real code delivers it on inputs meeting the hypotheses; a trusted hypothesis gets a case just inside
 its edge and one just outside, in the same block. A mock of the trusted piece checks neither. A clause no test covers stays visible as a gap.
 
@@ -500,7 +510,6 @@ pub fn issue_refund(charge: &mut Charge, amount: u64) -> (r: Result<RefundId, Re
 flowchart LR
     ask["refund of 41 on a charge of 100, 60 refunded"] --> left{"41 at most the 40 left?"}
     left -- no --> refused["Refused: OverRefund, still 60 refunded"]
-    left -- yes --> added["added to what is refunded"]
 ```
 
 **Caption:** A refund of 41 with 40 left fails the check and is refused, and the charge still shows 60 refunded.

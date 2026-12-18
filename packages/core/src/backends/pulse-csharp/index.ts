@@ -27,7 +27,7 @@ import { printedPath } from "../../workflows/lib/printed-path.ts";
 export const pulseCsharpLayout = {
     root: "<project>",
     spec: unitSource,
-    specModule: "<project>/PalSpecs.cs, compiled only with PAL defined",
+    specModule: "<project>/PalSpecs.cs",
     spots: "<project>'s own test project: a test method marked pdd_spot that calls the code, with Pal.Assert for palcs and the runner's Assert",
     clients: "<project>'s own test project, as the SPOTs",
     crosscheck: "<project>'s own test project",

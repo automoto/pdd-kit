@@ -75,10 +75,10 @@ export function isStep(word: string): boolean {
  * approval again.
  */
 export function transitionRefusal(current: string, next: string): string {
-  // A plan reaches approved only from plan.ready, proving only once approved, a result only from proving and shipping only after proved, while planning may follow any step
-  //@ ensures \result === "" <==> (isPlanningStep(next) || (next === "approved" && current === "plan.ready") || (isProvingStep(next) && (current === "approved" || isProvingStep(current))) || (isResultStep(next) && isProvingStep(current)) || (isShippingStep(next) && (current === "proved" || isShippingStep(current))))
+  // A plan needs approval before proving, a review round before proved, and proved before shipping. Planning can resume at any step
+  //@ ensures \result === "" <==> (isPlanningStep(next) || (next === "approved" && current === "plan.ready") || (isProvingStep(next) && (current === "approved" || isProvingStep(current))) || (isResultStep(next) && isProvingStep(current) && (next !== "proved" || current === "prove.attack")) || (isShippingStep(next) && (current === "proved" || isShippingStep(current))))
   // Note: the reason each refusal gives.
-  //@ ensures \result === (isPlanningStep(next) ? "" : next === "approved" ? (current === "plan.ready" ? "" : "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and start with Status: ready to prove") : isProvingStep(next) ? (current === "approved" || isProvingStep(current) ? "" : "proving starts only after the person approves the plan: record approved once they say to prove it") : isResultStep(next) ? (isProvingStep(current) ? "" : "a proof's result follows proving: record prove.implement first") : isShippingStep(next) ? (current === "proved" || isShippingStep(current) ? "" : "shipping follows a passing proof: record proved first") : "pdd-kit has no step " + next)
+  //@ ensures \result === (isPlanningStep(next) ? "" : next === "approved" ? (current === "plan.ready" ? "" : "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and start with Status: ready to prove") : isProvingStep(next) ? (current === "approved" || isProvingStep(current) ? "" : "proving starts only after the person approves the plan: record approved once they say to prove it") : next === "proved" && current !== "prove.attack" ? "record prove.attack --try N and finish both independent reviews in that round before recording proved" : isResultStep(next) ? (isProvingStep(current) ? "" : "a proof's result follows proving: record prove.implement first") : isShippingStep(next) ? (current === "proved" || isShippingStep(current) ? "" : "shipping follows a passing proof: record proved first") : "pdd-kit has no step " + next)
   if (isPlanningStep(next)) return "";
   if (next === "approved") {
     if (current === "plan.ready") return "";
@@ -88,6 +88,7 @@ export function transitionRefusal(current: string, next: string): string {
     if (current === "approved" || isProvingStep(current)) return "";
     return "proving starts only after the person approves the plan: record approved once they say to prove it";
   }
+  if (next === "proved" && current !== "prove.attack") return "record prove.attack --try N and finish both independent reviews in that round before recording proved";
   if (isResultStep(next)) {
     if (isProvingStep(current)) return "";
     return "a proof's result follows proving: record prove.implement first";
@@ -286,21 +287,14 @@ export function covers(target: string, folder: boolean, stem: string, unit: stri
   return stem !== "" && unit.slice(0, stem.length + 1) === stem + "." && unit.slice(stem.length + 1).indexOf("/") < 0;
 }
 
-/**
- * The step a gate's passing run records by itself, for a plan or a backend's setup at `current` ("" for none), or ""
- * when it records none: `plan check` records plan.check while the contracts are being written, `trust` records proved
- * while proving, `trust-gate` records ship.done while shipping, and `ready` records setup.ready for a setup that isn't
- * ready yet. The step's evidence is still checked, as for any claim.
- */
 export function gateStep(gate: string, current: string): string {
   // Each gate records only its own step, and only from the steps before it in its stage
-  //@ ensures \result === (gate === "plan check" && (current === "plan.intent" || current === "plan.backend" || current === "plan.spec") ? "plan.check" : gate === "trust" && isProvingStep(current) ? "proved" : gate === "trust-gate" && (current === "ship.build" || current === "ship.ci") ? "ship.done" : gate === "ready" && current !== "setup.ready" ? "setup.ready" : "")
+  //@ ensures \result === (gate === "plan check" && (current === "plan.intent" || current === "plan.backend" || current === "plan.spec") ? "plan.check" : gate === "trust-gate" && (current === "ship.build" || current === "ship.ci") ? "ship.done" : gate === "ready" && current !== "setup.ready" ? "setup.ready" : "")
   // A plan's step that a gate records may follow the plan's step, and never moves the plan back to an earlier milestone
   //@ ensures \result === "" || \result === "setup.ready" || (transitionRefusal(current, \result) === "" && milestoneOf(current) <= milestoneOf(\result))
   // Recording a gate's step once leaves the same gate no step to record again
   //@ ensures \result === "" || (\result !== current && gateStep(gate, \result) === "")
   if (gate === "plan check" && (current === "plan.intent" || current === "plan.backend" || current === "plan.spec")) return "plan.check";
-  if (gate === "trust" && isProvingStep(current)) return "proved";
   if (gate === "trust-gate" && (current === "ship.build" || current === "ship.ci")) return "ship.done";
   if (gate === "ready" && current !== "setup.ready") return "setup.ready";
   return "";
@@ -336,27 +330,23 @@ export function proofToolOf(backend: string): string {
   return backend === "tla" ? "tlc" : "trust";
 }
 
-/** The gate a backend command passed for this project, or "". Proof and setup both need this run's receipt. */
-export function backendGate(backend: string, tool: string, args: readonly string[], exitCode: number, inProject: boolean, recorded: boolean): string {
-  // Only a passing check of this project can trigger progress: a receipted proof or ready check, or a trust gate check rather than a write
-  //@ ensures \result === "trust" <==> (inProject && exitCode === 0 && recorded && ((backend === "tla" && tool === "tlc") || (backend !== "tla" && tool === "trust")))
+export function backendGate(tool: string, args: readonly string[], exitCode: number, inProject: boolean, recorded: boolean): string {
+  // Only a passing setup check with a receipt or a passing trust gate check for this project can advance progress
   //@ ensures \result === "ready" <==> (inProject && exitCode === 0 && recorded && tool === "ready")
   //@ ensures \result === "trust-gate" <==> (inProject && exitCode === 0 && tool === "trust-gate" && args.includes("--check"))
-  //@ ensures \result === "" || \result === "trust" || \result === "ready" || \result === "trust-gate"
+  //@ ensures \result === "" || \result === "ready" || \result === "trust-gate"
   if (exitCode !== 0 || !inProject) return "";
   if (tool === "trust-gate" && args.includes("--check")) return tool;
-  if (!recorded) return "";
-  if (tool === "ready") return tool;
-  if (tool === proofToolOf(backend)) return "trust";
+  if (recorded && tool === "ready") return tool;
   return "";
 }
 
 /** Whether this gate concerns this plan. Its subject is the checked plan's slug or the backend that ran. */
 export function planGate(gate: string, subject: string, slug: string, backends: readonly string[]): boolean {
-  // A plan check concerns only the named plan, a proof or trust gate only plans using that backend, and a setup check no plan
-  //@ ensures \result <==> ((gate === "plan check" && subject === slug) || ((gate === "trust" || gate === "trust-gate") && exists(i: nat, i < backends.length && backends[i] === subject)))
+  // A plan check concerns only the named plan, a trust gate only plans using that backend, and a setup check no plan
+  //@ ensures \result <==> ((gate === "plan check" && subject === slug) || (gate === "trust-gate" && exists(i: nat, i < backends.length && backends[i] === subject)))
   if (gate === "plan check") return subject === slug;
-  if (gate === "trust" || gate === "trust-gate") return backends.includes(subject);
+  if (gate === "trust-gate") return backends.includes(subject);
   return false;
 }
 
@@ -415,7 +405,19 @@ export function spotPlanningAnytime(): string {
   return transitionRefusal("proved", "plan.spec");
 }
 
-// pdd_spot: a result follows proving.
+// pdd_spot: implementation alone cannot finish a proof.
+//@ ensures \result === "record prove.attack --try N and finish both independent reviews in that round before recording proved"
+export function spotNeedsReview(): string {
+  return transitionRefusal("prove.implement", "proved");
+}
+
+// pdd_spot: a repair needs another review.
+//@ ensures \result === "record prove.attack --try N and finish both independent reviews in that round before recording proved"
+export function spotRepairNeedsReview(): string {
+  return transitionRefusal("prove.repair", "proved");
+}
+
+// pdd_spot: the agent can report success after independent review.
 //@ ensures \result === ""
 export function spotResultAfterProving(): string {
   return transitionRefusal("prove.attack", "proved");
@@ -712,9 +714,9 @@ export function spotGatePlanCheckKeepsProving(): string {
   return gateStep("plan check", "prove.implement");
 }
 
-// pdd_spot: a passing trust account records proved after a repair.
-//@ ensures \result === "proved"
-export function spotGateTrustProves(): string {
+// pdd_spot: a passing trust check leaves a repair open for another review.
+//@ ensures \result === ""
+export function spotGateTrustKeepsRepair(): string {
   return gateStep("trust", "prove.repair");
 }
 
@@ -736,10 +738,10 @@ export function spotGateReadyOnce(): string {
   return gateStep("ready", "setup.ready");
 }
 
-// pdd_spot: another passing trust account after proved records no second step.
+// pdd_spot: a passing trust check cannot finish an active review.
 //@ ensures \result === ""
-export function spotGateRepeat(): string {
-  return gateStep("trust", gateStep("trust", "prove.attack"));
+export function spotGateTrustKeepsReview(): string {
+  return gateStep("trust", "prove.attack");
 }
 
 // pdd_spot: a passing run on identical readable files counts.
@@ -778,34 +780,34 @@ export function spotCoverageEmpty(): boolean {
   return allCovered([], ["lib.rs"]);
 }
 
-// pdd_spot: a passing TLC run with a receipt is a proof gate for TLA+.
-//@ ensures \result === "trust"
-export function spotTlcCounts(): string {
-  return backendGate("tla", "tlc", ["Safety.tla"], 0, true, true);
+// pdd_spot: a passing TLC run supplies evidence but does not finish review.
+//@ ensures \result === ""
+export function spotTlcLeavesReview(): string {
+  return backendGate("tlc", ["Safety.tla"], 0, true, true);
 }
 
 // pdd_spot: a passing ready check with a receipt is a setup gate.
 //@ ensures \result === "ready"
 export function spotReadyCounts(): string {
-  return backendGate("verus", "ready", [], 0, true, true);
+  return backendGate("ready", [], 0, true, true);
 }
 
-// pdd_spot: a passing proof without a new receipt cannot trigger progress.
+// pdd_spot: a trust receipt does not finish review.
 //@ ensures \result === ""
-export function spotNoReceipt(): string {
-  return backendGate("verus", "trust", [], 0, true, false);
+export function spotTrustLeavesReview(): string {
+  return backendGate("trust", [], 0, true, true);
 }
 
 // pdd_spot: writing a trust gate does not check it.
 //@ ensures \result === ""
 export function spotGateWrite(): string {
-  return backendGate("verus", "trust-gate", [], 0, true, false);
+  return backendGate("trust-gate", [], 0, true, false);
 }
 
-// pdd_spot: trust concerns a plan using the backend among several.
+// pdd_spot: a trust gate check concerns a plan using the backend among several.
 //@ ensures \result === true
 export function spotPlanBackend(): boolean {
-  return planGate("trust", "tla", "refunds", ["verus", "tla"]);
+  return planGate("trust-gate", "tla", "refunds", ["verus", "tla"]);
 }
 
 // pdd_spot: checking a slug that names a backend does not check that backend’s plans.

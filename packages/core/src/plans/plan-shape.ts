@@ -1482,7 +1482,7 @@ export function planShapeMessage(problems: readonly ShapeProblem[]): string {
       case "prose":
         return `label "${found}" **Note:** if a member wrote it, and keep it where they put it; if the plan wrote it, move its fact into an invariant's title, a Gherkin line or the Glossary: outside the Summary the plan holds headings, each entrypoint's Description, folds, tests, diagrams and \`Still open:\` lines, with no other prose of its own`;
       case "code":
-        return `take out the code that starts "${found}": the only code is the formal spec or model, under "**${groupLabel("spec")}**" or "**${groupLabel("model")}**" in an invariant's fold`;
+        return `take out the code that starts "${found}": the only code is the formal spec or model, in the entrypoint's formal fold or under "**${groupLabel("spec")}**" or "**${groupLabel("model")}**" in an invariant's fold`;
       case "evidence":
         return "give the invariant its tests, as Gherkin whose tags say how each is checked";
       case "status":
@@ -1516,7 +1516,7 @@ export function planShapeMessage(problems: readonly ShapeProblem[]): string {
       case "glossary-preamble":
         return `move "${found}" into a "##" subsection: the Glossary's opening line stands alone before its first subsection`;
       case "glossary-code":
-        return `take out the code that starts "${found}": the Glossary holds terms in words, and the formal spec stays in the invariants' folds`;
+        return `take out the code that starts "${found}": the Glossary holds terms in words. Keep the formal spec in the entrypoint and invariant folds`;
       case "glossary-section":
         return expected === "##"
           ? `write the Glossary's subsection "${found}" as a "##" heading`

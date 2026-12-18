@@ -96,10 +96,10 @@ Everything sits in the user's own package; nothing goes in a folder of its own.
   import assert from "node:assert/strict";
   import { distance } from "./distance";
 
-  // pdd_spot: 8 and 2 are 6 apart.
+  // pdd_spot: 2 and 8 are 6 apart.
   //@ ensures \result === 6
   export function spotDistance(): number {
-    return distance(8, 2);
+    return distance(2, 8);
   }
   test("spotDistance", () => assert.equal(spotDistance(), 6));
 
@@ -166,6 +166,8 @@ functions and clauses, every `WARNING`, `claimcheck --claims-only`'s gaps, a def
 what can change, functions that use module-level state, names declared again or in a block on its own, changes to arrays and objects the Lean doesn't follow and calls it
 can't read, accessors, proxies and property definitions, union field reads the Lean gets wrong for some variant, generated files that differ from the committed ones, the trust
 annotations, the hand-written Lean's markers, and `NO PROOF` for each function without a `prove_correct`.
+
+### Trust gate
 
 The prove command and CI end with the trust gate: `pdd-kit tool lemmascript trust` in prove, and in CI the committed
 `.github/pdd-kit/trust-gate.mjs` with `PddKitAudit.lean` beside it, which `pdd-kit tool lemmascript trust-gate` writes. It

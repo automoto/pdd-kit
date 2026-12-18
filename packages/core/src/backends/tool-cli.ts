@@ -290,7 +290,7 @@ async function runReadyCheck(backend: ProofBackend, args: readonly string[], io:
   if (run.error !== undefined) io.err(`${backend.id}'s ready check couldn't start: ${run.error}\n`);
   else if (run.timed_out) io.err(`${backend.id}'s ready check took too long and was stopped.\n`);
   const recorded = await leaveReceipt(root, backend.id, "ready", exitCode, io, signal);
-  const gate = backendGate(backend.id, "ready", read.args, exitCode, true, recorded);
+  const gate = backendGate("ready", read.args, exitCode, true, recorded);
   if (gate === "ready") await recordGateRun(root, { gate, backend: backend.id }, io, signal);
   return exitCode;
 }
@@ -506,8 +506,8 @@ async function runBackendTool(backend: ProofBackend, name: string, args: readonl
     if (progress !== undefined && Number.isSafeInteger(exitCode)) {
       const { root, local, before } = progress;
       const recorded = before !== undefined && await leaveReceipt(root, backend.id, name, exitCode, io, signal, { args: read.args, help, before });
-      const gate = backendGate(backend.id, name, read.args, exitCode, local, recorded);
-      if (gate === "trust" || gate === "trust-gate") await recordGateRun(root, { gate, backend: backend.id }, io, signal);
+      const gate = backendGate(name, read.args, exitCode, local, recorded);
+      if (gate === "trust-gate") await recordGateRun(root, { gate, backend: backend.id }, io, signal);
     }
     return exitCode;
   } catch (error) {

@@ -14,24 +14,21 @@ code people run is the code that was proven. Each step below protects one of tho
 
 For native Lean, implement the approved declarations in their original modules. Follow
 [Native Lean projects](../lean4/SKILL.md#native-lean-projects) instead of backend-specific commands
-and receipts. Keep the approval, independent review and repair steps below. In a migration, compare
+and receipts. Keep the approval, independent review and repair steps below, but report the verdict in
+research instead of recording `proved` for native Lean. In a migration, compare
 the new code with the original on shared inputs. A Lean proof alone doesn't prove the port equivalent.
 
 Record each step per operation as you reach it, with `pdd-kit tool progress record <key> <step>`.
 Use the exact path under `plans/` without `.md` (`pdd-kit-manual`, Show the person where the run is).
-A passing `pdd-kit tool <backend> trust` (`tlc` for TLA+)
-records `proved` when each backend has checked a file of the plan and their current runs cover all its files.
-A passing `trust-gate --check` records `ship.done` when every required gate is current. Check
-`pdd-kit tool progress show` first and skip a step the gate already recorded. A recorded step never replaces
-the review below:
+A passing `pdd-kit tool <backend> trust` or `pdd-kit tool tla tlc` records only a receipt, never `proved`.
+The checker can't tell whether the spec matches the person's intent. That's part of the review.
 
 | When | Step |
 | --- | --- |
-| The person asked to prove a ready plan | `plan.ready`, then `approved`, then `prove.implement` when work starts |
-| Step 2 starts | `prove.implement` |
+| The person asked to prove a ready plan | `plan.ready`, then `approved`, then `prove.implement` when step 2 starts |
 | Each round of step 3 | `prove.attack --try <round>` |
 | Step 4 fixes what a round found | `prove.repair` |
-| The proof passes | `proved`, once current passing runs of `pdd-kit tool <backend> trust` (`tlc` for TLA+) cover every file the plan's formal specs link. Use each Rust file's own crate; `--files` covers only the files or folders it lists. Run TLC on every `<Name>.cfg` directly in each model folder with its sibling `<Name>.tla`. Separate runs count together, each target set's last run. A refusal names the files no passing run covered: "proved needs a passing run of pdd-kit tool lemmascript trust covering: src/a.ts" |
+| Both adversaries pass the same round and the receipts are current | `proved` for registered backends, as in step 4 |
 | The proof is blocked, or the rounds ran out | `blocked --note "<why>"` or `failed --note "<what remains>"` |
 
 ## 1. Start from the approved spec
@@ -41,21 +38,31 @@ Record only missing steps, in order. On a refusal, stop the sequence. Read the e
 prerequisite before retrying. If an answered review is still active, follow [the planning handoff](../pdd-plan/SKILL.md#after-an-answer).
 Don't use `blocked` during planning. It records a result only after proving starts.
 
+If the plan or research is missing, use `create-plan-artifact` to document the unchanged contracts the
+person approved. Link the actual source and tests in `plans/<key>.md` and explain the evidence and proof
+strategy in `research/<key>.md`. Follow the [source link rules](../create-plan-artifact/SKILL.md#how-to-write-one),
+including draft-only and no-commit requests. If the plan must stay in draft, report why and stop.
+
+Record `plan.backend --backend <backend>` for each registered backend in the plan before `plan.ready`.
+Check [readiness](../pdd-plan/SKILL.md#6-write-the-plan), including independent review and
+`pdd-kit tool plan check plans/<key>.md`. If the person already asked to prove these exact contracts,
+don't ask them again.
+
+Read the plan's first-line status, `## Decisions` and linked Glossary.
+Don't start proof work until the plan is `ready to prove` and the person has asked to prove it.
+For each open question, check that they explicitly asked to prove under its recorded assumption.
+If not, stop before proving. Don't guess a missing answer. Report any result that depends on the
+assumption as conditional. Once authorized, follow the proof strategy in research and prove the linked formal files.
+
 [Show the system](../pdd-voice/SKILL.md#show-the-system) as approved. Trace the public call through the
 real implementation, including refusals and the boundary where each effect happens. Keep proposed
 features out of the proof unless the approved contract includes them.
 
-Read `plans/<key>.md`, including its first-line status, `## Decisions` and linked Glossary. Follow the
-proof strategy in `research/<key>.md` and its shared evidence. Prove the actual linked formal files.
-A status other than `ready to prove` means the plan wasn't approved: say so in the report,
-and prove it only when the person asked for this plan to be proven. Never regenerate contracts from the
-plan's prose, weaken a clause, add a precondition, or change approved behavior to make a proof go through: a spec
-that is wrong or can't be met is a plan change, so stop and say so, and revise it with `pdd-plan`
-where you may. `pdd-kit tool <backend> knowledge <source file>` names the backend's skills and
-commands; load the skills, and set the backend up with `pdd-setup` if it isn't ready.
-
-Nobody answers questions during a proof. Use the plan's recorded assumption for each open question, or
-your best judgment where it records none, and list every judgment call and assumption in the report.
+Never regenerate contracts from the plan's prose, weaken a clause, add a precondition, or change
+approved behavior to make a proof go through. If the spec is wrong or can't be met, stop and report
+what needs to change. Return to `pdd-plan` for authorized revisions.
+`pdd-kit tool <backend> knowledge <source file>` names the backend's skills and commands; load the
+skills and set the backend up with `pdd-setup` if it isn't ready.
 
 ## 2. Implement and prove
 
@@ -122,15 +129,25 @@ one. When you can't start adversaries, the proof isn't done: report it as not at
 ## 4. Repair and repeat
 
 When either adversary breaks the claim, fix the underlying defect in the code or the proof, never by
-weakening the spec, then attack again. When the defect is the spec itself, such as a vacuous spec or
-requirements that contradict each other, stop: that is a plan change, so say so and revise the spec with
-`pdd-plan` where you may, for the person to approve, then prove and attack again. The proof passes when
-both adversaries fail to break it in the same round, each citing its own checker runs. Stop after ten
-rounds and report what remains.
+weakening the spec. After `prove.repair`, rerun the checks and start a new round with both adversaries,
+using the next number for `prove.attack --try <round>`. Don't carry a verdict over from before the repair.
+When the defect is the spec itself, such as a vacuous spec or requirements that contradict each other,
+stop: that is a plan change. Return to `pdd-plan` for revision and fresh approval before proving again.
+Stop after ten rounds and report what remains.
+
+Review passes when both adversaries fail to break it in the same round, each citing its own successful
+checker command, exit code and output.
+
+For registered backends, run `pdd-kit tool progress record <key> proved` from `prove.attack` only
+after both reviews pass and current passing receipts cover every file the plan's formal specs link.
+Each backend must cover at least one file. Combine runs, counting only the latest for each target set.
+Use each Rust file's own crate and respect the scope of `--files`. Run TLC on every `<Name>.cfg` directly
+in each model folder with its sibling `<Name>.tla`. On refusal, fix the missing evidence and retry before
+reporting a pass or shipping.
 
 ## 5. Ship it
 
-Unless the request is library-only or proof-only, wire the proof into the host's build and CI as
+After a pass, unless the request is library-only or proof-only, wire the proof into the host's build and CI as
 `pdd-ship` says: the artifact people run must be built from the verified code, which in place it already
 is, and a change that breaks the proof must fail CI. Run the build and an integration test that calls
 the verified code.
@@ -144,7 +161,7 @@ After the verdict, give the updated system diagram and its most important limit.
 coverage with the [proposed proof scope](../pdd-plan/references/architecture.md#minimize-what-must-be-trusted).
 Name the remaining assumptions. Keep performance and accessibility observations separate from proof results.
 
-Lead with the outcome: **pass** (each entrypoint proven as itself, attacked, and integrated, with each
+Lead with the outcome: **pass** (each entrypoint proven as itself, attacked, and integrated if in scope, with each
 command and exit code), **blocked** (a concrete blocker such as missing source or a contract the code
 can't meet), or **fail** (rounds ran out, naming what remains). Then give coverage, limitations, the
 trusted pieces, the assumptions and judgment calls, and how the build and CI now gate the proof. Only a

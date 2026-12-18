@@ -97,8 +97,11 @@ Never change the statement while cleaning up: it is the contract callers and the
 ## Done means
 
 No `sorry`, no error, and the statement exactly as it was. For native Lean, build the proof targets with
-`lake --wfail build` and check `#print axioms` as `lean4` describes. For TypeScript, LemmaScript's prove
-command fails on `declaration uses sorry`, and `pdd-kit tool lemmascript report <file.ts> --axioms` must show only `propext`,
-`Classical.choice` and `Quot.sound` for each theorem, besides a `native_decide` the plan names as trusted. If a
-proof seems to need a different statement or a new axiom, stop and report it: that is a change to the spec, the
-person's decision.
+`lake --wfail build` and check `#print axioms` as `lean4` describes.
+
+For TypeScript, inspect `pdd-kit tool lemmascript report <file.ts> --axioms` and run LemmaScript's prove
+command. It fails on `declaration uses sorry`. Its [trust gate](../lemmascript-typescript/SKILL.md#trust-gate)
+rejects `native_decide` even if the plan trusts the compiler. Try `decide` for small closed goals instead.
+
+If a proof seems to need a different statement or a new axiom, stop and report it: that is a change to the
+spec, the person's decision.

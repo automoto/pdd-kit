@@ -29,16 +29,16 @@ import {
   spotLeanModule,
   spotMatchingConfig,
   spotDifferentConfig,
-  spotGateRepeat,
+  spotGateTrustKeepsReview,
   spotProofCurrent,
   spotProofChanged,
   spotProofUnreadable,
   spotCoverageTogether,
   spotCoverageGap,
   spotCoverageEmpty,
-  spotTlcCounts,
+  spotTlcLeavesReview,
   spotReadyCounts,
-  spotNoReceipt,
+  spotTrustLeavesReview,
   spotGateWrite,
   spotPlanBackend,
   spotWrongPlan,
@@ -47,7 +47,7 @@ import {
   spotGateReadyOnce,
   spotGateShips,
   spotGateTrustBeforeApproval,
-  spotGateTrustProves,
+  spotGateTrustKeepsRepair,
   spotIsStep,
   spotMilestoneNotAStep,
   spotMilestoneResult,
@@ -61,6 +61,8 @@ import {
   spotReceiptStale,
   spotReceiptUncovered,
   spotResultAfterProving,
+  spotNeedsReview,
+  spotRepairNeedsReview,
   spotReviewCap,
   spotSetupClaimTry,
   spotShipAfterProved,
@@ -99,6 +101,20 @@ export function refuteProvingBeforeApproval(): string {
 //@ ensures \result === ""
 export function refuteApprovalWithoutReady(): string {
   return spotApprovalElsewhere();
+}
+
+// pdd_refute: skip_proof_review
+//@ skip
+//@ ensures \result === ""
+export function refuteSkipReview(): string {
+  return spotNeedsReview();
+}
+
+// pdd_refute: skip_review_after_repair
+//@ skip
+//@ ensures \result === ""
+export function refuteSkipReviewAfterRepair(): string {
+  return spotRepairNeedsReview();
 }
 
 // pdd_refute: ship_before_proved
@@ -199,11 +215,11 @@ export function refuteTrustProvesBeforeApproval(): string {
   return spotGateTrustBeforeApproval();
 }
 
-// pdd_refute: repeated_trust_records_twice
+// pdd_refute: trust_finishes_review
 //@ skip
 //@ ensures \result === "proved"
-export function refuteGateRepeat(): string {
-  return spotGateRepeat();
+export function refuteTrustFinishesReview(): string {
+  return spotGateTrustKeepsReview();
 }
 
 // pdd_refute: changed_proof_counts
@@ -220,11 +236,11 @@ export function refuteCoverageGap(): boolean {
   return spotCoverageGap();
 }
 
-// pdd_refute: trust_without_receipt_counts
+// pdd_refute: trust_finishes_proof
 //@ skip
 //@ ensures \result === "trust"
-export function refuteNoReceipt(): string {
-  return spotNoReceipt();
+export function refuteTrustFinishesProof(): string {
+  return spotTrustLeavesReview();
 }
 
 // pdd_refute: writing_a_gate_counts
@@ -273,6 +289,8 @@ test("spotProvingBeforeApproval", () => assert.equal(spotProvingBeforeApproval()
 test("spotApprovalFromReady", () => assert.equal(spotApprovalFromReady(), ""));
 test("spotApprovalElsewhere", () => assert.equal(spotApprovalElsewhere(), "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and start with Status: ready to prove"));
 test("spotPlanningAnytime", () => assert.equal(spotPlanningAnytime(), ""));
+test("spotNeedsReview", () => assert.equal(spotNeedsReview(), "record prove.attack --try N and finish both independent reviews in that round before recording proved"));
+test("spotRepairNeedsReview", () => assert.equal(spotRepairNeedsReview(), "record prove.attack --try N and finish both independent reviews in that round before recording proved"));
 test("spotResultAfterProving", () => assert.equal(spotResultAfterProving(), ""));
 test("spotShipBeforeProved", () => assert.equal(spotShipBeforeProved(), "shipping follows a passing proof: record proved first"));
 test("spotShipAfterProved", () => assert.equal(spotShipAfterProved(), ""));
@@ -322,20 +340,20 @@ test("spotFolderMissesSibling", () => assert.equal(spotFolderMissesSibling(), fa
 test("spotTopCoversAll", () => assert.equal(spotTopCoversAll(), true));
 test("spotGatePlanCheck", () => assert.equal(spotGatePlanCheck(), "plan.check"));
 test("spotGatePlanCheckKeepsProving", () => assert.equal(spotGatePlanCheckKeepsProving(), ""));
-test("spotGateTrustProves", () => assert.equal(spotGateTrustProves(), "proved"));
+test("spotGateTrustKeepsRepair", () => assert.equal(spotGateTrustKeepsRepair(), ""));
 test("spotGateTrustBeforeApproval", () => assert.equal(spotGateTrustBeforeApproval(), ""));
 test("spotGateShips", () => assert.equal(spotGateShips(), "ship.done"));
 test("spotGateReadyOnce", () => assert.equal(spotGateReadyOnce(), ""));
-test("spotGateRepeat", () => assert.equal(spotGateRepeat(), ""));
+test("spotGateTrustKeepsReview", () => assert.equal(spotGateTrustKeepsReview(), ""));
 test("spotProofCurrent", () => assert.equal(spotProofCurrent(), true));
 test("spotProofChanged", () => assert.equal(spotProofChanged(), false));
 test("spotProofUnreadable", () => assert.equal(spotProofUnreadable(), false));
 test("spotCoverageTogether", () => assert.equal(spotCoverageTogether(), true));
 test("spotCoverageGap", () => assert.equal(spotCoverageGap(), false));
 test("spotCoverageEmpty", () => assert.equal(spotCoverageEmpty(), false));
-test("spotTlcCounts", () => assert.equal(spotTlcCounts(), "trust"));
+test("spotTlcLeavesReview", () => assert.equal(spotTlcLeavesReview(), ""));
 test("spotReadyCounts", () => assert.equal(spotReadyCounts(), "ready"));
-test("spotNoReceipt", () => assert.equal(spotNoReceipt(), ""));
+test("spotTrustLeavesReview", () => assert.equal(spotTrustLeavesReview(), ""));
 test("spotGateWrite", () => assert.equal(spotGateWrite(), ""));
 test("spotPlanBackend", () => assert.equal(spotPlanBackend(), true));
 test("spotWrongPlan", () => assert.equal(spotWrongPlan(), false));

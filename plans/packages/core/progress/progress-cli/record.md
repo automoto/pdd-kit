@@ -16,7 +16,7 @@ Status: draft
 
 [PDD Kit scope and limits](../../../../../research/verification-scope.md) · [PDD Kit: show where verification stands, in every agent's terminal](../../../../../research/packages/core/progress/verification-progress.md)
 
-**Conditions and security:** Supply a valid target, step and required evidence. Readiness does not authorize proving without the person’s approval.
+**Conditions and security:** The person authorizes proving. The agent reports whether both independent reviewers passed the same round. PDD Kit checks the recorded step and current proof evidence, not the reviewers’ identities or verdicts.
 
 ## Decisions
 
@@ -26,7 +26,7 @@ The operation path replaces the old folder name. The approval and evidence requi
 
 # Entrypoints
 
-## 1. `pdd-kit tool progress record` → [`runProgress`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/progress-cli.ts#L349-L370), [`isStep`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L66-L68), `transitionRefusal`, `tryRefusal`, `waitingOn`, `milestoneOf`, `finishesMilestone`, `planClaimRefusal`, `setupClaimRefusal`, `quickClaimRefusal`, `triesAfter`, `evidenceNeeded`, `receiptProblem`, `recordedWorktree`, `covers`, `gateStep`, `currentProof`, `allCovered`, `backendGate`, `planGate`, `sourceCovers`, `checkedConfig`
+## 1. `pdd-kit tool progress record` → [`runProgress`](https://github.com/githubnext/pdd-kit/blob/efe9ac59f87271a63d5b33f4bc5e0ec154d789da/packages/core/src/progress/progress-cli.ts#L422-L444), [`isStep`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L66-L68), `transitionRefusal`, `tryRefusal`, `waitingOn`, `milestoneOf`, `finishesMilestone`, `planClaimRefusal`, `setupClaimRefusal`, `quickClaimRefusal`, `triesAfter`, `evidenceNeeded`, `receiptProblem`, `recordedWorktree`, `covers`, `gateStep`, `currentProof`, `allCovered`, `backendGate`, `planGate`, `sourceCovers`, `checkedConfig`
 
 - **Description:** Records a step of a plan's verification only when it follows the step before it and its evidence holds, and shows where verification stands.
 
@@ -43,14 +43,14 @@ export function isStep(word: string): boolean {
   //@ ensures \result <==> (isPlanStep(word) || isSetupStep(word) || isQuickStep(word))
 ```
 
-[`step-rules.ts:77-81`](https://github.com/githubnext/pdd-kit/blob/e13a4aa58387873c050bf8d2ee925c7bdbfe48f3/packages/core/src/progress/step-rules.ts#L77-L81)
+[`step-rules.ts:77-81`](https://github.com/githubnext/pdd-kit/blob/efe9ac59f87271a63d5b33f4bc5e0ec154d789da/packages/core/src/progress/step-rules.ts#L77-L81)
 
 ```typescript
 export function transitionRefusal(current: string, next: string): string {
-  // A plan reaches approved only from plan.ready, proving only once approved, a result only from proving and shipping only after proved, while planning may follow any step
-  //@ ensures \result === "" <==> (isPlanningStep(next) || (next === "approved" && current === "plan.ready") || (isProvingStep(next) && (current === "approved" || isProvingStep(current))) || (isResultStep(next) && isProvingStep(current)) || (isShippingStep(next) && (current === "proved" || isShippingStep(current))))
+  // A plan needs approval before proving, a review round before proved, and proved before shipping. Planning can resume at any step
+  //@ ensures \result === "" <==> (isPlanningStep(next) || (next === "approved" && current === "plan.ready") || (isProvingStep(next) && (current === "approved" || isProvingStep(current))) || (isResultStep(next) && isProvingStep(current) && (next !== "proved" || current === "prove.attack")) || (isShippingStep(next) && (current === "proved" || isShippingStep(current))))
   // Note: the reason each refusal gives.
-  //@ ensures \result === (isPlanningStep(next) ? "" : next === "approved" ? (current === "plan.ready" ? "" : "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and start with Status: ready to prove") : isProvingStep(next) ? (current === "approved" || isProvingStep(current) ? "" : "proving starts only after the person approves the plan: record approved once they say to prove it") : isResultStep(next) ? (isProvingStep(current) ? "" : "a proof's result follows proving: record prove.implement first") : isShippingStep(next) ? (current === "proved" || isShippingStep(current) ? "" : "shipping follows a passing proof: record proved first") : "pdd-kit has no step " + next)
+  //@ ensures \result === (isPlanningStep(next) ? "" : next === "approved" ? (current === "plan.ready" ? "" : "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and start with Status: ready to prove") : isProvingStep(next) ? (current === "approved" || isProvingStep(current) ? "" : "proving starts only after the person approves the plan: record approved once they say to prove it") : next === "proved" && current !== "prove.attack" ? "record prove.attack --try N and finish both independent reviews in that round before recording proved" : isResultStep(next) ? (isProvingStep(current) ? "" : "a proof's result follows proving: record prove.implement first") : isShippingStep(next) ? (current === "proved" || isShippingStep(current) ? "" : "shipping follows a passing proof: record proved first") : "pdd-kit has no step " + next)
 ```
 
 [`step-rules.ts:123-127`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L123-L127)
@@ -158,12 +158,12 @@ export function covers(target: string, folder: boolean, stem: string, unit: stri
   //@ ensures \result === (unit === target || (folder ? (target === "" || unit.slice(0, target.length + 1) === target + "/") : (stem !== "" && unit.slice(0, stem.length + 1) === stem + "." && unit.slice(stem.length + 1).indexOf("/") < 0)))
 ```
 
-[`step-rules.ts:295-301`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L295-L301)
+[`step-rules.ts:290-296`](https://github.com/githubnext/pdd-kit/blob/efe9ac59f87271a63d5b33f4bc5e0ec154d789da/packages/core/src/progress/step-rules.ts#L290-L296)
 
 ```typescript
 export function gateStep(gate: string, current: string): string {
   // Each gate records only its own step, and only from the steps before it in its stage
-  //@ ensures \result === (gate === "plan check" && (current === "plan.intent" || current === "plan.backend" || current === "plan.spec") ? "plan.check" : gate === "trust" && isProvingStep(current) ? "proved" : gate === "trust-gate" && (current === "ship.build" || current === "ship.ci") ? "ship.done" : gate === "ready" && current !== "setup.ready" ? "setup.ready" : "")
+  //@ ensures \result === (gate === "plan check" && (current === "plan.intent" || current === "plan.backend" || current === "plan.spec") ? "plan.check" : gate === "trust-gate" && (current === "ship.build" || current === "ship.ci") ? "ship.done" : gate === "ready" && current !== "setup.ready" ? "setup.ready" : "")
   // A plan's step that a gate records may follow the plan's step, and never moves the plan back to an earlier milestone
   //@ ensures \result === "" || \result === "setup.ready" || (transitionRefusal(current, \result) === "" && milestoneOf(current) <= milestoneOf(\result))
   // Recording a gate's step once leaves the same gate no step to record again
@@ -187,23 +187,22 @@ export function allCovered(required: readonly string[], checked: readonly string
   //@ ensures \result <==> (required.length > 0 && forall(k: nat, k < required.length ==> checked.includes(required[k])))
 ```
 
-[`step-rules.ts:340-345`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L340-L345)
+[`step-rules.ts:333-337`](https://github.com/githubnext/pdd-kit/blob/efe9ac59f87271a63d5b33f4bc5e0ec154d789da/packages/core/src/progress/step-rules.ts#L333-L337)
 
 ```typescript
-export function backendGate(backend: string, tool: string, args: readonly string[], exitCode: number, inProject: boolean, recorded: boolean): string {
-  // Only a passing check of this project can trigger progress: a receipted proof or ready check, or a trust gate check rather than a write
-  //@ ensures \result === "trust" <==> (inProject && exitCode === 0 && recorded && ((backend === "tla" && tool === "tlc") || (backend !== "tla" && tool === "trust")))
+export function backendGate(tool: string, args: readonly string[], exitCode: number, inProject: boolean, recorded: boolean): string {
+  // Only a passing setup check with a receipt or a passing trust gate check for this project can advance progress
   //@ ensures \result === "ready" <==> (inProject && exitCode === 0 && recorded && tool === "ready")
   //@ ensures \result === "trust-gate" <==> (inProject && exitCode === 0 && tool === "trust-gate" && args.includes("--check"))
-  //@ ensures \result === "" || \result === "trust" || \result === "ready" || \result === "trust-gate"
+  //@ ensures \result === "" || \result === "ready" || \result === "trust-gate"
 ```
 
-[`step-rules.ts:355-357`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L355-L357)
+[`step-rules.ts:345-347`](https://github.com/githubnext/pdd-kit/blob/efe9ac59f87271a63d5b33f4bc5e0ec154d789da/packages/core/src/progress/step-rules.ts#L345-L347)
 
 ```typescript
 export function planGate(gate: string, subject: string, slug: string, backends: readonly string[]): boolean {
-  // A plan check concerns only the named plan, a proof or trust gate only plans using that backend, and a setup check no plan
-  //@ ensures \result <==> ((gate === "plan check" && subject === slug) || ((gate === "trust" || gate === "trust-gate") && exists(i: nat, i < backends.length && backends[i] === subject)))
+  // A plan check concerns only the named plan, a trust gate only plans using that backend, and a setup check no plan
+  //@ ensures \result <==> ((gate === "plan check" && subject === slug) || (gate === "trust-gate" && exists(i: nat, i < backends.length && backends[i] === subject)))
 ```
 
 [`step-rules.ts:364-366`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/progress/step-rules.ts#L364-L366)
@@ -310,36 +309,31 @@ Scenario: progress-rules.ts's lists of steps, milestones and caps are the ones s
 </details>
 
 <details>
-<summary>A plan reaches approved only from plan.ready, proving only once approved, a result only from proving and shipping only after proved, while planning may follow any step</summary>
+<summary>A plan needs approval before proving, a review round before proved, and proved before shipping. Planning can resume at any step</summary>
 
 ```mermaid
-stateDiagram-v2
-  [*] --> Planning
-  Planning --> Ready: plan.ready
-  Ready --> Approved: approved
-  Approved --> Proving: prove.*
-  Proving --> Proving: prove.*
-  Proving --> Result: proved / blocked / failed
-  Result --> Shipping: ship.* (after proved)
-  Shipping --> Shipping: ship.*
-  Approved --> Planning: any planning step
-  Proving --> Planning: any planning step
-  Result --> Planning: any planning step
-  Shipping --> Planning: any planning step
+flowchart LR
+  Ready["Plan ready"] -->|Person approves| Work["Proving"]
+  Work --> Review["Independent review"]
+  Review -->|Repair needed| Repair["Repair"] --> Review
+  Review -->|Record proved| Done["Proven"] --> Ship["Shipping"]
+  Work --> Stop["Blocked or failed"]
+  Review --> Stop
+  Repair --> Stop
 ```
 
-**Caption:** Approval only from plan.ready, proving only once approved, a result only from proving, shipping only after proved; planning may follow anything.
+**Caption:** Only a review round can lead to `proved`. A repair requires another round. Returning to planning requires fresh approval before proving again.
 
 **Formal spec**
 
-[`step-rules.ts:77-81`](https://github.com/githubnext/pdd-kit/blob/e13a4aa58387873c050bf8d2ee925c7bdbfe48f3/packages/core/src/progress/step-rules.ts#L77-L81)
+[`step-rules.ts:77-81`](https://github.com/githubnext/pdd-kit/blob/efe9ac59f87271a63d5b33f4bc5e0ec154d789da/packages/core/src/progress/step-rules.ts#L77-L81)
 
 ```typescript
 export function transitionRefusal(current: string, next: string): string {
-  // A plan reaches approved only from plan.ready, proving only once approved, a result only from proving and shipping only after proved, while planning may follow any step
-  //@ ensures \result === "" <==> (isPlanningStep(next) || (next === "approved" && current === "plan.ready") || (isProvingStep(next) && (current === "approved" || isProvingStep(current))) || (isResultStep(next) && isProvingStep(current)) || (isShippingStep(next) && (current === "proved" || isShippingStep(current))))
+  // A plan needs approval before proving, a review round before proved, and proved before shipping. Planning can resume at any step
+  //@ ensures \result === "" <==> (isPlanningStep(next) || (next === "approved" && current === "plan.ready") || (isProvingStep(next) && (current === "approved" || isProvingStep(current))) || (isResultStep(next) && isProvingStep(current) && (next !== "proved" || current === "prove.attack")) || (isShippingStep(next) && (current === "proved" || isShippingStep(current))))
   // Note: the reason each refusal gives.
-  //@ ensures \result === (isPlanningStep(next) ? "" : next === "approved" ? (current === "plan.ready" ? "" : "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and start with Status: ready to prove") : isProvingStep(next) ? (current === "approved" || isProvingStep(current) ? "" : "proving starts only after the person approves the plan: record approved once they say to prove it") : isResultStep(next) ? (isProvingStep(current) ? "" : "a proof's result follows proving: record prove.implement first") : isShippingStep(next) ? (current === "proved" || isShippingStep(current) ? "" : "shipping follows a passing proof: record proved first") : "pdd-kit has no step " + next)
+  //@ ensures \result === (isPlanningStep(next) ? "" : next === "approved" ? (current === "plan.ready" ? "" : "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and start with Status: ready to prove") : isProvingStep(next) ? (current === "approved" || isProvingStep(current) ? "" : "proving starts only after the person approves the plan: record approved once they say to prove it") : next === "proved" && current !== "prove.attack" ? "record prove.attack --try N and finish both independent reviews in that round before recording proved" : isResultStep(next) ? (isProvingStep(current) ? "" : "a proof's result follows proving: record prove.implement first") : isShippingStep(next) ? (current === "proved" || isShippingStep(current) ? "" : "shipping follows a passing proof: record proved first") : "pdd-kit has no step " + next)
 ```
 
 **Tests**
@@ -397,14 +391,81 @@ Scenario: a planning step may follow a proof.
 </details>
 
 <details>
-<summary>Scenario: a result follows proving.</summary>
+<summary>Scenario: implementation alone cannot finish a proof.</summary>
+
+```gherkin
+@test @proved @spotNeedsReview
+Scenario: implementation alone cannot finish a proof.
+  Given transitionRefusal("prove.implement", "proved")
+  When  the rule decides
+  Then  it gives "record prove.attack --try N and finish both independent reviews in that round before recording proved"
+```
+
+</details>
+
+<details>
+<summary>Scenario: a repair needs another review.</summary>
+
+```gherkin
+@test @proved @spotRepairNeedsReview
+Scenario: a repair needs another review.
+  Given transitionRefusal("prove.repair", "proved")
+  When  the rule decides
+  Then  it gives "record prove.attack --try N and finish both independent reviews in that round before recording proved"
+```
+
+</details>
+
+<details>
+<summary>Scenario: the agent can report success after independent review.</summary>
 
 ```gherkin
 @test @proved @spotResultAfterProving
-Scenario: a result follows proving.
+Scenario: the agent can report success after independent review.
   Given transitionRefusal("prove.attack", "proved")
   When  the rule decides
   Then  it gives ""
+```
+
+</details>
+
+<details>
+<summary>Scenario: skip_proof_review</summary>
+
+```gherkin
+@test @refuted @refuteSkipReview
+Scenario: skip_proof_review
+  Given transitionRefusal("prove.implement", "proved")
+  When  the rule decides
+  Then  it gives "", which it can't
+```
+
+</details>
+
+<details>
+<summary>Scenario: skip_review_after_repair</summary>
+
+```gherkin
+@test @refuted @refuteSkipReviewAfterRepair
+Scenario: skip_review_after_repair
+  Given transitionRefusal("prove.repair", "proved")
+  When  the rule decides
+  Then  it gives "", which it can't
+```
+
+</details>
+
+<details>
+<summary>Scenario: a check passes before review</summary>
+
+```gherkin
+@integration @passed
+Scenario: a check passes before review
+  Given a person approved the plan and the proof check passed
+  When  the agent tries to record proved before review or immediately after a repair
+  Then  the claim is refused and the plan cannot enter shipping
+  When  the agent records another review round and reports success with current evidence
+  Then  the plan can enter shipping
 ```
 
 </details>
@@ -1631,26 +1692,22 @@ Scenario: a gate's run is bound to what it was given to check: its files, Verus'
 
 ```mermaid
 flowchart LR
-  G["a gate passes"] --> P{"plan check, the plan at plan.intent, plan.backend or plan.spec?"}
-  P -- yes --> C["plan.check"]
-  G --> T{"trust, the plan proving?"}
-  T -- yes --> V["proved"]
-  G --> S{"trust-gate --check, the plan at ship.build or ship.ci?"}
-  S -- yes --> D["ship.done"]
-  G --> R{"ready, the setup not ready yet?"}
-  R -- yes --> Y["setup.ready"]
+  G["Passing check"] -->|Plan in preparation| C["plan.check"]
+  G -->|Proof check| V["Receipt only"]
+  G -->|Current gate during shipping| D["ship.done"]
+  G -->|Setup not yet ready| Y["setup.ready"]
 ```
 
-**Caption:** A passing plan check moves a plan at plan.spec to plan.check, a passing trust account moves a proving plan to proved, a current trust gate moves a plan at ship.ci to ship.done, and a passing ready check moves a setup to setup.ready once. The step's evidence is still checked, as for any claim.
+**Caption:** A proof check never marks a plan proven. The agent still has to report the review result.
 
 **Formal spec**
 
-[`step-rules.ts:295-301`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L295-L301)
+[`step-rules.ts:290-296`](https://github.com/githubnext/pdd-kit/blob/efe9ac59f87271a63d5b33f4bc5e0ec154d789da/packages/core/src/progress/step-rules.ts#L290-L296)
 
 ```typescript
 export function gateStep(gate: string, current: string): string {
   // Each gate records only its own step, and only from the steps before it in its stage
-  //@ ensures \result === (gate === "plan check" && (current === "plan.intent" || current === "plan.backend" || current === "plan.spec") ? "plan.check" : gate === "trust" && isProvingStep(current) ? "proved" : gate === "trust-gate" && (current === "ship.build" || current === "ship.ci") ? "ship.done" : gate === "ready" && current !== "setup.ready" ? "setup.ready" : "")
+  //@ ensures \result === (gate === "plan check" && (current === "plan.intent" || current === "plan.backend" || current === "plan.spec") ? "plan.check" : gate === "trust-gate" && (current === "ship.build" || current === "ship.ci") ? "ship.done" : gate === "ready" && current !== "setup.ready" ? "setup.ready" : "")
   //@ ensures \result === "" || \result === "setup.ready" || (transitionRefusal(current, \result) === "" && milestoneOf(current) <= milestoneOf(\result))
   //@ ensures \result === "" || (\result !== current && gateStep(gate, \result) === "")
 ```
@@ -1671,14 +1728,14 @@ Scenario: a passing plan check records plan.check while the contracts are writte
 </details>
 
 <details>
-<summary>Scenario: a passing trust account records proved after a repair.</summary>
+<summary>Scenario: a passing trust check leaves a repair open for another review.</summary>
 
 ```gherkin
-@test @proved @spotGateTrustProves
-Scenario: a passing trust account records proved after a repair.
+@test @proved @spotGateTrustKeepsRepair
+Scenario: a passing trust check leaves a repair open for another review.
   Given gateStep("trust", "prove.repair")
   When  the rule decides
-  Then  it gives "proved"
+  Then  it gives ""
 ```
 
 </details>
@@ -1710,14 +1767,14 @@ Scenario: a passing ready check records setup.ready once.
 </details>
 
 <details>
-<summary>Scenario: a passing trust account records proved for each plan its backend proves, once every backend's passing runs cover the plan; a failing one records nothing</summary>
+<summary>Scenario: each plan needs coverage from all its backends</summary>
 
 ```gherkin
 @integration @passed
-Scenario: a passing trust account records proved for each plan its backend proves, once every backend's passing runs cover the plan; a failing one records nothing
+Scenario: each plan needs coverage from all its backends
   Given a Rust plan and a plan linking both the Rust file and two TypeScript files
   When  Verus fails, then passes, and LemmaScript checks one TypeScript file and then the other
-  Then  only the Rust plan advances with Verus, and the mixed plan waits for both TypeScript checks
+  Then  neither plan advances automatically and the mixed plan needs both TypeScript checks before the agent can record proved
 ```
 
 </details>
@@ -1770,18 +1827,18 @@ Scenario: in a project that keeps no progress record, the gates write nothing an
 flowchart LR
   A["plan at prove.implement"] -- "plan check passes" --> A
   B["plan at plan.ready"] -- "trust passes" --> B
-  C["plan at prove.repair"] -- "trust passes" --> D["proved, a later step"]
+  C["plan at prove.repair"] -- "trust passes" --> C
 ```
 
 **Caption:** A plan that is proving stays where it is when its plan check passes, and a plan waiting for approval isn't proved by a passing trust account.
 
 **Formal spec**
 
-[`step-rules.ts:295-301`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L295-L301)
+[`step-rules.ts:290-296`](https://github.com/githubnext/pdd-kit/blob/efe9ac59f87271a63d5b33f4bc5e0ec154d789da/packages/core/src/progress/step-rules.ts#L290-L296)
 
 ```typescript
 export function gateStep(gate: string, current: string): string {
-  //@ ensures \result === (gate === "plan check" && (current === "plan.intent" || current === "plan.backend" || current === "plan.spec") ? "plan.check" : gate === "trust" && isProvingStep(current) ? "proved" : gate === "trust-gate" && (current === "ship.build" || current === "ship.ci") ? "ship.done" : gate === "ready" && current !== "setup.ready" ? "setup.ready" : "")
+  //@ ensures \result === (gate === "plan check" && (current === "plan.intent" || current === "plan.backend" || current === "plan.spec") ? "plan.check" : gate === "trust-gate" && (current === "ship.build" || current === "ship.ci") ? "ship.done" : gate === "ready" && current !== "setup.ready" ? "setup.ready" : "")
   // A plan's step that a gate records may follow the plan's step, and never moves the plan back to an earlier milestone
   //@ ensures \result === "" || \result === "setup.ready" || (transitionRefusal(current, \result) === "" && milestoneOf(current) <= milestoneOf(\result))
   //@ ensures \result === "" || (\result !== current && gateStep(gate, \result) === "")
@@ -1848,19 +1905,19 @@ Scenario: trust_proves_before_approval
 
 ```mermaid
 flowchart LR
-  T["trust at prove.attack"] --> P["proved"]
-  P -- "trust again" --> P
+  A["plan.spec"] -- "plan check passes" --> B["plan.check"]
+  B -- "plan check passes again" --> B
 ```
 
-**Caption:** Another passing trust account finds a plan that is already proved. It adds no second step.
+**Caption:** Repeating the check leaves the plan at the same step without recording a second transition.
 
 **Formal spec**
 
-[`step-rules.ts:295-301`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L295-L301)
+[`step-rules.ts:290-296`](https://github.com/githubnext/pdd-kit/blob/efe9ac59f87271a63d5b33f4bc5e0ec154d789da/packages/core/src/progress/step-rules.ts#L290-L296)
 
 ```typescript
 export function gateStep(gate: string, current: string): string {
-  //@ ensures \result === (gate === "plan check" && (current === "plan.intent" || current === "plan.backend" || current === "plan.spec") ? "plan.check" : gate === "trust" && isProvingStep(current) ? "proved" : gate === "trust-gate" && (current === "ship.build" || current === "ship.ci") ? "ship.done" : gate === "ready" && current !== "setup.ready" ? "setup.ready" : "")
+  //@ ensures \result === (gate === "plan check" && (current === "plan.intent" || current === "plan.backend" || current === "plan.spec") ? "plan.check" : gate === "trust-gate" && (current === "ship.build" || current === "ship.ci") ? "ship.done" : gate === "ready" && current !== "setup.ready" ? "setup.ready" : "")
   //@ ensures \result === "" || \result === "setup.ready" || (transitionRefusal(current, \result) === "" && milestoneOf(current) <= milestoneOf(\result))
   // Recording a gate's step once leaves the same gate no step to record again
   //@ ensures \result === "" || (\result !== current && gateStep(gate, \result) === "")
@@ -1869,12 +1926,12 @@ export function gateStep(gate: string, current: string): string {
 **Tests**
 
 <details>
-<summary>Scenario: another passing trust account after proved records no second step.</summary>
+<summary>Scenario: a passing trust check cannot finish an active review.</summary>
 
 ```gherkin
-@test @proved @spotGateRepeat
-Scenario: another passing trust account after proved records no second step.
-  Given gateStep("trust", gateStep("trust", "prove.attack"))
+@test @proved @spotGateTrustKeepsReview
+Scenario: a passing trust check cannot finish an active review.
+  Given gateStep("trust", "prove.attack")
   When  the rule decides
   Then  it gives ""
 ```
@@ -1882,12 +1939,12 @@ Scenario: another passing trust account after proved records no second step.
 </details>
 
 <details>
-<summary>Scenario: repeated_trust_records_twice</summary>
+<summary>Scenario: trust_finishes_review</summary>
 
 ```gherkin
-@test @refuted @refuteGateRepeat
-Scenario: repeated_trust_records_twice
-  Given gateStep("trust", gateStep("trust", "prove.attack"))
+@test @refuted @refuteTrustFinishesReview
+Scenario: trust_finishes_review
+  Given gateStep("trust", "prove.attack")
   When  the rule decides
   Then  it gives "proved", which it can't
 ```
@@ -1895,14 +1952,14 @@ Scenario: repeated_trust_records_twice
 </details>
 
 <details>
-<summary>Scenario: only a successful TLC verdict on the plan's model advances it, and a repeat adds no history</summary>
+<summary>Scenario: a passing TLC verdict supplies evidence without ending review, and a repeat adds no history</summary>
 
 ```gherkin
 @integration @passed
-Scenario: only a successful TLC verdict on the plan's model advances it, and a repeat adds no history
+Scenario: a passing TLC verdict supplies evidence without ending review, and a repeat adds no history
   Given a proving TLA+ plan with a model and its configuration
   When  TLC fails, passes and then passes again
-  Then  only the first pass changes the record
+  Then  a passing receipt replaces the failure without changing the plan’s step
 ```
 
 </details>
@@ -1995,7 +2052,7 @@ Scenario: two missing fingerprints cannot show a proof current.
 Scenario: a proof that finishes after its input changed cannot record proved or leave a current receipt
   Given a proof of lib.rs in progress
   When  the file changes before the check returns success
-  Then  the command still succeeds but neither an automatic nor a manual claim advances the plan
+  Then  the command succeeds but the agent cannot claim proved with that receipt
 ```
 
 </details>
@@ -2089,7 +2146,7 @@ Scenario: an empty list is not evidence.
 Scenario: every backend must cover a file of the plan, not just have a passing run in the project
   Given a plan using Verus and LemmaScript and a passing Verus run covering the Rust file
   When  LemmaScript passes on an unrelated file, then on a file of the plan
-  Then  the plan is proved only after the second run
+  Then  only the second run supplies the missing evidence for a reviewed proof
 ```
 
 </details>
@@ -2110,46 +2167,44 @@ Scenario: a passing proof cannot ignore a missing file among the files the plan 
 </details>
 
 <details>
-<summary>Only a passing check of this project can trigger progress: a receipted proof or ready check, or a trust gate check rather than a write</summary>
+<summary>Only a passing setup check with a receipt or a passing trust gate check for this project can advance progress</summary>
 
 ```mermaid
 flowchart LR
   C["backend command"] --> L{"exit 0 in this project?"}
   L -- no --> N["no claim"]
   L -- yes --> W{"trust-gate --check?"}
-  W -- yes --> G["check shipping evidence"]
-  W -- no --> R{"new receipt?"}
+  W -- yes --> G["Check shipping evidence"]
+  W -- no --> R{"Ready with a receipt?"}
   R -- no --> N
-  R -- "ready" --> S["check setup evidence"]
-  R -- "trust or TLC for TLA+" --> P["check proof evidence"]
+  R -- yes --> S["Check setup evidence"]
 ```
 
-**Caption:** A nonzero exit never triggers a claim. Writing the trust gate is not checking it. A proof run or a ready check must have left its own receipt before the project checks the claim.
+**Caption:** Only setup and shipping checks can move progress automatically for a backend. A receipt alone does not finish review.
 
 **Formal spec**
 
-[`step-rules.ts:340-345`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L340-L345)
+[`step-rules.ts:333-337`](https://github.com/githubnext/pdd-kit/blob/efe9ac59f87271a63d5b33f4bc5e0ec154d789da/packages/core/src/progress/step-rules.ts#L333-L337)
 
 ```typescript
-export function backendGate(backend: string, tool: string, args: readonly string[], exitCode: number, inProject: boolean, recorded: boolean): string {
-  // Only a passing check of this project can trigger progress: a receipted proof or ready check, or a trust gate check rather than a write
-  //@ ensures \result === "trust" <==> (inProject && exitCode === 0 && recorded && ((backend === "tla" && tool === "tlc") || (backend !== "tla" && tool === "trust")))
+export function backendGate(tool: string, args: readonly string[], exitCode: number, inProject: boolean, recorded: boolean): string {
+  // Only a passing setup check with a receipt or a passing trust gate check for this project can advance progress
   //@ ensures \result === "ready" <==> (inProject && exitCode === 0 && recorded && tool === "ready")
   //@ ensures \result === "trust-gate" <==> (inProject && exitCode === 0 && tool === "trust-gate" && args.includes("--check"))
-  //@ ensures \result === "" || \result === "trust" || \result === "ready" || \result === "trust-gate"
+  //@ ensures \result === "" || \result === "ready" || \result === "trust-gate"
 ```
 
 **Tests**
 
 <details>
-<summary>Scenario: a passing TLC run with a receipt is a proof gate for TLA+.</summary>
+<summary>Scenario: a passing TLC run supplies evidence but does not finish review.</summary>
 
 ```gherkin
-@test @proved @spotTlcCounts
-Scenario: a passing TLC run with a receipt is a proof gate for TLA+.
-  Given backendGate("tla", "tlc", ["Safety.tla"], 0, true, true)
+@test @proved @spotTlcLeavesReview
+Scenario: a passing TLC run supplies evidence but does not finish review.
+  Given backendGate("tlc", ["Safety.tla"], 0, true, true)
   When  the rule decides
-  Then  it gives "trust"
+  Then  it gives ""
 ```
 
 </details>
@@ -2160,7 +2215,7 @@ Scenario: a passing TLC run with a receipt is a proof gate for TLA+.
 ```gherkin
 @test @proved @spotReadyCounts
 Scenario: a passing ready check with a receipt is a setup gate.
-  Given backendGate("verus", "ready", [], 0, true, true)
+  Given backendGate("ready", [], 0, true, true)
   When  the rule decides
   Then  it gives "ready"
 ```
@@ -2168,12 +2223,12 @@ Scenario: a passing ready check with a receipt is a setup gate.
 </details>
 
 <details>
-<summary>Scenario: a passing proof without a new receipt cannot trigger progress.</summary>
+<summary>Scenario: a trust receipt does not finish review.</summary>
 
 ```gherkin
-@test @proved @spotNoReceipt
-Scenario: a passing proof without a new receipt cannot trigger progress.
-  Given backendGate("verus", "trust", [], 0, true, false)
+@test @proved @spotTrustLeavesReview
+Scenario: a trust receipt does not finish review.
+  Given backendGate("trust", [], 0, true, true)
   When  the rule decides
   Then  it gives ""
 ```
@@ -2181,12 +2236,12 @@ Scenario: a passing proof without a new receipt cannot trigger progress.
 </details>
 
 <details>
-<summary>Scenario: trust_without_receipt_counts</summary>
+<summary>Scenario: trust_finishes_proof</summary>
 
 ```gherkin
-@test @refuted @refuteNoReceipt
-Scenario: trust_without_receipt_counts
-  Given backendGate("verus", "trust", [], 0, true, false)
+@test @refuted @refuteTrustFinishesProof
+Scenario: trust_finishes_proof
+  Given backendGate("trust", [], 0, true, true)
   When  the rule decides
   Then  it gives "trust", which it can't
 ```
@@ -2199,7 +2254,7 @@ Scenario: trust_without_receipt_counts
 ```gherkin
 @test @proved @spotGateWrite
 Scenario: writing a trust gate does not check it.
-  Given backendGate("verus", "trust-gate", [], 0, true, false)
+  Given backendGate("trust-gate", [], 0, true, false)
   When  the rule decides
   Then  it gives ""
 ```
@@ -2212,7 +2267,7 @@ Scenario: writing a trust gate does not check it.
 ```gherkin
 @test @refuted @refuteGateWrite
 Scenario: writing_a_gate_counts
-  Given backendGate("verus", "trust-gate", [], 0, true, false)
+  Given backendGate("trust-gate", [], 0, true, false)
   When  the rule decides
   Then  it gives "trust-gate", which it can't
 ```
@@ -2248,12 +2303,12 @@ Scenario: a receipt binds targets through a link above the project, never throug
 </details>
 
 <details>
-<summary>A plan check concerns only the named plan, a proof or trust gate only plans using that backend, and a setup check no plan</summary>
+<summary>A plan check concerns only the named plan, a trust gate only plans using that backend, and a setup check no plan</summary>
 
 ```mermaid
 flowchart LR
   G["passing gate"] -- "plan check" --> S["same slug"]
-  G -- "trust or trust-gate" --> B["plans using the backend"]
+  G -- "trust-gate" --> B["plans using the backend"]
   G -- "ready" --> N["no plan"]
 ```
 
@@ -2261,23 +2316,23 @@ flowchart LR
 
 **Formal spec**
 
-[`step-rules.ts:355-357`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L355-L357)
+[`step-rules.ts:345-347`](https://github.com/githubnext/pdd-kit/blob/efe9ac59f87271a63d5b33f4bc5e0ec154d789da/packages/core/src/progress/step-rules.ts#L345-L347)
 
 ```typescript
 export function planGate(gate: string, subject: string, slug: string, backends: readonly string[]): boolean {
-  // A plan check concerns only the named plan, a proof or trust gate only plans using that backend, and a setup check no plan
-  //@ ensures \result <==> ((gate === "plan check" && subject === slug) || ((gate === "trust" || gate === "trust-gate") && exists(i: nat, i < backends.length && backends[i] === subject)))
+  // A plan check concerns only the named plan, a trust gate only plans using that backend, and a setup check no plan
+  //@ ensures \result <==> ((gate === "plan check" && subject === slug) || (gate === "trust-gate" && exists(i: nat, i < backends.length && backends[i] === subject)))
 ```
 
 **Tests**
 
 <details>
-<summary>Scenario: trust concerns a plan using the backend among several.</summary>
+<summary>Scenario: a trust gate check concerns a plan using the backend among several.</summary>
 
 ```gherkin
 @test @proved @spotPlanBackend
-Scenario: trust concerns a plan using the backend among several.
-  Given planGate("trust", "tla", "refunds", ["verus", "tla"])
+Scenario: a trust gate check concerns a plan using the backend among several.
+  Given planGate("trust-gate", "tla", "refunds", ["verus", "tla"])
   When  the rule decides
   Then  it gives true
 ```
@@ -2478,7 +2533,7 @@ Scenario: a TypeScript source covers the proof of its named Lean module.
 Scenario: Verus credits only its crate-relative --files, never an outside crate or an unchecked Rust file
   Given a plan linking three Rust sources and one test in a crate
   When  an outside check passes, then a partial --files check and then one for the last file
-  Then  no outside receipt is written and only the last check advances the plan
+  Then  no outside receipt is written and the last check supplies the remaining evidence for proved
 ```
 
 </details>
@@ -2491,7 +2546,7 @@ Scenario: Verus credits only its crate-relative --files, never an outside crate 
 Scenario: a parent crate never checks a nested crate, other languages, or files of unknown kind
   Given plans linking a nested package and files of other kinds
   When  a parent crate passes, then the nested crate passes
-  Then  only the nested crate's own check advances its Rust plan
+  Then  only the nested crate's own check supplies evidence for its Rust plan
 ```
 
 </details>
@@ -2504,7 +2559,7 @@ Scenario: a parent crate never checks a nested crate, other languages, or files 
 Scenario: LemmaScript credits the checked module's own generated names, not arbitrary same-stem files
   Given a source with a lean-module directive and a second source with an mts suffix
   When  the two source files pass
-  Then  only the plan naming their own Lean files advances
+  Then  only the plan naming their own Lean files has sufficient evidence for proved
 ```
 
 </details>
@@ -2597,7 +2652,7 @@ Scenario: other_module_checks_full
 Scenario: TLC needs every configuration beside a linked model to pass with its own module
   Given a model with three sibling configurations and another under crosscheck
   When  one passes, another fails, a mismatched pair passes and then the third passes
-  Then  the failed configuration is still required, and its own passing rerun proves the model
+  Then  the failed configuration remains required until its own passing rerun completes the evidence
 ```
 
 </details>

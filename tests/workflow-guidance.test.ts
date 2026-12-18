@@ -63,10 +63,11 @@ test("the manual reads a request to verify as formal verification of the impleme
   assert.match(manual, /formally verify the implementation against what it is meant to do/);
   assert.match(manual, /Tests, lint, a code review, a written spec, or a model nothing ties to the code are not a substitute/);
   assert.match(manual, /don't ask whether they meant formal verification/);
+  assert.match(manual, /names [^.]*backend, model or [^.]*step[^.]*that skill instead/i);
   assert.match(manual, /Explicit limits win: "tests only", "plan only" and "explain only" mean that work and nothing more/);
   assert.match(manual, /Don't silently reduce a codebase-wide request to one convenient function/);
   assert.match(manual, /\| Build, ship, CI gating, run or deploy \| `pdd-ship` \|/);
-  assert.match(manual, /`pdd-plan`, then `pdd-prove` once the plan is approved/);
+  assert.match(manual, /`pdd-plan`, then `pdd-prove`[^|]*ready[^|]*person [^|]*prove/i);
   const examples = (await readFile(join(skillsRoot, "core", "pdd-kit-manual", "references", "examples.md"), "utf8")).split("\n");
   for (const [prompt, next] of [
     ["help verify this codebase", /Formal verification of the implementation.*`pdd-plan`.*`pdd-prove`/],
@@ -90,6 +91,7 @@ test("new projects and fresh migrations default to native Lean without overridin
   for (const name of ["pdd-plan", "pdd-setup", "pdd-prove", "pdd-ship"]) {
     assert.match(await skill(name), /\.\.\/lean4\/SKILL\.md#native-lean-projects/, name);
   }
+  assert.match(await skill("pdd-prove"), /research instead of recording `proved` for native Lean/i);
   const lean = await skill("lean4");
   assert.match(lean, /pdd-kit tool lean install/);
   assert.match(lean, /Reuse an existing project's `lean-toolchain`/);
@@ -156,6 +158,23 @@ test("specs and proofs go in place: one spec module per crate or package, a TRUS
   assert.match(plan, /\*\*Never `verified\/`\.\*\* Nothing new goes there/);
 });
 
+test("the verifier proves the example that runs as a test and rejects the wrong answer separately", async () => {
+  for (const name of ["pdd-kit-manual", "pdd-plan", "pdd-setup"]) {
+    const text = await skill(name);
+    assert.match(text, /`pdd_spot`[^.]*verifier proves[^.]*test runner runs/i, name);
+    assert.match(text, /`pdd_refute`[^.]*outside [^.]*test run/i, name);
+    assert.match(text, /verifier must reject [^.]*wrong answer/i, name);
+  }
+});
+
+test("the LemmaScript example rejects the wrong result for the same call", async () => {
+  const text = await skill("lemmascript-typescript");
+  const examples = [...text.matchAll(/ensures \\result === (-?\d+) export function (?:spot|refute)Distance\(\): number \{ return (distance\([^)]*\))/g)];
+  assert.equal(examples.length, 2);
+  assert.equal(examples[0]![2], examples[1]![2]);
+  assert.notEqual(examples[0]![1], examples[1]![1]);
+});
+
 test("standalone specs have production owners and domain names before a caller exists", async () => {
   for (const name of ["pdd-kit-manual", "pdd-setup", "pdd-prove", "lean4", "tla", "create-plan-artifact"]) {
     assert.match(await skillWithReferences(name), /pdd-plan\/SKILL\.md#standalone-specifications/, name);
@@ -173,7 +192,7 @@ test("nobody is asked which backend or tool checks the code, and a question asks
   assert.match(plan, /Read the code, its tests, docs, issues, commit history and earlier sessions before asking anyone\./);
   assert.match(plan, /Ask only what none of those settles and what changes what the code must do\./);
   assert.match(plan, /Never ask which formal language, backend or tool to use\./);
-  assert.match(plan, /With nobody to ask \([^)]*\), record the assumption and go on\./);
+  assert.match(plan, /with nobody to ask[^.]*record the assumption[^.]*continue planning/i);
   assert.match(plan, /record the call in the plan as an assumed decision the reader can override/);
   assert.match(await skill("pdd-kit-manual"), /never ask which backend or tool checks the code/);
 });
@@ -283,14 +302,14 @@ test("a plan is reviewed by two independent reviewers and a proof attacked by tw
   const plan = await skill("pdd-plan");
   assert.match(plan, /two reviewers, separate agents on two model families other than yours/);
   assert.match(plan, /Each runs the checker itself/);
-  assert.match(plan, /approved when both approve in the same round/);
-  assert.match(plan, /stop after five rounds/);
+  assert.match(plan, /review passes when both approve in the same round/i);
+  assert.match(plan, /stop after five rounds/i);
   assert.match(plan, /Start each reviewer as a sub-agent when your agent has them/);
   assert.match(plan, /When you can't get two independent reviewers, say so: the plan is then not reviewed\./);
   assert.match(plan, /Your own re-reading is not a review\./);
   const prove = await skill("pdd-prove");
   assert.match(prove, /two adversaries, separate agents on two model families other than yours/);
-  assert.match(prove, /The proof passes when both adversaries fail to break it in the same round/);
+  assert.match(prove, /both adversaries fail to break it in the same round[^.]*own [^.]*checker/i);
   assert.match(prove, /A passing proof shows the code meets its spec, so they test for what it can't show:/);
   assert.match(prove, /A spec that doesn't match the person's intent: a vacuous spec that promises nothing/);
   assert.match(prove, /requirements that contradict each other so anything follows/);
@@ -300,6 +319,17 @@ test("a plan is reviewed by two independent reviewers and a proof attacked by tw
   assert.match(prove, /Stop after ten rounds/);
   assert.match(prove, /Start each adversary as a sub-agent when your agent has them/);
   assert.match(prove, /When you can't start adversaries, the proof isn't done: report it as not attacked, never as a pass\./);
+});
+
+test("a passing checker leaves proof review open; only a clean round with current receipts lets shipping start", async () => {
+  const prove = await skill("pdd-prove");
+  assert.match(prove, /`pdd-kit tool <backend> trust`[^.]*`pdd-kit tool tla tlc`[^.]*only a receipt[^.]*never `proved`/i);
+  assert.match(prove, /`prove\.repair`[^.]*new round[^.]*`prove\.attack --try <round>`/i);
+  assert.match(prove, /`pdd-kit tool progress record <key> proved` from `prove\.attack` only after both reviews pass/i);
+  assert.match(prove, /current passing receipts[^.]*every [^.]*file/i);
+  assert.match(prove, /each backend[^.]*cover at least one file/i);
+  assert.match(await skill("pdd-ship"), /`ship\.build` only after [^.]*`proved`/i);
+  assert.match(await skill("pdd-kit-manual"), /inline check[^.]*not [^.]*reviewed proof/i);
 });
 
 test("proving fills only missing bodies and verifies both new and existing implementations in the approved modules", async () => {
@@ -312,15 +342,35 @@ test("proving fills only missing bodies and verifies both new and existing imple
   assert.match(prove, /never count [^.]*stub [^.]*proven/i);
 });
 
-test("proving never bends the approved spec, takes no unchecked step, and goes on through open questions on their recorded assumptions", async () => {
+test("open intent questions need explicit permission to prove under the recorded assumptions, not guessed answers", async () => {
+  for (const name of ["pdd-kit-manual", "pdd-plan", "pdd-prove"]) {
+    const text = await skill(name);
+    assert.match(text, /open question[^.]*explicitly [^.]*prov[^.]*under [^.]*assumption/i, name);
+    assert.doesNotMatch(text, /never blocks proving|your best judgment where it records none/i, name);
+  }
+  assert.match(await skill("pdd-plan"), /keep [^.]*question open[^.]*separately/i);
+  assert.match(await skill("pdd-prove"), /report [^.]*conditional/i);
+});
+
+test("approved contracts without a plan are documented and checked before proof, not rewritten", async () => {
+  const manual = await skill("pdd-kit-manual");
+  assert.match(manual, /approved contracts[^|]*\|[^|]*`pdd-prove`[^|]*missing [^|]*plan and research/i);
+  const prove = await skill("pdd-prove");
+  assert.match(prove, /plan or research [^.]*missing[^.]*`create-plan-artifact`[^.]*unchanged contracts/i);
+  assert.match(prove, /`plan\.backend --backend <backend>`[^.]*before `plan\.ready`/i);
+  assert.match(prove, /pdd-plan\/SKILL\.md#6-write-the-plan/);
+  assert.match(prove, /independent review[^.]*`pdd-kit tool plan check plans\/<key>\.md`/i);
+  assert.match(prove, /already asked to prove [^.]*don't ask [^.]*again/i);
+  assert.match(prove, /create-plan-artifact\/SKILL\.md#how-to-write-one/);
+});
+
+test("proving never bends the approved spec or takes an unchecked step", async () => {
   const prove = await skill("pdd-prove");
   assert.match(prove, /Never regenerate contracts from the plan's prose, weaken a clause, add a precondition, or change approved behavior to make a proof go through/);
   assert.match(prove, /Add no `assume`, `admit`, `sorry` or unchecked axiom/);
-  assert.match(prove, /Nobody answers questions during a proof\. Use the plan's recorded assumption for each open question/);
   assert.match(prove, /fix the underlying defect in the code or the proof, never by weakening the spec/);
   assert.match(prove, /When the defect is the spec itself, such as a vacuous spec or requirements that contradict each other, stop: that is a plan change/);
   assert.match(prove, /Only a pass is a proof\./);
-  assert.match(await skill("pdd-plan"), /An open question leaves the plan unapproved with its recorded assumption, and never blocks proving\./);
 });
 
 test("planning and proving follow the same operation key and read decisions on the plan itself", async () => {
@@ -335,7 +385,9 @@ test("planning and proving follow the same operation key and read decisions on t
   assert.match(plan, /`## Decisions` in `plans\/<key>\.md`[^]*?`Status: draft`/);
   assert.match(plan, /Set the status to `ready to prove` only after `pdd-kit tool plan check` passes, both reviewers approved in the same round/);
   assert.match(plan, /Never store credentials or tokens in plan files or research\./);
-  assert.match(await skill("pdd-prove"), /first-line status, `## Decisions`[^]*?A status other than `ready to prove` means the plan wasn't approved/);
+  const prove = await skill("pdd-prove");
+  assert.match(prove, /first-line status, `## Decisions`/);
+  assert.match(prove, /don't start [^.]*until [^.]*`ready to prove`[^.]*person [^.]*prove/i);
   for (const name of ["pdd-plan", "pdd-prove", "pdd-setup", "pdd-ship", "pdd-voice", "pdd-kit-manual", "create-plan-artifact"]) {
     assert.doesNotMatch(await skillWithReferences(name), /state\.json|notes\.md|\.pdd-kit\/plans|decisions\.md|plan\.assets|<slug>/, name);
   }

@@ -48,8 +48,8 @@ method isStep (word : String) returns (res : Bool)
     return Pure.isStep word
 
 method transitionRefusal (current : String) (next : String) returns (res : String)
-  ensures ensures_1: (res = "" ↔ Pure.isPlanningStep next ∨ next = "approved" ∧ current = "plan.ready" ∨ Pure.isProvingStep next ∧ (current = "approved" ∨ Pure.isProvingStep current) ∨ Pure.isResultStep next ∧ Pure.isProvingStep current ∨ Pure.isShippingStep next ∧ (current = "proved" ∨ Pure.isShippingStep current) : Prop)
-  ensures ensures_2: (res = (if Pure.isPlanningStep next then "" else if next = "approved" then if current = "plan.ready" then "" else "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and start with Status: ready to prove" else if Pure.isProvingStep next then if current = "approved" ∨ Pure.isProvingStep current then "" else "proving starts only after the person approves the plan: record approved once they say to prove it" else if Pure.isResultStep next then if Pure.isProvingStep current then "" else "a proof's result follows proving: record prove.implement first" else if Pure.isShippingStep next then if current = "proved" ∨ Pure.isShippingStep current then "" else "shipping follows a passing proof: record proved first" else "pdd-kit has no step " ++ next) : Prop)
+  ensures ensures_1: (res = "" ↔ Pure.isPlanningStep next ∨ next = "approved" ∧ current = "plan.ready" ∨ Pure.isProvingStep next ∧ (current = "approved" ∨ Pure.isProvingStep current) ∨ Pure.isResultStep next ∧ Pure.isProvingStep current ∧ (next ≠ "proved" ∨ current = "prove.attack") ∨ Pure.isShippingStep next ∧ (current = "proved" ∨ Pure.isShippingStep current) : Prop)
+  ensures ensures_2: (res = (if Pure.isPlanningStep next then "" else if next = "approved" then if current = "plan.ready" then "" else "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and start with Status: ready to prove" else if Pure.isProvingStep next then if current = "approved" ∨ Pure.isProvingStep current then "" else "proving starts only after the person approves the plan: record approved once they say to prove it" else if next = "proved" ∧ current ≠ "prove.attack" then "record prove.attack --try N and finish both independent reviews in that round before recording proved" else if Pure.isResultStep next then if Pure.isProvingStep current then "" else "a proof's result follows proving: record prove.implement first" else if Pure.isShippingStep next then if current = "proved" ∨ Pure.isShippingStep current then "" else "shipping follows a passing proof: record proved first" else "pdd-kit has no step " ++ next) : Prop)
   do
     return Pure.transitionRefusal current next
 
@@ -131,7 +131,7 @@ method covers (target : String) (folder : Bool) (stem : String) (unit : String) 
     return Pure.covers target folder stem unit
 
 method gateStep (gate : String) (current : String) returns (res : String)
-  ensures ensures_1: (res = (if gate = "plan check" ∧ (current = "plan.intent" ∨ current = "plan.backend" ∨ current = "plan.spec") then "plan.check" else if gate = "trust" ∧ Pure.isProvingStep current then "proved" else if gate = "trust-gate" ∧ (current = "ship.build" ∨ current = "ship.ci") then "ship.done" else if gate = "ready" ∧ current ≠ "setup.ready" then "setup.ready" else "") : Prop)
+  ensures ensures_1: (res = (if gate = "plan check" ∧ (current = "plan.intent" ∨ current = "plan.backend" ∨ current = "plan.spec") then "plan.check" else if gate = "trust-gate" ∧ (current = "ship.build" ∨ current = "ship.ci") then "ship.done" else if gate = "ready" ∧ current ≠ "setup.ready" then "setup.ready" else "") : Prop)
   ensures ensures_2: (res = "" ∨ res = "setup.ready" ∨ Pure.transitionRefusal current res = "" ∧ Pure.milestoneOf current ≤ Pure.milestoneOf res : Prop)
   ensures ensures_3: (res = "" ∨ res ≠ current ∧ Pure.gateStep gate res = "" : Prop)
   do
@@ -159,16 +159,15 @@ method proofToolOf (backend : String) returns (res : String)
   do
     return Pure.proofToolOf backend
 
-method backendGate (backend : String) (tool : String) (args : Array String) (exitCode : Int) (inProject : Bool) (recorded : Bool) returns (res : String)
-  ensures ensures_1: (res = "trust" ↔ inProject ∧ exitCode = 0 ∧ recorded ∧ (backend = "tla" ∧ tool = "tlc" ∨ backend ≠ "tla" ∧ tool = "trust") : Prop)
-  ensures ensures_2: (res = "ready" ↔ inProject ∧ exitCode = 0 ∧ recorded ∧ tool = "ready" : Prop)
-  ensures ensures_3: (res = "trust-gate" ↔ inProject ∧ exitCode = 0 ∧ tool = "trust-gate" ∧ args.contains "--check" : Prop)
-  ensures ensures_4: (res = "" ∨ res = "trust" ∨ res = "ready" ∨ res = "trust-gate" : Prop)
+method backendGate (tool : String) (args : Array String) (exitCode : Int) (inProject : Bool) (recorded : Bool) returns (res : String)
+  ensures ensures_1: (res = "ready" ↔ inProject ∧ exitCode = 0 ∧ recorded ∧ tool = "ready" : Prop)
+  ensures ensures_2: (res = "trust-gate" ↔ inProject ∧ exitCode = 0 ∧ tool = "trust-gate" ∧ args.contains "--check" : Prop)
+  ensures ensures_3: (res = "" ∨ res = "ready" ∨ res = "trust-gate" : Prop)
   do
-    return Pure.backendGate backend tool args exitCode inProject recorded
+    return Pure.backendGate tool args exitCode inProject recorded
 
 method planGate (gate : String) (subject : String) (slug : String) (backends : Array String) returns (res : Bool)
-  ensures ensures_1: (res ↔ gate = "plan check" ∧ subject = slug ∨ (gate = "trust" ∨ gate = "trust-gate") ∧ (∃ i : Nat, i < backends.size ∧ backends[i]! = subject) : Prop)
+  ensures ensures_1: (res ↔ gate = "plan check" ∧ subject = slug ∨ gate = "trust-gate" ∧ (∃ i : Nat, i < backends.size ∧ backends[i]! = subject) : Prop)
   do
     return Pure.planGate gate subject slug backends
 
@@ -202,6 +201,16 @@ method spotPlanningAnytime  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
     return Pure.spotPlanningAnytime
+
+method spotNeedsReview  returns (res : String)
+  ensures ensures_1: (res = "record prove.attack --try N and finish both independent reviews in that round before recording proved" : Prop)
+  do
+    return Pure.spotNeedsReview
+
+method spotRepairNeedsReview  returns (res : String)
+  ensures ensures_1: (res = "record prove.attack --try N and finish both independent reviews in that round before recording proved" : Prop)
+  do
+    return Pure.spotRepairNeedsReview
 
 method spotResultAfterProving  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
@@ -448,10 +457,10 @@ method spotGatePlanCheckKeepsProving  returns (res : String)
   do
     return Pure.spotGatePlanCheckKeepsProving
 
-method spotGateTrustProves  returns (res : String)
-  ensures ensures_1: (res = "proved" : Prop)
+method spotGateTrustKeepsRepair  returns (res : String)
+  ensures ensures_1: (res = "" : Prop)
   do
-    return Pure.spotGateTrustProves
+    return Pure.spotGateTrustKeepsRepair
 
 method spotGateTrustBeforeApproval  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
@@ -468,10 +477,10 @@ method spotGateReadyOnce  returns (res : String)
   do
     return Pure.spotGateReadyOnce
 
-method spotGateRepeat  returns (res : String)
+method spotGateTrustKeepsReview  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
-    return Pure.spotGateRepeat
+    return Pure.spotGateTrustKeepsReview
 
 method spotProofCurrent  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
@@ -506,20 +515,20 @@ method spotCoverageEmpty  returns (res : Bool)
     let _t2 ← allCovered #[] #["lib.rs"]
     return _t2
 
-method spotTlcCounts  returns (res : String)
-  ensures ensures_1: (res = "trust" : Prop)
+method spotTlcLeavesReview  returns (res : String)
+  ensures ensures_1: (res = "" : Prop)
   do
-    return Pure.spotTlcCounts
+    return Pure.spotTlcLeavesReview
 
 method spotReadyCounts  returns (res : String)
   ensures ensures_1: (res = "ready" : Prop)
   do
     return Pure.spotReadyCounts
 
-method spotNoReceipt  returns (res : String)
+method spotTrustLeavesReview  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
-    return Pure.spotNoReceipt
+    return Pure.spotTrustLeavesReview
 
 method spotGateWrite  returns (res : String)
   ensures ensures_1: (res = "" : Prop)

@@ -41,7 +41,7 @@ uses `payments/issue_refund`. Record each step per operation as you reach it, wi
 | Step 6 writes the plan | `plan.write` |
 | The engineer is answering the review of the written plan | `plan.intent-review` |
 | You set the status to `ready to prove` | `plan.ready` |
-| The person says to prove the plan | `approved` |
+| The person explicitly asks to prove this plan and it is ready | `approved` |
 
 Keep `plan.intent` while clarifying initial requirements. Record `plan.intent-review` only while waiting for
 the engineer to review a written plan, not for every question. [After an answer](#after-an-answer), record
@@ -74,7 +74,7 @@ for ideas, not requirements. Keep optional features in research until the person
   case, record the call in the plan as an assumed decision the reader can override.
   A precedent explains a call; it never takes an entrypoint out of the proof (step 3).
   Never ask which formal language, backend or tool to use.
-- With nobody to ask (a batch run, or a session nobody watches), record the assumption and go on.
+- With nobody to ask (a batch run, or a session nobody watches), record the assumption and continue planning.
 
 ## 2. Choose the target layout and each unit's backend
 
@@ -153,8 +153,9 @@ goes into the user's code and its existing test layout, never into a parallel co
   Contracts, invariants and proof hints sit on the function in its own file. Specs of outside types and lemmas
   several files share go in the crate's or package's one spec module, which only the verifier compiles.
   Every trusted piece carries a `// TRUSTED: <why>` comment directly above it, where it is written.
-  SPOTs are the project's own tests, marked `pdd_spot`, which the verifier proves and the test runner runs;
-  a refuted SPOT is one marked to be rejected. Don't create a separate crate, package or folder for verification.
+  SPOTs are the project's own tests, marked `pdd_spot`, which the verifier proves and the test runner runs.
+  Check each refuted twin (`pdd_refute`) outside the normal test run. The verifier must reject its wrong answer
+  for the same call. Don't create a separate crate, package or folder for verification.
 - **Models.** Put each TLA+ model beside the code that owns the behavior. For example, keep
   `Lease.model/` next to `src/queue/lease.ts` in `src/queue/`. Keep the spec, SPOTs, configurations
   and replay harness together [in that folder](../tla/SKILL.md#the-units-folder). For shared behavior,
@@ -205,10 +206,11 @@ For a registered backend, rerun `pdd-kit tool backend <file>…` on each new or 
 incorrect translations. A choice based on a planned path alone doesn't establish support. Checking the
 spec and SPOTs does not prove a function body. Report each planning stub as unfinished.
 
-Run the backend's check: the spec must type-check and every SPOT must follow from it, and every refuted
-SPOT must be rejected. Then mutation-test the spec with the backend's `mutate` and `spec-quality` tools
-as its skill says: a mutant that survives is a clause nothing pins. Iterate with `mutate --sample <n>`, which stops at
-the first survivor, and run the full set once before `spec-quality`, which reads only a full run.
+Run the backend's check: the spec must type-check, each correct example must follow from it and each
+false twin must be rejected for the intended reason. Then mutation-test the spec with the backend's
+`mutate` and `spec-quality` tools as its skill says: a mutant that survives is a clause nothing pins.
+Iterate with `mutate --sample <n>`, which stops at the first survivor, and run the full set once before
+`spec-quality`, which reads only a full run.
 
 ## 5. Get independent review
 
@@ -228,9 +230,9 @@ the latest in each family unless the person requests otherwise. Start each revie
 your agent has them. Give it the relevant plan and research pages, the formal files and the code, never your conclusions.
 Without sub-agents, run each review in a separate session, of another agent when one is installed, or ask
 the person to start one. When you can't get two independent reviewers, say so: the plan is then not reviewed.
-Fix the findings and review again. The plan is approved when both approve in the same round with no
-intent question open; stop after five rounds and report what is still open. Your own re-reading is not
-a review.
+Fix the findings and review again. Independent review passes when both approve in the same round.
+That doesn't answer an intent question or authorize proof. Stop after five rounds and report what is
+still open. Your own re-reading is not a review.
 
 ## 6. Write the plan
 
@@ -252,8 +254,11 @@ shared plan index. Keep research links in the plan, not the question.
 
 Never store credentials or tokens in plan files or research. Set the status to `ready to prove` only after
 `pdd-kit tool plan check` passes, both reviewers approved in the same round, and every invariant holds its
-formal spec or model and tests. An open question leaves the plan unapproved with its recorded assumption, and
-never blocks proving.
+formal spec or model and tests. Readiness is not permission to prove.
+
+For an open question, proceed to proof only if the person explicitly asks to prove this plan under the
+recorded assumption. Keep the question open and record that permission separately in `## Decisions`.
+Silence isn't approval. Report any result that depends on the assumption as conditional.
 
 ### After an answer
 
@@ -287,5 +292,6 @@ assumptions and optional features. Link to the tradeoffs and evidence rather tha
 Include the [navigation and coverage counts](../create-plan-artifact/references/layout.md#validate-and-report).
 Say what was planned, the spec files, the check command and its result, both reviewers' verdicts, each
 open question with its assumption, and the assumed decisions, and end with that factual summary. Never
-say the code is verified or the plan approved unless the evidence above says so. Write the report, each
-reply and each question as [pdd-voice](../pdd-voice/SKILL.md) says, in [words a newcomer to the project follows](../pdd-voice/SKILL.md#words-from-inside-the-tools).
+say the code is verified during planning. Distinguish review, confirmed intent and permission to prove.
+Write the report, each reply and each question as [pdd-voice](../pdd-voice/SKILL.md) says, in
+[words a newcomer to the project follows](../pdd-voice/SKILL.md#words-from-inside-the-tools).
