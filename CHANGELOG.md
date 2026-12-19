@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.0.12] - 2026-12-19
+
+PDD Kit 0.0.12 lets you inspect the files behind a verification step and see whether the evidence still matches your project.
+
+- **Read a step’s files.** Open `/pdd-status` in Atomic or Pi, or run `pdd-kit tool progress watch` in a terminal. Select a file and press Enter to read it. Press `o` to open it in VS Code when `code` is on your `PATH`. ([#717](https://github.com/githubnext/pdd-kit/pull/717) by [@disamhembere](https://github.com/disamhembere))
+- **Keep proof results current.** When checks finish together for different targets, one failure no longer restores an earlier pass for another target. ([#719](https://github.com/githubnext/pdd-kit/pull/719))
+- **Read progress on narrow screens.** Previews wrap long headings and keep accents and emoji together. Quick checks hide the previous plan’s percentage and decisions. ([#719](https://github.com/githubnext/pdd-kit/pull/719) by [@vincentkoc](https://github.com/vincentkoc) and [@disamhembere](https://github.com/disamhembere))
+- **Follow search results across pages.** `ast_grep` keeps matches in path order even when filenames mix uppercase and lowercase letters. ([#712](https://github.com/githubnext/pdd-kit/pull/712) by [@vincentkoc](https://github.com/vincentkoc))
+
 ## [0.0.11] - 2026-12-18
 
 PDD Kit 0.0.11 keeps proof review open when a checker passes. The agent can still record a repair and ask both reviewers to check it again.

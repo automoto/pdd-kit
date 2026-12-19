@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.0.12] - 2026-12-19
+
+### Added
+
+- `/pdd-status` renders Markdown files in your theme when you open them from a step’s preview.
+
 ## [0.0.10] - 2026-12-18
 
 ### Added

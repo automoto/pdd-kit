@@ -2,6 +2,36 @@
 
 ## [Unreleased]
 
+## [0.0.12] - 2026-12-19
+
+### Added
+
+- `/pdd-status` and `pdd-kit tool progress open` list the files behind each step and show whether its evidence is current. You can inspect contracts, proof tests and proofs before the plan quotes them.
+- Use the arrow keys and Enter to open a file at the relevant section, or press `1`–`9` to open it directly. Press `o` to open the same line in VS Code when `code` is on your `PATH`.
+
+### Changed
+
+- Opening a step's chat uses less memory when a tool printed a large result.
+  ([#711](https://github.com/githubnext/pdd-kit/pull/711) by [@vincentkoc](https://github.com/vincentkoc))
+- Failed `trust`, `tlc` and `ready` checks now record the failure without scanning the project again.
+  ([#714](https://github.com/githubnext/pdd-kit/pull/714) by [@vincentkoc](https://github.com/vincentkoc))
+- Reopening a step ignores late replies from its previous preview. A plan without an applicable trust gate lists its CI workflows without claiming a gate passed.
+- Narrow file previews wrap status marks and paths to fit. The arrow keys keep the selected file visible even when only one content row fits.
+- A step's chat excerpt now follows its files. When the chat can't be read, its note is shown in a muted colour instead of as a warning.
+
+### Fixed
+
+- `ast_grep` keeps matches in path order across pages, even when filenames mix uppercase and lowercase letters.
+  ([#712](https://github.com/githubnext/pdd-kit/pull/712) by [@vincentkoc](https://github.com/vincentkoc))
+- When two checks finish together, each result replaces the previous result for its own targets. One failure no longer restores another target’s earlier pass.
+- Narrow checklists and chat previews count terminal columns and keep combining marks and emoji together.
+- `pdd-kit tool progress show` keeps long labels from pushing status words off the edge of a narrow checklist.
+  ([#709](https://github.com/githubnext/pdd-kit/pull/709) by [@vincentkoc](https://github.com/vincentkoc))
+- During a quick check, `pdd-kit tool progress show` hides the previous plan’s percentage and decisions. They return when the check ends.
+  ([#710](https://github.com/githubnext/pdd-kit/pull/710) by [@vincentkoc](https://github.com/vincentkoc))
+- `pdd-kit tool progress open --width` and the status panel now wrap long titles, session IDs and message headings without cutting off the chat.
+  ([#713](https://github.com/githubnext/pdd-kit/pull/713) by [@vincentkoc](https://github.com/vincentkoc))
+
 ## [0.0.11] - 2026-12-18
 
 ### Breaking Changes

@@ -58,6 +58,7 @@ knowledge:
       npm run changelog:check
       npm run changelog:remind -- --base origin/main
       After the native build, npm run changelog:collect moves validated fragments into Unreleased and deletes the collected fragments.
+      Stage the collected fragment deletions before running tests/release-archive.test.ts. It reads the paths returned by git ls-files.
   - name: pdd-status-trial
     contents: |
       node tests/support/pdd-status-trial.ts ~/dev/sandbox/pdd-status-trial [--force] [--skip-mutation]
