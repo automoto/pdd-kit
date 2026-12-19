@@ -1,0 +1,11 @@
+{
+  "replay": ["node", "replay.mjs"],
+  "files": [
+    "packages/core/src/progress/receipts.ts",
+    "packages/core/src/progress/progress-record.ts",
+    "packages/core/src/progress/step-rules.ts",
+    "packages/core/src/progress/ReceiptUpdates.model/ReceiptUpdates.tla",
+    "packages/core/src/progress/ReceiptUpdates.model/crosscheck/TraceReceiptUpdates.tla",
+    "packages/core/src/progress/ReceiptUpdates.model/crosscheck/replay.mjs"
+  ]
+}

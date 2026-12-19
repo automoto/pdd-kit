@@ -2,8 +2,8 @@ import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ExtensionAPI } from "@bastani/atomic";
-import { Key, matchesKey, Text, truncateToWidth, visibleWidth } from "@bastani/atomic-tui";
+import { getMarkdownTheme, type ExtensionAPI } from "@bastani/atomic";
+import { Key, Markdown, matchesKey, Text, truncateToWidth, visibleWidth } from "@bastani/atomic-tui";
 import { astGrepSummary, astGrepTool, atomicReader, progressDisplay, progressPanel, runAstGrep, sessionEnvironment, storedSessionReader, updateNotice, type AstGrepToolDetails, type PanelKey } from "@githubnext/pdd-kit-core";
 
 /**
@@ -92,6 +92,7 @@ export default function pddKit(atomic: ExtensionAPI): void {
         paint: themePaint(theme),
         rows: () => tui.terminal.rows,
         putInPrompt: text => ctx.ui.pasteToEditor(text),
+        renderMarkdown: (text, width) => new Markdown(text, 0, 0, getMarkdownTheme()).render(width),
         readers: { atomic: storedSessionReader(atomicReader, async session => (await ctx.sessionManager.getSessionStore().load(session)).entries) },
       }), { overlay: true });
     },

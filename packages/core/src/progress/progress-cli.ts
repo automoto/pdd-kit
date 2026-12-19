@@ -3,6 +3,7 @@ import { progressHookHelp, progressStatusLineHelp, runAgentProgress } from "./ag
 import { chatLink, chatPlaceHere, parseChatReference, placeTime } from "./chat-place.ts";
 import { coreReaders, findChatPlace, readerContext } from "./chat-find.ts";
 import { previewFound, previewSpans, previewOf, type Preview } from "./chat-preview.ts";
+import { stepFiles } from "./step-files.ts";
 import { planDecisions } from "./decisions.ts";
 import { changeProgress, declarePlans, isPlanKey, progressRoot, readProgress, RecordBusy, RecordUnreadable, type ProgressRecord, type StepClaim, type StepTarget } from "./progress-record.ts";
 import { withClaim } from "./record-steps.ts";
@@ -375,7 +376,7 @@ async function open(args: readonly string[], io: Io, titles: BackendTitles, sign
         io.err("The selected row changed. Run pdd-kit tool progress show --format checklist --links again.\n");
         return 1;
       }
-      preview = previewOf(target);
+      preview = previewOf(target, await stepFiles(root, target, signal).catch(() => undefined));
     }
     if (preview.chat.state === "loading") preview = previewFound(preview, await findChatPlace(preview.place, readerContext(root, signal)), coreReaders);
     const tty = process.stdout.isTTY === true;

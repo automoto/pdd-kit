@@ -8,6 +8,10 @@
 
 A successful proof check used to finish every covered plan, even while independent review was in progress. The agent then couldn't record review or repair. [The progress tests](../../../../../packages/core/test/progress.test.ts) follow a plan through approval, a passing check, review, repair, another check and a second review. They also cover partial and stale evidence, multiple backends and repeated TLC checks.
 
+Suppose two targets passed, then both checks failed. Replacing the receipt file atomically is insufficient: two writers could read the old passes and each restore the other's pass. The lock now covers the read, merge and replacement for that receipt. A delayed pass cannot replace a failure with a strictly later timestamp for the same target set.
+
+The [receipt model](../../../../../packages/core/src/progress/ReceiptUpdates.model/ReceiptUpdates.tla) checks two writers, two writable target sets and an untouched third pass. It includes timestamp ties and replacement failures before publication. A tie follows publication order. A failed write can leave an old pass. The [replay](../../../../../packages/core/src/progress/ReceiptUpdates.model/crosscheck/replay.mjs) compares calls, replies and final receipts. With a starting fingerprint, a written failure returns false. A pass on changed or unreadable files returns false and saves no proof fingerprint. It does not inspect the native lock or cover eviction, crashes or clock accuracy.
+
 ## Proof strategy
 
 Generate step sequences including skipped approval, repeated tries and changed source files. Compare the saved history and any refusal with the transition rules. A prior receipt cannot justify different inputs.

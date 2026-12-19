@@ -14,6 +14,7 @@ import { previewFound, previewSpans, previewOf, unreachableWords, wrapText } fro
 import { decisionsIn, planDecisions } from "../src/progress/decisions.ts";
 import { progressFile, readProgress } from "../src/progress/progress-record.ts";
 import { panelCues, progressPanel, previewRows, type PanelKey } from "../src/progress/view.ts";
+import { eventually } from "./support/eventually.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
 const native = { skip: needsNativeAddon };
@@ -23,7 +24,7 @@ const noAgents = Object.fromEntries(["ATOMIC_SESSION_ID", "PI_SESSION_ID", "CLAU
 
 async function project(t: TestContext): Promise<string> {
   const root = temporary("pdd-kit-chat-links-");
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
   return root;
 }
 
@@ -179,7 +180,9 @@ test("open prints the card and the chat around its mark, or why it can't, and re
   assert.equal(opened.code, 0, opened.err);
   const lines = opened.out.split("\n");
   assert.equal(lines[0], "What it should do, and how to check it");
-  assert.match(lines[1]!, /^Worked out what it should do · \d+ [A-Z][a-z]{2} \d\d:\d\d UTC$/);
+  assert.equal(lines[1], "Files", opened.out);
+  assert.ok(lines.indexOf("Files") < lines.indexOf("Recorded"), opened.out);
+  assert.ok(lines.some(line => /^Worked out what it should do · \d+ [A-Z][a-z]{2} \d\d:\d\d UTC$/.test(line)), opened.out);
   assert.ok(lines.includes("In Pi, session p1"), opened.out);
   assert.ok(lines.includes("  Asked: Keep a cut line's colour? (Paint what survives /"), opened.out);
   assert.ok(lines.includes("You · 00:00"), opened.out);
@@ -267,9 +270,10 @@ test("the panel's pointer moves over the steps that open, Enter opens a step's c
   next = rendered();
   assert.equal(panel.handleInput("\r"), true);
   await next;
-  next = rendered();
-  if (panel.render(90).some(line => line.includes("Reading the chat…"))) await next;
-  const preview = panel.render(90);
+  const preview = await eventually(() => {
+    const lines = panel.render(90);
+    return lines.some(line => line.includes("Tool · 00:00 · this step")) ? lines : undefined;
+  }, { signal: t.signal });
   assert.ok(preview.some(line => line.includes("Contracts written and checked")), preview.join("\n"));
   assert.ok(preview.some(line => line.includes("Tool · 00:00 · this step")), preview.join("\n"));
   assert.ok(preview.at(-1)!.includes(panelCues.preview.join(" · ")), preview.at(-1));

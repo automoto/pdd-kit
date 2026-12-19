@@ -2,8 +2,8 @@ import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Key, matchesKey, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { getMarkdownTheme, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Key, Markdown, matchesKey, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { astGrepSummary, astGrepTool, progressDisplay, progressPanel, pldbServer, runAstGrep, sessionEnvironment, updateNotice, type AstGrepToolDetails, type PanelKey } from "@githubnext/pdd-kit-core";
 
 /**
@@ -94,6 +94,7 @@ export default function pddKit(pi: ExtensionAPI): void {
         paint: themePaint(theme),
         rows: () => tui.terminal.rows,
         putInPrompt: text => ctx.ui.pasteToEditor(text),
+        renderMarkdown: (text, width) => new Markdown(text, 0, 0, getMarkdownTheme()).render(width),
       }), { overlay: true });
     },
   });

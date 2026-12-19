@@ -62,7 +62,7 @@ Scenario: the heading reads 'Tool · this step' and the indented body lines show
 </details>
 
 <details>
-<summary>Titles, session IDs, speaker labels and messages wrap to the available terminal columns, with a minimum width of one column.</summary>
+<summary>Titles, file paths, evidence, session IDs, speaker labels and messages wrap to the available terminal columns, with a minimum width of one column.</summary>
 
 ```mermaid
 flowchart LR
@@ -97,6 +97,20 @@ Scenario: A session ID inside the panel's border
   When  previewRows draws its preview 40 columns wide
   Then  every row is at most 40 characters
   And   one row holds the whole session ID between the borders
+```
+
+</details>
+
+<details>
+<summary>Scenario: The selected file in a narrow preview</summary>
+
+```gherkin
+@integration @passed
+Scenario: The selected file in a narrow preview
+  Given a title that looks like the file pointer and a list with two available files
+  When  the panel selects the second available file at widths from 1 through 40 columns
+  Then  every preview row fits its width in both Unicode and ASCII
+  And   the selected row is the file, not the title
 ```
 
 </details>

@@ -8,6 +8,10 @@
 
 The original plan singles out this case: A step appears above the selected answer.
 
+Opening the same step twice starts two file-list requests. Only the current opening's latest request may update the files or their evidence. A refresh keeps the selected file by path and anchor if it survives. An editor command uses the file and line visible at the keypress, even if the user presses Esc before the editor starts.
+
+The [file preview model](../../../../../packages/core/src/progress/FilePreview.model/FilePreview.tla) explores two steps, three list requests, two file reads and one editor keypress. It covers refreshes, failed reads, late replies and disposal. The [replay](../../../../../packages/core/src/progress/FilePreview.model/crosscheck/replay.mjs) controls when real reads return and compares the panel and editor arguments after each event. The model assumes a fixed anchor per path. It does not cover chat, layout, switching projects or the editor process.
+
 ## Proof strategy
 
 Interleave two opens, a reload and completions in both orders. Compare row keys, current preview and per-record cache rather than row positions.

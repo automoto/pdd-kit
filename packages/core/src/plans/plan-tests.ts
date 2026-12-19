@@ -229,7 +229,13 @@ function linkedFile(target: string, place: Required<Pick<TestsPlace, "repo">> & 
  * or the repository's top, or by a hosted link's path, as a file the repository has. Report the first unresolved link
  * rather than dropping a proof obligation. Undefined when the repository's files can't be listed.
  */
-export async function linkedFiles(links: readonly string[], place: Required<Pick<TestsPlace, "repo">> & TestsPlace, signal: AbortSignal = new AbortController().signal): Promise<string[] | { missing: string } | undefined> {
+export async function linkedFiles(links: readonly string[], place: Required<Pick<TestsPlace, "repo">> & TestsPlace, signal?: AbortSignal): Promise<string[] | { missing: string } | undefined> {
+  const result = await resolveFileLinks(links, place, signal);
+  return result?.missing === undefined ? result?.paths : { missing: result.missing };
+}
+
+export async function resolveFileLinks(links: readonly string[], place: Required<Pick<TestsPlace, "repo">> & TestsPlace, signal: AbortSignal = new AbortController().signal): Promise<{ paths: string[]; missing?: string } | undefined> {
+  if (links.length === 0) return { paths: [] };
   let files: ContainedWrites;
   try {
     files = await containedWrites(place.repo);
@@ -239,12 +245,18 @@ export async function linkedFiles(links: readonly string[], place: Required<Pick
   try {
     const known = new Set(await repositoryFiles(place.repo, files, signal));
     const linked = new Set<string>();
-    for (const target of links) {
-      const file = linkedFile(target, place, known);
-      if (file === undefined) return { missing: target };
-      linked.add(file);
+    let missing: string | undefined;
+    for (const target of new Set(links)) {
+      let file: string | undefined;
+      try {
+        file = linkedFile(target, place, known);
+      } catch (error) {
+        if (!(error instanceof URIError)) throw error;
+      }
+      if (file === undefined) missing ??= target;
+      else linked.add(file);
     }
-    return [...linked];
+    return { paths: [...linked], ...missing === undefined ? {} : { missing } };
   } catch (error) {
     if (signal.aborted) throw error;
     return undefined;
