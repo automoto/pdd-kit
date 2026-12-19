@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.0.13] - 2026-12-19
+
+### Added
+
+- In Codex, Copilot, Droid, Gemini and Kiro, `/pdd-graph` shows your plan’s steps and each move back. Use `/pdd-graph flow` for a flow chart or `/pdd-graph mermaid` for Mermaid text.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+
 ## [0.0.11] - 2026-12-18
 
 ### Fixed

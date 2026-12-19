@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.0.13] - 2026-12-19
+
+PDD Kit 0.0.13 shows where a verification run went back to an earlier step. You can open the files behind a step directly from the progress panel.
+
+- **Follow the run.** Use `/pdd-graph` or `pdd-kit tool progress show --format graph` to see the route through your plan. Use `--format mermaid` to share it in a pull request. ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- **Keep your place.** In the interactive panel, press `g` to switch views without losing your selection. Press Tab to move to the next plan. An earlier load can no longer undo a later choice. ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- **Open a file at its heading.** In Atomic and Pi, click a file in `/pdd-status` to open it in the default app. Set `PDD_KIT_FILE_LINKS=vscode` to jump to the relevant line in VS Code, or `off` to disable file links. ([#720](https://github.com/githubnext/pdd-kit/pull/720), [#723](https://github.com/githubnext/pdd-kit/pull/723))
+- **Get LemmaScript reports sooner.** The report reuses TypeScript programs without mixing compiler settings. In a test on PDD Kit’s `step-rules` unit, the same 268 lines took 43 seconds instead of 77. ([#722](https://github.com/githubnext/pdd-kit/pull/722))
+
+Thanks to [@disamhembere](https://github.com/disamhembere) for the graph, file links and faster reports.
+
 ## [0.0.12] - 2026-12-19
 
 PDD Kit 0.0.12 lets you inspect the files behind a verification step and see whether the evidence still matches your project.

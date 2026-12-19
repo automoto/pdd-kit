@@ -2,6 +2,39 @@
 
 ## [Unreleased]
 
+## [0.0.13] - 2026-12-19
+
+### Added
+
+- On smaller screens, the graph switches to a compact line. It shows the current step and how often the run returned to each step. The map returns when the terminal grows.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- In Atomic and Pi, open `/pdd-graph` to see each step and each move back. Press `g` to switch between the map and the checklist without losing your selection. Tab shows the next plan.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- In `/pdd-status`, click a step’s file or a local Markdown link to open it in your default app. Set `PDD_KIT_FILE_LINKS=vscode` to jump to the relevant line. Without a supported link opener, the panel shows plain text.
+  ([#720](https://github.com/githubnext/pdd-kit/pull/720), [#723](https://github.com/githubnext/pdd-kit/pull/723))
+
+### Changed
+
+- The current step uses the theme's warning colour in both views.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+
+### Fixed
+
+- A narrow panel keeps the plan's percentage in the title and the `g` shortcut in the footer.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- Long step names wrap instead of getting cut off. The Now line keeps retry counts such as “try 2 of 5” together.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- ASCII terminals use the compact line when a full drawing would cut a word. The panel shows selected answers, setup rows and chat links in full.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- The graph wraps words wider than the panel and rounds fractional widths down.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- A step's file list keeps the selected file visible when the panel resizes. Pressing a number moves the pointer even if the file has disappeared.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- When you press Tab quickly, the panel shows the last plan you chose, even if an earlier load finishes later.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- In terminals using the Kitty keyboard protocol, `1`–`9` open numbered files and `o` opens the displayed file in VS Code.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+
 ## [0.0.12] - 2026-12-19
 
 ### Added

@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.0.13] - 2026-12-19
+
+### Added
+
+- In Claude Code, open `/pdd-graph` to see your plan’s steps and each move back in the same pane as `/pdd-status`. Use `/pdd-graph flow` for a flow chart.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+
 ## [0.0.10] - 2026-12-18
 
 ### Added

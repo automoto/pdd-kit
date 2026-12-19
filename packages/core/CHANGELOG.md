@@ -2,6 +2,49 @@
 
 ## [Unreleased]
 
+## [0.0.13] - 2026-12-19
+
+### Added
+
+- When the full drawing does not fit, the graph can show a compact line with a mark per step, return counts and stage names. Use `--drawing compact` with `progress show --format graph` or `progress watch` to request it directly.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- `pdd-kit tool progress show --format graph` draws a metro map. Add `--drawing flow` for a flow chart. Use `--format mermaid` for a diagram you can paste into a pull request. LemmaScript checks the flow chart’s layout rules. Tests cover the drawing itself.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- `pdd-kit tool progress watch --view graph` opens the graph. Press `g` to switch views without losing your selection or Tab to show the next plan.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- Default file links exclude scripts such as `.js`, `.sh` and `.py`. Set `PDD_KIT_FILE_LINKS=off` to disable file links. Windows Terminal uses `wsl.localhost` for WSL files. Links stay off over SSH, in Codespaces and in dev containers.
+  ([#720](https://github.com/githubnext/pdd-kit/pull/720), [#723](https://github.com/githubnext/pdd-kit/pull/723))
+
+### Changed
+
+- The checklist shows when the run moved back, how often it repeated a step and how many attempts and repairs a loop took since the last return to planning.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- The current step appears in orange on 256-colour terminals and yellow otherwise.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- `pdd-kit tool lemmascript report` reuses a TypeScript program for compatible compiler options and asks `lsc` for each file’s typed representation once. Changing `strict` preserves explicit settings such as `strictNullChecks`.
+  ([#722](https://github.com/githubnext/pdd-kit/pull/722))
+
+### Fixed
+
+- A narrow panel keeps the plan's percentage in the title and the `g` shortcut in the footer.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- Long step names wrap instead of getting cut off. The Now line keeps retry counts such as “try 2 of 5” together.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- ASCII terminals use the compact line when a full drawing would cut a word. The panel shows selected answers, setup rows and chat links in full.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- Counts above 99 appear in the checklist. The compact line highlights Ship when the run finishes.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- The graph wraps words wider than the panel and rounds fractional widths down.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- A step's file list keeps the selected file visible when the panel resizes. Pressing a number moves the pointer even if the file has disappeared.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- When you press Tab quickly, the panel shows the last plan you chose, even if an earlier load finishes later.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- If a record contains duplicate setup entries for a checker, the panel selects the last entry and opens its chat.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- If a record repeats a plan name, Tab visits each plan once using the last entry for that name.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+
 ## [0.0.12] - 2026-12-19
 
 ### Added
