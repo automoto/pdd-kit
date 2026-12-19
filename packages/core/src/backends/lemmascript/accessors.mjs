@@ -556,6 +556,15 @@ const runtimeNumbers = (ts, program, unit, trustMath = false) => {
   };
   return { number, causes, mathLost: mathKept ? undefined : mathLost };
 };
+/** What `runtimeNumbers` reads of each program, by `trustMath` and the unit's files: one read for every file of a unit, since it walks the whole program. */
+const numbersRead = new WeakMap();
+const runtimeNumbersOnce = (ts, program, unit, trustMath = false) => {
+  const read = numbersRead.get(program) ?? new Map();
+  numbersRead.set(program, read);
+  const key = JSON.stringify([trustMath, unit?.map(file => file.fileName).sort() ?? null]);
+  if (!read.has(key)) read.set(key, runtimeNumbers(ts, program, unit, trustMath));
+  return read.get(key);
+};
 /** The text a member name or key spells, when it spells one: an identifier, a string or template with no substitution, or a number, in brackets, parentheses or behind a cast or not. */
 const spelled = (ts, name) => {
   const at = name && ts.isComputedPropertyName(name) ? unwrapped(ts, name.expression) : unwrapped(ts, name);
@@ -643,9 +652,9 @@ export function accessorProblems(ts, program, source, unit) {
     }
     return false;
   };
-  const numbers = runtimeNumbers(ts, program, unit);
+  const numbers = runtimeNumbersOnce(ts, program, unit);
   // The same keys as they would be if Math's results counted as numbers, read only when something stops them counting.
-  const trusted = numbers.mathLost === undefined ? undefined : runtimeNumbers(ts, program, unit, true);
+  const trusted = numbers.mathLost === undefined ? undefined : runtimeNumbersOnce(ts, program, unit, true);
   const held = (() => {
     if (numbers.mathLost === undefined) return undefined;
     const { node, reason } = numbers.mathLost;

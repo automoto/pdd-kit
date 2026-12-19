@@ -1,0 +1,10 @@
+{
+  "replay": ["node", "replay.mjs"],
+  "files": [
+    "packages/core/src/backends/lemmascript/mutations.ts",
+    "packages/core/src/backends/lemmascript/pins.ts",
+    "packages/core/src/backends/lemmascript/SharedLscPrograms.model/SharedLscPrograms.tla",
+    "packages/core/src/backends/lemmascript/SharedLscPrograms.model/crosscheck/TraceSharedLscPrograms.tla",
+    "packages/core/src/backends/lemmascript/SharedLscPrograms.model/crosscheck/replay.mjs"
+  ]
+}

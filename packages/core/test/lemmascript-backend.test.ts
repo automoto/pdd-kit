@@ -1257,6 +1257,23 @@ test("pdd-kit tool lemmascript report runs one lsc extract at a time, each file 
     } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
+test("pdd-kit tool lemmascript report asks lsc for each file's typed IR once, with its bodies, which the union check and the faithful clause check both read", { skip: skipWithoutShell || needsNativeAddon }, async () => {
+    const names = ["a", "b"];
+    const fn = (name: string) => ({ ...clampReport.functions[0]!, name, requires: [], ensures: [] });
+    const cwd = await lemmascriptProject({
+        files: Object.fromEntries(names.map(name => [`src/${name}.ts`, `//@ ensures \\result === x\nexport function ${name}(x: number): number {\n  return x;\n}\n`])),
+        units: Object.fromEntries(names.map(name => [`src/${name}.ts`, { report: { functions: [fn(name)], externs: [] }, gen: {} }])),
+    });
+    try {
+        await withTools(() => inProject(cwd, async () => {
+            const out: string[] = [];
+            assert.equal(await runTool("lemmascript", "report", names.map(name => `src/${name}.ts`), { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
+            const infos = (await calls(cwd)).filter(line => line.startsWith("info "));
+            assert.deepEqual(infos, names.map(name => `info --typed --bodies ${resolve("src", `${name}.ts`)}`));
+        }));
+    } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
 test("pdd-kit tool lemmascript report names the lake of the unit's own Lake package, whose lean-toolchain picks it, not the lake of the folder it runs in", { skip: skipWithoutShell || needsNativeAddon }, async () => {
     const cwd = await lemmascriptProject({
         files: {

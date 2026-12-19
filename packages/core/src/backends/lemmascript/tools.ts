@@ -15,10 +15,11 @@ import { accessorProblemsIn, plainDataAssumption } from "./accessors.ts";
 import { closureProblems } from "./closures.ts";
 import { defaultProblems } from "./defaults.ts";
 import { faithfulAssumptionsIn, faithfulClauseProblemsIn, faithfulProblemsIn } from "./faithful.ts";
-import { changeProblems } from "./mutations.ts";
+import { changeProblems, withSharedLscPrograms } from "./mutations.ts";
 import type { ExtractedFunction } from "./mutations.mjs";
 import { declaresUnion, unionFieldProblems } from "./union-fields.ts";
-import { driftOf, generateLean, lscExtract, lscPin, pinnedLsc, runLsc } from "./lsc.ts";
+import { driftOf, generateLean, lscExtract, lscPin, pinnedLsc, runLsc, type LscRun } from "./lsc.ts";
+import type { LscRunner } from "./lsc-gen.ts";
 import { hasProveCorrect } from "./prove-correct-rules.ts";
 import { tsMarkers } from "./markers.ts";
 import { lakePackage } from "./trust.ts";
@@ -58,49 +59,70 @@ const reportHelp: ToolHelp = {
 const report: BackendTool = {
   describe: reportHelp.summary,
   help: reportHelp,
-  async run(args, signal) {
-    const cwd = process.cwd();
-    const names = args.filter(argument => !argument.startsWith("--"));
-    if (!names.length) throw new UsageError("Name the TypeScript files of one unit: pdd-kit tool lemmascript report [--axioms] <file.ts>...");
-    // The unit the files make together, as the backend's check reads it: each file named, and a SPOT file's code file
-    // beside it. An import from a file of the unit is checked there, not taken as state this file depends on.
-    const named = names.map(name => resolve(cwd, name));
-    const besides = await Promise.all(named.map(async file => {
-      const code = file.replace(/\.test(\.[cm]?[jt]sx?)$/, "$1");
-      return code !== file && await read(code) !== undefined ? [code] : [];
-    }));
-    const unit = [...new Set([...named, ...besides.flat()])];
-    const lines: string[] = [];
-    // The pinned lsc in pdd-kit's tools folder, installed there first when it isn't, as resolution does.
-    await pinnedLsc(signal);
-    const version = await runLsc(["version"], cwd, signal, 60_000);
-    if (!version.ok && version.why.includes("could not start")) throw new Error(`The pinned lsc didn't start: ${version.why}.`);
-    lines.push(version.ok ? `lsc ${printedTail(version.stdout.trim())}${version.stdout.trim() === lscPin.version ? "" : `, not the pinned ${lscPin.version}: a different translator is a different claim`}` : `PROBLEM lsc isn't available: ${version.why}`);
-    const extracts = new Map<string, Awaited<ReturnType<typeof lscExtract>>>();
-    const extractOf = async (file: string) => {
-      if (!extracts.has(file)) extracts.set(file, await lscExtract(file, cwd, signal));
-      return extracts.get(file)!;
-    };
-    // The functions lsc extracts from each file of the unit, which the check reads, once for the whole report: one lsc
-    // run at a time, each file once, however many files the unit holds.
-    const translated = new Map<string, readonly ExtractedFunction[]>();
-    for (const file of unit) {
-      const extracted = await extractOf(file);
-      translated.set(file, "problem" in extracted ? [] : extracted.report.functions);
-    }
-    for (const [index, shown] of names.entries()) {
-      if (names.length > 1) lines.push(`== ${shown}`);
-      lines.push(...await reportFile(named[index]!, shown, unit, translated, extractOf, args.includes("--axioms"), cwd, signal));
-    }
-    return lines.join("\n");
-  },
+  run: (args, signal) => withSharedLscPrograms(() => reportUnit(args, signal)),
 };
+
+async function reportUnit(args: readonly string[], signal: AbortSignal): Promise<string> {
+  const cwd = process.cwd();
+  const names = args.filter(argument => !argument.startsWith("--"));
+  if (!names.length) throw new UsageError("Name the TypeScript files of one unit: pdd-kit tool lemmascript report [--axioms] <file.ts>...");
+  // The unit the files make together, as the backend's check reads it: each file named, and a SPOT file's code file
+  // beside it. An import from a file of the unit is checked there, not taken as state this file depends on.
+  const named = names.map(name => resolve(cwd, name));
+  const besides = await Promise.all(named.map(async file => {
+    const code = file.replace(/\.test(\.[cm]?[jt]sx?)$/, "$1");
+    return code !== file && await read(code) !== undefined ? [code] : [];
+  }));
+  const unit = [...new Set([...named, ...besides.flat()])];
+  const lines: string[] = [];
+  // The pinned lsc in pdd-kit's tools folder, installed there first when it isn't, as resolution does.
+  await pinnedLsc(signal);
+  const version = await runLsc(["version"], cwd, signal, 60_000);
+  if (!version.ok && version.why.includes("could not start")) throw new Error(`The pinned lsc didn't start: ${version.why}.`);
+  lines.push(version.ok ? `lsc ${printedTail(version.stdout.trim())}${version.stdout.trim() === lscPin.version ? "" : `, not the pinned ${lscPin.version}: a different translator is a different claim`}` : `PROBLEM lsc isn't available: ${version.why}`);
+  const extracts = new Map<string, Awaited<ReturnType<typeof lscExtract>>>();
+  const extractOf = async (file: string) => {
+    if (!extracts.has(file)) extracts.set(file, await lscExtract(file, cwd, signal));
+    return extracts.get(file)!;
+  };
+  // The functions lsc extracts from each file of the unit, which the check reads, once for the whole report: one lsc
+  // run at a time, each file once, however many files the unit holds.
+  const translated = new Map<string, readonly ExtractedFunction[]>();
+  for (const file of unit) {
+    const extracted = await extractOf(file);
+    translated.set(file, "problem" in extracted ? [] : extracted.report.functions);
+  }
+  const lsc = typedInfoOnce(cwd, signal);
+  for (const [index, shown] of names.entries()) {
+    if (names.length > 1) lines.push(`== ${shown}`);
+    lines.push(...await reportFile(named[index]!, shown, unit, translated, extractOf, lsc, args.includes("--axioms"), cwd, signal));
+  }
+  return lines.join("\n");
+}
+
+/**
+ * The pinned lsc in `cwd`, running `info --typed` of each file at most once, with its function bodies: `--bodies` adds
+ * them to the functions and leaves the rest of the report as it is, so the union check and the faithful clause check
+ * read one run. Any other command runs each time it is asked.
+ */
+function typedInfoOnce(cwd: string, signal: AbortSignal): LscRunner {
+  const runs = new Map<string, Promise<LscRun>>();
+  return (args, options) => {
+    const [command, flag, ...rest] = args;
+    const files = rest.filter(argument => argument !== "--bodies");
+    if (command !== "info" || flag !== "--typed" || files.length !== 1 || options !== undefined) return runLsc(args, cwd, signal, undefined, options);
+    const path = resolve(cwd, files[0]!);
+    const run = runs.get(path) ?? runLsc(["info", "--typed", "--bodies", path], cwd, signal);
+    runs.set(path, run);
+    return run;
+  };
+}
 
 /**
  * The report on one file of `unit`, the files the backend's check reads together, after the lsc version line, with
  * `translated` the functions lsc extracts from each of them.
  */
-async function reportFile(file: string, shown: string, unit: readonly string[], translated: ReadonlyMap<string, readonly ExtractedFunction[]>, extractOf: (file: string) => ReturnType<typeof lscExtract>, axioms: boolean, cwd: string, signal: AbortSignal): Promise<string[]> {
+async function reportFile(file: string, shown: string, unit: readonly string[], translated: ReadonlyMap<string, readonly ExtractedFunction[]>, extractOf: (file: string) => ReturnType<typeof lscExtract>, lsc: LscRunner, axioms: boolean, cwd: string, signal: AbortSignal): Promise<string[]> {
   const lines: string[] = [];
   // The pinned toolchain's own lake, run in the unit's own Lake package as its build is: the package the build finds from
   // the project's root, whose lean-toolchain must name that toolchain (see pinnedLeanEnvironment). Never a lake on PATH.
@@ -123,7 +145,7 @@ async function reportFile(file: string, shown: string, unit: readonly string[], 
   const generated = await generateLean(file, cwd, signal);
   lines.push(generated.refused !== undefined ? `lsc gen --backend=lean REFUSES it: ${generated.refused}` : `lsc gen --backend=lean wrote ${[...generated.files.keys()].map(path => basename(path)).join(", ") || "nothing"}`);
   for (const warning of new Set(generated.warnings)) lines.push(`WARNING from lsc gen: ${warning}`);
-  if (!("problem" in extracted) && generated.refused === undefined && await declaresUnion(args => runLsc(args, cwd, signal), shown)) {
+  if (!("problem" in extracted) && generated.refused === undefined && await declaresUnion(lsc, shown)) {
     for (const problem of await unionFieldProblems(shown, cwd, extracted.report, generated.files)) lines.push(`UNION ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
   }
   const drift = driftOf(generated);
@@ -144,7 +166,7 @@ async function reportFile(file: string, shown: string, unit: readonly string[], 
   lines.push(`ASSUMES ${plainDataAssumption}.`);
   for (const problem of await closureProblems(file, signal, { root: cwd, unit })) lines.push(problem.kind === "unreadable" ? `CLOSURE ${shown}: ${problem.detail}` : `${problem.kind === "closure" ? "CLOSURE" : problem.kind === "scope" ? "SCOPE" : "MODULE STATE"} ${shown}:${problem.line}: ${problem.detail}`);
   for (const problem of faithfulProblemsIn(file)) lines.push(`UNFAITHFUL ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
-  for (const problem of await faithfulClauseProblemsIn(file, cwd, extracted, signal)) lines.push(`UNFAITHFUL ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
+  for (const problem of await faithfulClauseProblemsIn(file, cwd, extracted, signal, lsc)) lines.push(`UNFAITHFUL ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
   for (const assumption of faithfulAssumptionsIn(file)) lines.push(`ASSUMES ${shown}:${assumption.line}: ${assumption.detail}`);
   // A call to a function lsc leaves out of a file of the unit is refused.
   for (const problem of changeProblems(file, translated, new Set("problem" in extracted ? [] : extracted.report.externs.map(entry => entry.qualified)), undefined, cwd)) lines.push(`MUTATION ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);

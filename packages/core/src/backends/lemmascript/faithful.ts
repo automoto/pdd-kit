@@ -38,6 +38,7 @@ import { fileURLToPath } from "node:url";
 import { clauseEvidenceProblems, clauseProblems, faithfulAssumptions, faithfulProblems, type FaithfulAssumption, type FaithfulSubset } from "./faithful.mjs";
 import { lscHome } from "./lsc-package.ts";
 import { lscPin, runLsc, type lscExtract } from "./lsc.ts";
+import type { LscRunner } from "./lsc-gen.ts";
 import { lscMorph, lscProgram, type Morph } from "./mutations.ts";
 
 /** faithful-subset.json, read once. */
@@ -76,9 +77,9 @@ export function faithfulProblemsIn(file: string, folder = lscHome()): { line?: n
  * IR of it can't be read, so nothing was checked. `file` is a path from `root`, where lsc runs. `extracted` is what lsc
  * extract read from it, which the caller has already run, and every function and clause in it must be in the typed IR
  * too; without it, only the typed IR is read, as CI's clause check reads it. A file with no `//@` line has no clause to
- * read, and lsc isn't run for it.
+ * read, and lsc isn't run for it. `lsc` runs the pinned lsc in `root`.
  */
-export async function faithfulClauseProblemsIn(file: string, root: string, extracted: Awaited<ReturnType<typeof lscExtract>> | undefined, signal: AbortSignal): Promise<{ line?: number; detail: string; unread?: true }[]> {
+export async function faithfulClauseProblemsIn(file: string, root: string, extracted: Awaited<ReturnType<typeof lscExtract>> | undefined, signal: AbortSignal, lsc: LscRunner = args => runLsc(args, root, signal)): Promise<{ line?: number; detail: string; unread?: true }[]> {
   let source: string;
   try {
     source = readFileSync(resolve(root, file), "utf8");
@@ -86,7 +87,7 @@ export async function faithfulClauseProblemsIn(file: string, root: string, extra
     return [{ detail: `can't have its //@ clauses checked against the faithful subset: it can't be read: ${error instanceof Error ? error.message : String(error)}`, unread: true }];
   }
   if (!source.includes("//@")) return [];
-  const run = await runLsc(["info", "--typed", "--bodies", file], root, signal);
+  const run = await lsc(["info", "--typed", "--bodies", file]);
   if (!run.ok) return [{ detail: `can't have its //@ clauses checked against the faithful subset: lsc info failed: ${run.why}`, unread: true }];
   let info: unknown;
   try {

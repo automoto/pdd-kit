@@ -45,11 +45,12 @@ import { shownPath } from "../../workflows/lib/repository-paths.ts";
 
 /** The slice of ts-morph this file touches: the project lsc reads a file into, and the TypeScript compiler it carries. */
 export type Morph = {
-  ts: { ScriptTarget: { ESNext: number }; findConfigFile(from: string, exists: (path: string) => boolean): string | undefined; sys: { fileExists(path: string): boolean } };
+  ts: { ScriptTarget: { ESNext: number }; findConfigFile(from: string, exists: (path: string) => boolean): string | undefined; sys: { fileExists(path: string): boolean }; computedOptions?: Readonly<Record<string, { computeValue(options: object): unknown }>> };
   Project: new (options: object) => {
     addSourceFileAtPath(path: string): unknown;
     getSourceFile(path: string): unknown;
     resolveSourceFileDependencies(): unknown;
+    getCompilerOptions(): object;
     getProgram(): { compilerObject: LscProgram };
   };
 };
@@ -126,15 +127,16 @@ export function changeProblems(file: string, unit: ReadonlyMap<string, readonly 
 type Project = InstanceType<Morph["Project"]>;
 
 /**
- * The projects of `withSharedLscPrograms`'s work: for each lsc installation's ts-morph, one per tsconfig.json, so two
- * installations' checks never share a program their compilers didn't make.
+ * The projects of `withSharedLscPrograms`'s work: for each lsc installation's ts-morph, one per tsconfig.json and set of
+ * compiler options over it, so two installations' checks never share a program their compilers didn't make.
  */
 const sharedProjects = new AsyncLocalStorage<WeakMap<Morph, Map<string, Project>>>();
 
 /**
- * Runs `work` with one lsc program per tsconfig.json for every check inside it, where each check would otherwise load
- * its own: for a caller that checks many units of a tree that doesn't change while it runs, such as CI's check of every
- * committed unit. A check of a file its tsconfig.json's project leaves out still loads a program of its own.
+ * Runs `work` with one lsc program per tsconfig.json and set of compiler options over it for every check inside it,
+ * where each check would otherwise load its own: for a caller that checks many units of a tree that doesn't change while
+ * it runs, such as CI's check of every committed unit or one `report`. A check of a file its tsconfig.json's project
+ * leaves out still loads a program of its own.
  */
 export function withSharedLscPrograms<T>(work: () => Promise<T>): Promise<T> {
   return sharedProjects.run(new WeakMap(), work);
@@ -145,16 +147,16 @@ export function withSharedLscPrograms<T>(work: () => Promise<T>): Promise<T> {
  * the files it names, and the file with what it imports only when that project leaves it out; or strict ESNext with the
  * ESNext library, then the file and what it imports. `also`'s files and what they import join it, when a check needs
  * the unit's other files beside it. `options` are compiler options set over the project's own. Inside
- * `withSharedLscPrograms`, a tsconfig.json's project that holds them all is loaded once, when no options are set.
+ * `withSharedLscPrograms`, a tsconfig.json's project that holds them all is loaded once for each set of options, and
+ * options the project already has in effect, such as `strictNullChecks` under `strict`, read the project's own.
  */
 export function lscProgram(morph: Morph, path: string, also: readonly string[] = [], options: Record<string, unknown> = {}): LscProgram {
   const tsConfigFilePath = morph.ts.findConfigFile(dirname(path), other => morph.ts.sys.fileExists(other));
   const scope = tsConfigFilePath === undefined ? undefined : sharedProjects.getStore();
-  if (scope !== undefined && tsConfigFilePath !== undefined && Object.keys(options).length === 0) {
+  if (scope !== undefined && tsConfigFilePath !== undefined) {
     const shared = scope.get(morph) ?? new Map<string, Project>();
     scope.set(morph, shared);
-    const loaded = shared.get(tsConfigFilePath) ?? new morph.Project({ tsConfigFilePath });
-    shared.set(tsConfigFilePath, loaded);
+    const loaded = sharedProject(morph, shared, tsConfigFilePath, options);
     if ([path, ...also].every(file => loaded.getSourceFile(file) !== undefined)) return loaded.getProgram().compilerObject;
   }
   const project = tsConfigFilePath === undefined
@@ -165,6 +167,25 @@ export function lscProgram(morph: Morph, path: string, also: readonly string[] =
   for (const file of left) project.addSourceFileAtPath(file);
   if (left.length) project.resolveSourceFileDependencies();
   return project.getProgram().compilerObject;
+}
+
+/** The shared project of `tsConfigFilePath` with `options` over it: the project's own when it already has every one in effect. */
+function sharedProject(morph: Morph, shared: Map<string, Project>, tsConfigFilePath: string, options: Record<string, unknown>): Project {
+  const load = (key: string, compilerOptions: Record<string, unknown>) => {
+    const project = shared.get(key) ?? new morph.Project({ tsConfigFilePath, compilerOptions });
+    shared.set(key, project);
+    return project;
+  };
+  const own = load(JSON.stringify([tsConfigFilePath]), {});
+  const entries = Object.entries(options);
+  if (!entries.length) return own;
+  const ownOptions = own.getCompilerOptions();
+  const held = new Map(Object.entries(ownOptions));
+  const computed = morph.ts.computedOptions === undefined ? undefined : new Map(Object.entries(morph.ts.computedOptions));
+  const inEffect = (name: string) => computed?.get(name)?.computeValue(ownOptions) ?? held.get(name);
+  if (entries.every(([name, value]) => inEffect(name) === value)) return own;
+  entries.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  return load(JSON.stringify([tsConfigFilePath, entries]), options);
 }
 
 function problemsIn(morph: Morph, path: string, unit: ReadonlyMap<string, readonly ExtractedFunction[] | undefined>, externs: ReadonlySet<string>, root: string): { line?: number; detail: string }[] {
