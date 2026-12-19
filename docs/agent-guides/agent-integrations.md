@@ -75,7 +75,7 @@ Each step and each answered question can also open the part of the chat where it
 - `package.json` declares the extension (`index.ts`) and the `pldb` MCP server in its `atomic` field.
 - `index.ts` registers the `ast_grep` tool. It offers the skills, and skips each skill that is already in `~/.agents/skills/`.
 - When a session starts, `index.ts` puts PDD Kit's session environment on the shell's `PATH`.
-- `index.ts` shows the project's verification progress in the footer with the core's `progressDisplay()` (`ctx.ui.setStatus`), redrawn after each tool runs and whenever the progress record changes. It adds nothing above the editor. Its `/pdd-status` command opens `progressPanel()` as an overlay (`ctx.ui.custom` with `overlay: true`). The checklist follows the record while open and closes on Esc or `q`.
+- `index.ts` shows the project's verification progress in the footer with the core's `progressDisplay()` (`ctx.ui.setStatus`), redrawn after each tool runs and whenever the progress record changes. It adds nothing above the editor. Its `/pdd-status` command opens `progressPanel()` as an overlay (`ctx.ui.custom` with `overlay: true`). The checklist follows the record while open and closes on Esc or `q`. When the terminal shows links (`getCapabilities().hyperlinks`), the extension passes the TUI's `hyperlink`, and a step's files and a plan's links open on a click. Atomic's interactive mode is always fullscreen and opens a clicked link itself, with `xdg-open` on Linux, `open` on macOS and `rundll32` on Windows, so the extension passes `opensLinksItself: true`: in a WSL without `xdg-open`, the paths show as plain text. The extension's `tui` is a `RemoteComponentTui` whose `mode` reads `"regular"` even then, so Atomic doesn't use it.
 - The panel's arrows, Enter and Page Up/Down are named through `matchesKey`, `p` pastes a step's chat link into the prompt (`ctx.ui.pasteToEditor`), and Atomic's own chats are read through the session store (`ctx.sessionManager.getSessionStore().load`, wrapped by `storedSessionReader`), whatever store the person chose.
 - The package mirrors the Pi package on Atomic's API.
 
@@ -84,7 +84,7 @@ Each step and each answered question can also open the part of the chat where it
 - `package.json` declares the extension (`index.ts`) in its `pi` field.
 - `index.ts` registers the `ast_grep` tool, with its terminal rendering, and the `pldb` MCP server. It offers the skills, and skips each skill that is already in `~/.agents/skills/`.
 - When a session starts, `index.ts` puts PDD Kit's session environment on the shell's `PATH`.
-- `index.ts` shows the project's verification progress as the Atomic package does: `progressDisplay()` in the footer, and `/pdd-status` for the `progressPanel()` overlay. Pi's chats are JSONL files, so the panel reads them with core's own Pi reader.
+- `index.ts` shows the project's verification progress as the Atomic package does: `progressDisplay()` in the footer, and `/pdd-status` for the `progressPanel()` overlay. Pi opens a clicked link itself only in fullscreen mode, so it passes `opensLinksItself: tui.mode === "fullscreen"`. Pi's chats are JSONL files, so the panel reads them with core's own Pi reader.
 
 ## Claude Code
 

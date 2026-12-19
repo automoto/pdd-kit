@@ -1,6 +1,6 @@
 ----------------------------- MODULE StatusPanel -----------------------------
 (***************************************************************************
- progressPanel in packages/core/src/progress/view.ts:538-783. One mounted
+ progressPanel in packages/core/src/progress/view.ts:554-805. One mounted
  Atomic or Pi overlay, opened by /pdd-status on the checklist or by
  /pdd-graph on the graph. Inputs are decoded keys, completed loads and async
  continuations. A load reads the record and the open folds before its last

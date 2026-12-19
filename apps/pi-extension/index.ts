@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getMarkdownTheme, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Key, Markdown, matchesKey, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { getCapabilities, hyperlink, Key, Markdown, matchesKey, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { astGrepSummary, astGrepTool, progressDisplay, progressPanel, pldbServer, runAstGrep, sessionEnvironment, updateNotice, type AstGrepToolDetails, type PanelKey, type PanelView } from "@githubnext/pdd-kit-core";
 
 /**
@@ -100,6 +100,8 @@ export default function pddKit(pi: ExtensionAPI): void {
       rows: () => tui.terminal.rows,
       putInPrompt: text => ctx.ui.pasteToEditor(text),
       renderMarkdown: (text, width) => new Markdown(text, 0, 0, getMarkdownTheme()).render(width),
+      ...getCapabilities().hyperlinks ? { hyperlink } : {},
+      opensLinksItself: tui.mode === "fullscreen",
     }), { overlay: true });
   };
 

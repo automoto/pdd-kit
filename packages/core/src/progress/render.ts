@@ -397,7 +397,8 @@ export function progressGroups(record: ProgressRecord, titles: BackendTitles = {
 }
 
 /** One span of a row and how it is painted. */
-export interface Span { text: string; tone?: Tone }
+/** A piece of a line: its text, its tone, and the URL a click on it opens, which a host draws only when its terminal can. */
+export interface Span { text: string; tone?: Tone; link?: string }
 
 /**
  * One row of a checklist: its label part, and at the right a status in words (or a stage's count). A row that opens

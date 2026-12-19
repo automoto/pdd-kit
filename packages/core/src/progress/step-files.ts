@@ -16,11 +16,11 @@ import { resolveFileLinks } from "../plans/plan-tests.ts";
 import { pathFrom } from "../workflows/lib/repository-paths.ts";
 import { evidenceRefusal } from "./evidence.ts";
 import { planFile, readProgress, readProjectFile, type ProgressRecord, type StepClaim } from "./progress-record.ts";
-import { headingAnchors } from "./file-view.ts";
+import { headingLines } from "./file-view.ts";
 import type { Openable } from "./render.ts";
 
 /** One file a step produced or reads: its path from the project's top, the section it points into, and what it holds. */
-export interface StepFile { path: string; anchor?: string; label: string; exists: boolean }
+export interface StepFile { path: string; anchor?: string; line?: number; label: string; exists: boolean }
 
 /** Whether the step's evidence holds on the project as it is now, in a sentence. */
 export interface StepEvidence { holds: boolean; text: string }
@@ -154,9 +154,12 @@ export async function stepFiles(root: string, open: Openable, signal?: AbortSign
   const milestone = Number(at);
   const planPath = planFile(root, slug);
   const plan = await readProjectFile(root, planPath).catch(() => undefined);
-  const planAnchors = plan === undefined ? new Set<string>() : headingAnchors(plan);
+  const planHeadings = plan === undefined ? [] : headingLines(plan);
   const planShown = projectPath(root, planPath);
-  const planAt = (label: string, anchor?: string): StepFile => ({ path: planShown, ...anchor !== undefined && planAnchors.has(anchor) ? { anchor } : {}, label, exists: plan !== undefined });
+  const planAt = (label: string, anchor?: string): StepFile => {
+    const heading = planHeadings.find(entry => entry.anchor === anchor);
+    return { path: planShown, ...heading === undefined ? {} : { anchor: heading.anchor, line: heading.line + 1 }, label, exists: plan !== undefined };
+  };
   const file = (path: string, label: string): StepFile => ({ path, label, exists: true });
   const target = { kind: "plan" as const, slug };
   const unit = milestone === 1 || milestone === 5 || milestone === 6 ? await unitOf(root, plan, planPath, signal) : { sources: [], beside: [], spotProofs: new Set<string>() } satisfies Unit;
@@ -169,7 +172,7 @@ export async function stepFiles(root: string, open: Openable, signal?: AbortSign
     case 0:
       return { files: [planAt("Decisions and assumptions", "decisions")] };
     case 1:
-      return { files: contractFiles.length > 0 ? [...contractFiles, ...planAnchors.has("formal-spec") ? [planAt("The contracts as the plan quotes them", "formal-spec")] : []] : [planAt("Links the source once its contracts are written")] };
+      return { files: contractFiles.length > 0 ? [...contractFiles, ...planHeadings.some(heading => heading.anchor === "formal-spec") ? [planAt("The contracts as the plan quotes them", "formal-spec")] : []] : [planAt("Links the source once its contracts are written")] };
     case 2:
       return { files: [planAt("Review answers and decisions", "decisions")] };
     case 3:

@@ -4,6 +4,7 @@ import type { ChatFound, ChatMessage, ChatReaders, ChatUnreachable } from "./cha
 import type { Step } from "./progress-rules.ts";
 import { statusMark, stepPlace, type Openable, type RenderStyle, type Span, type StepEntry, type Tone } from "./render.ts";
 import { printedText } from "../workflows/lib/printed-path.ts";
+import type { FileLink } from "./file-links.ts";
 import type { StepFile, StepFiles } from "./step-files.ts";
 
 /** Why a chat can't be shown, in a sentence for the person. */
@@ -95,7 +96,7 @@ const hhmm = (at: string | undefined) => at === undefined || Number.isNaN(Date.p
  * when, its words indented below; the marked message also says "this step" in words, so it never rests on colour alone.
  * A dialog that draws its own title can omit it here, even when the title would take several lines.
  */
-export function previewSpans(preview: Preview, columns: number, style: RenderStyle = {}, options: { omitTitle?: boolean; numberFiles?: boolean; selectedFile?: number; measure?: (text: string) => number } = {}): PreviewLine[] {
+export function previewSpans(preview: Preview, columns: number, style: RenderStyle = {}, options: { omitTitle?: boolean; numberFiles?: boolean; selectedFile?: number; measure?: (text: string) => number; link?: FileLink } = {}): PreviewLine[] {
   const room = Math.max(1, columns);
   const lines: PreviewLine[] = [];
   function paragraph(text: string, tone?: Tone, indent = "") {
@@ -103,7 +104,7 @@ export function previewSpans(preview: Preview, columns: number, style: RenderSty
   }
   if (!options.omitTitle) paragraph(preview.title, "strong");
   const files = preview.files;
-  if (files !== undefined) lines.push(...fileSpans(files, room, style, options.numberFiles === true, options.selectedFile, options.measure), []);
+  if (files !== undefined) lines.push(...fileSpans(files, room, style, options.numberFiles === true, options.selectedFile, options.measure, options.link), []);
   if (files !== undefined && preview.card.length > 0) paragraph("Recorded", "muted");
   for (const text of preview.card) paragraph(text);
   lines.push([]);
@@ -151,26 +152,31 @@ export const filePath = (file: StepFile) => `${file.path}${file.anchor === undef
  * A step's files and evidence as lines: each file with a mark saying whether it is there, its path, and below it what
  * it holds, so the mark never stands alone; then whether the step's evidence holds now.
  */
-export function fileSpans(files: StepFiles, room: number, style: RenderStyle = {}, numbered = false, selected?: number, measure: (text: string) => number = columnsOf): PreviewLine[] {
+export function fileSpans(files: StepFiles, room: number, style: RenderStyle = {}, numbered = false, selected?: number, measure: (text: string) => number = columnsOf, link?: FileLink): PreviewLine[] {
   const lines: PreviewLine[] = [];
   const overflow = style.ascii ? "." : "…";
   const indent = room > 4 ? "    " : "";
-  function paragraph(text: string, tone?: Tone, prefix = "") {
-    for (const line of wrapText(text, room - prefix.length, measure, overflow)) lines.push([{ text: prefix + line, tone }]);
+  function paragraph(text: string, tone?: Tone, prefix = "", url?: string) {
+    for (const line of wrapText(text, room - prefix.length, measure, overflow)) lines.push(url === undefined ? [{ text: prefix + line, tone }] : [{ text: prefix }, { text: line, tone, link: url }]);
   }
-  function marked(text: string, status: "done" | "to-do" | "stopped", tone?: Tone, fileIndex?: number) {
+  function marked(text: string, status: "done" | "to-do" | "stopped", tone?: Tone, fileIndex?: number, url?: string) {
     const mark = statusMark(status, style);
     const available = room - 3 - measure(mark);
     if (available < 1) {
       if (fileIndex !== undefined) lines.push([{ text: filePointer(style).trimEnd(), tone: "strong", fileIndex }]);
       for (const part of splitColumns(mark, room, measure)) lines.push([{ text: part, tone: status }]);
-      paragraph(text, tone);
+      paragraph(text, tone, "", url);
       return;
     }
     const [first = "", ...rest] = wrapText(text, available, measure, overflow);
     const pointer: PreviewLine[number] = fileIndex === undefined ? { text: "  " } : { text: filePointer(style), tone: "strong", fileIndex };
-    lines.push([pointer, { text: mark, tone: status }, { text: ` ${first}`, tone }]);
-    for (const line of rest) lines.push([{ text: indent + line, tone }]);
+    if (url === undefined) {
+      lines.push([pointer, { text: mark, tone: status }, { text: ` ${first}`, tone }]);
+      for (const line of rest) lines.push([{ text: indent + line, tone }]);
+      return;
+    }
+    lines.push([pointer, { text: mark, tone: status }, { text: " " }, { text: first, tone, link: url }]);
+    for (const line of rest) lines.push([{ text: indent }, { text: line, tone, link: url }]);
   }
   paragraph("Files", "muted");
   if (files.files.length === 0) paragraph("None yet", "muted", room > 2 ? "  " : "");
@@ -178,7 +184,7 @@ export function fileSpans(files: StepFiles, room: number, style: RenderStyle = {
   for (const file of files.files) {
     const pointed = file.exists && index === selected;
     const number = numbered && file.exists && index < 9 ? `${index + 1}. ` : "";
-    marked(number + printedText(filePath(file)), file.exists ? "done" : "to-do", pointed ? "strong" : file.exists ? undefined : "muted", pointed ? index : undefined);
+    marked(number + printedText(filePath(file)), file.exists ? "done" : "to-do", pointed ? "strong" : file.exists ? undefined : "muted", pointed ? index : undefined, file.exists ? link?.(file.path, file.line) : undefined);
     paragraph(printedText(file.exists ? file.label : `Not written yet: ${file.label}`), "muted", indent);
     if (file.exists) index++;
   }
