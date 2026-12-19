@@ -12,7 +12,13 @@ import { fileViewLines, readFileView, vsCodeOpener, type FileView } from "./file
 import type { StepFile, StepFiles } from "./step-files.ts";
 import type { ChatReader } from "./chat-readers/reader.ts";
 import { planDecisions, type Decision } from "./decisions.ts";
-import { checklistRows, focusPlan, layoutRows, linePrefix, terminalStyle, progressChecklist, progressGroups, progressLine, progressNowNext, progressPercent, progressTitle, projectReloadLine, type BackendTitles, type ChecklistRow, type Openable, type ProgressGroup, type RenderStyle, type Tone } from "./render.ts";
+import { checklistRows, focusPlan, layoutRows, linePrefix, statusMark, terminalStyle, progressChecklist, progressGroups, progressLine, progressNowNext, progressPercent, progressTitle, projectReloadLine, recordFootnote, type BackendTitles, type ChecklistRow, type Openable, type ProgressGroup, type RenderStyle, type Span, type StepStatus, type Tone } from "./render.ts";
+import type { Drawing, GraphRows } from "./graph-view.ts";
+import { metroRows } from "./metro.ts";
+import { flowRows } from "./flow.ts";
+import { compactRows } from "./compact-drawing.ts";
+import { panelDrawing } from "./compact-rules.ts";
+import { printedGraphWidth } from "./graph.ts";
 
 /** The short name people know each backend by: its title up to the first comma, such as Verus. */
 export const backendTitles = (backends: readonly ProofBackend[]): BackendTitles =>
@@ -28,7 +34,13 @@ async function registryTitles(): Promise<BackendTitles> {
 }
 
 /** What an agent integration draws: the status line, the checklist, and what is happening now and next. */
-export interface ProgressView { root: string; line: string; checklist: string[]; groups: ProgressGroup[]; title?: string; percent?: number; now?: string; nowTone?: Tone; next?: string; plan?: string }
+export interface ProgressView { root: string; line: string; checklist: string[]; groups: ProgressGroup[]; title?: string; percent?: number; now?: string; nowTone?: Tone; next?: string; plan?: string; plans?: PlanSummary[] }
+
+/** One plan in the summary a panel shows when a request has several: its slug and where it stands. */
+export interface PlanSummary { slug: string; status: StepStatus }
+
+/** Which plan a view shows instead of the one in focus, and which "+N earlier" items are open. */
+export interface ViewOptions { plan?: string; expanded?: ReadonlySet<string> }
 
 /**
  * The progress of the project `cwd` is in, as an integration draws it, or undefined when the project records none: an
@@ -39,16 +51,25 @@ export async function progressView(cwd: string, width?: number): Promise<Progres
 }
 
 /** The same, for a project whose root is already known: it reads one file and starts no program. */
-export async function progressViewAt(root: string, width?: number, style: RenderStyle = {}): Promise<ProgressView | undefined> {
-  return (await snapshot(root))?.render(width, style);
+export async function progressViewAt(root: string, width?: number, style: RenderStyle = {}, options: ViewOptions = {}): Promise<ProgressView | undefined> {
+  return (await snapshot(root, options))?.render(width, style);
+}
+
+/** Where a plan stands as a whole: done once shipped, stopped when blocked or failed, to do before its first step. */
+function planStatus(plan: PlanProgress): StepStatus {
+  if (plan.step === undefined) return "to-do";
+  if (plan.step === "ship.done") return "done";
+  return plan.step === "blocked" || plan.step === "failed" ? "stopped" : "now";
 }
 
 type RenderView = (width?: number, style?: RenderStyle) => ProgressView;
 type ShowStatus = (render: RenderView | undefined) => void;
 
-async function snapshot(root: string): Promise<{ render: RenderView; plan?: PlanProgress } | undefined> {
+async function snapshot(root: string, options: ViewOptions = {}): Promise<{ render: RenderView; plan?: PlanProgress } | undefined> {
   try {
-    const record = await readProgress(root);
+    const read = await readProgress(root);
+    const chosen = options.plan;
+    const record = chosen !== undefined && read.active?.kind !== "quick" && read.plans.some(plan => plan.slug === chosen) ? { ...read, active: { kind: "plan" as const, slug: chosen } } : read;
     if (record.plans.length === 0 && record.setup.length === 0 && record.quick === undefined) return undefined;
     // Only a backend's setup names it, so a record with none needs no titles.
     const titles = record.setup.length === 0 ? {} : await registryTitles();
@@ -59,7 +80,8 @@ async function snapshot(root: string): Promise<{ render: RenderView; plan?: Plan
       plan: record.active?.kind === "quick" || record.active?.kind === "setup" ? undefined : plan,
       render: (width, style) => ({
         root, line: progressLine(record, titles, width, style), ...tone === undefined ? {} : { nowTone: tone },
-        checklist: progressChecklist(record, titles, { footnote: true }), groups: progressGroups(record, titles),
+        checklist: progressChecklist(record, titles, { footnote: true }), groups: progressGroups(record, titles, options.expanded === undefined ? {} : { expanded: options.expanded }),
+        ...record.plans.length > 1 && record.active?.kind !== "quick" ? { plans: record.plans.map(entry => ({ slug: entry.slug, status: planStatus(entry) })) } : {},
         now, ...next === undefined ? {} : { next },
         ...title === undefined ? {} : { title },
         ...plan === undefined || record.active?.kind === "quick" ? {} : { percent: progressPercent(plan.step), plan: plan.slug },
@@ -214,7 +236,10 @@ export function progressDisplay(terminal?: ProgressTerminal): ProgressDisplay {
 }
 
 /** A key the panel acts on, as the agent's terminal reads it. */
-export type PanelKey = "up" | "down" | "open" | "page-up" | "page-down";
+export type PanelKey = "up" | "down" | "open" | "page-up" | "page-down" | "switch-view" | "next-plan" | "paste" | "open-in-editor" | FileKey;
+
+/** The key that opens a preview's numbered file: 1 to 9. */
+export type FileKey = `file-${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`;
 
 /** What a progress panel needs from the agent's terminal: how to redraw, close, read a key, and measure and style text. */
 export interface ProgressPanelHost {
@@ -222,7 +247,7 @@ export interface ProgressPanelHost {
   close(): void;
   /** Whether a key the panel received closes it: Esc, or q as in most terminal tools. In a preview, it goes back to the list. */
   isClose(data: string): boolean;
-  /** Which of the panel's keys `data` is: the arrows, Enter, Page Up and Page Down. Without it, only `j`, `k` and Esc work. */
+  /** Which of the panel's keys `data` is: the arrows, Enter, Page Up and Page Down. Without it, only the plain characters (`j`, `k`, `g`, Tab, `p`, `o`, 1 to 9) and Esc work. */
   keyOf?(data: string): PanelKey | undefined;
   /** How many columns `text` takes on screen. */
   measure(text: string): number;
@@ -241,11 +266,18 @@ export interface ProgressPanelHost {
   putInPrompt?(text: string): void;
   /** Whether the terminal shows only ASCII marks, as for TERM=dumb. */
   ascii?: boolean;
+  /** Which view the panel opens on: the checklist (/pdd-status) or the graph (/pdd-graph). `g` switches between them. */
+  view?: PanelView;
+  /** Which drawing the graph view uses while both candidates exist. Default: the metro map. */
+  drawing?: Drawing;
   /** Renders Markdown `text` as lines `width` wide in the agent's theme. Without it, a Markdown file shows as its text. */
   renderMarkdown?(text: string, width: number): readonly string[];
   /** Opens the project file `path` at `line` in the person's editor. Default: VS Code when `code` is on PATH; the file view offers `o` only when there is one. */
   openInEditor?(path: string, line: number): void;
 }
+
+/** The panel's two views of the same items. */
+export type PanelView = "checklist" | "graph";
 
 /** A panel over the chat that shows the whole checklist, follows the record while open, and closes on Esc. */
 export interface ProgressPanel {
@@ -260,27 +292,60 @@ export const panelCloseCue = "Esc to close";
 /** The cues a panel's bottom edge names, each key with its action, in the order they are dropped on a narrow screen: last first. */
 export const panelCues = {
   list: ["↑↓ choose", "Enter open", "Esc close"],
+  checklist: ["↑↓ choose", "Enter open", "g graph", "Esc close"],
+  graph: ["↑↓ choose", "Enter open", "g checklist", "Esc close"],
   preview: ["↑↓ scroll", "p put in prompt", "Esc back"],
   files: ["↑↓ choose file", "Enter open", "PgUp/PgDn scroll", "p put in prompt", "Esc back"],
   file: ["↑↓ scroll", "o open in editor", "Esc back"],
 } as const;
 
 /** What a panel shows: its heading (the plan and how far it is), what is happening now and next, the stages, and the plan's answered questions. */
-export interface PanelContent { heading?: string; now?: string; nowTone?: Tone; next?: string; groups: readonly ProgressGroup[]; decisions?: readonly Decision[] }
+export interface PanelContent { heading?: string; now?: string; nowTone?: Tone; next?: string; groups: readonly ProgressGroup[]; decisions?: readonly Decision[]; plans?: readonly PlanSummary[]; plan?: string }
 
 type BoxHost = Pick<ProgressPanelHost, "measure" | "fit" | "paint" | "ascii">;
+
+/**
+ * The box's title in `room` columns: whole when it fits; else without "PDD Kit", then with the plan's name cut, so the
+ * percentage stays in view.
+ */
+function fittedHeading(heading: string, room: number, host: Pick<BoxHost, "measure" | "fit">): string {
+  if (host.measure(heading) <= room) return heading;
+  const short = heading.replace(/^PDD Kit [·-] /, "");
+  if (host.measure(short) <= room) return short;
+  const parts = /^(.*)( [·-] \d+%)$/.exec(short);
+  if (parts === null || host.measure(parts[2]!) + 1 > room) return short;
+  return `${host.fit(parts[1]!, room - host.measure(parts[2]!))}${parts[2]}`;
+}
+
+/**
+ * The cues the bottom edge has room for in `room` columns: from the right, every cue but the view switch (g) and the
+ * last drops first; then the last keeps only its key, as "Esc"; then the view switch drops.
+ */
+function fittedCues(cues: readonly string[], room: number, dot: string, host: Pick<BoxHost, "measure">): string[] {
+  let shown = [...cues];
+  const fits = () => host.measure(shown.join(dot)) <= room;
+  for (let at = shown.length - 2; at >= 0 && !fits(); at--) if (!shown[at]!.startsWith("g ")) shown.splice(at, 1);
+  if (!fits() && shown.length > 1 && shown.at(-1)!.includes(" ")) shown = [...shown.slice(0, -1), shown.at(-1)!.split(" ")[0]!];
+  if (!fits() && shown.length > 1) shown = [shown.at(-1)!];
+  return shown;
+}
 
 /** `lines` in a box titled `heading`, the cues in its bottom edge, as many of them as fit, the box at most `width` wide. */
 function boxed(heading: string, lines: readonly string[], cues: readonly string[], width: number, natural: number, host: BoxHost): string[] {
   const dot = host.ascii ? " - " : " · ";
-  const title = ` ${host.paint?.("strong", heading) ?? heading} `;
-  const inner = Math.max(1, Math.min(Math.max(natural, host.measure(title) + 2, host.measure(` ${cues.join(dot)} `) + 2) + 2, width - 2));
-  let shown = [...cues];
-  while (shown.length > 1 && host.measure(` ${shown.join(dot)} `) > inner - 1) shown = [...shown.slice(0, -2), shown.at(-1)!];
-  const cue = ` ${shown.join(dot)} `;
+  if (width < 5) return [host.paint?.("strong", heading) ?? heading, ...lines, host.paint?.("muted", cues.join(dot)) ?? cues.join(dot)].map(line => host.fit(line, Math.max(1, width)));
+  const whole = ` ${host.paint?.("strong", heading) ?? heading} `;
+  const inner = Math.max(1, Math.min(Math.max(natural, host.measure(whole) + 2, host.measure(` ${cues.join(dot)} `) + 2) + 2, width - 2));
+  const shortHeading = fittedHeading(heading, inner - 3, host);
+  const title = ` ${host.paint?.("strong", shortHeading) ?? shortHeading} `;
+  const cue = ` ${fittedCues(cues, inner - 3, dot, host).join(dot)} `;
   const box = host.ascii ? { across: "-", down: "|", top: ["+", "+"], bottom: ["+", "+"] } : { across: "─", down: "│", top: ["╭", "╮"], bottom: ["╰", "╯"] };
   const edge = (left: string, label: string, right: string) => `${left}${box.across}${label}${box.across.repeat(Math.max(0, inner - host.measure(label) - 1))}${right}`;
-  const row = (line: string) => `${box.down} ${line}${" ".repeat(Math.max(0, inner - 2 - host.measure(line)))} ${box.down}`;
+  const room = Math.max(1, inner - 2);
+  const row = (whole: string) => {
+    const line = host.measure(whole) > room ? host.fit(whole, room) : whole;
+    return `${box.down} ${line}${" ".repeat(Math.max(0, room - host.measure(line)))} ${box.down}`;
+  };
   const fittedCue = host.fit(cue, Math.max(1, inner - 1));
   return [edge(box.top[0]!, host.fit(title, Math.max(1, inner - 1)), box.top[1]!), ...lines.map(row), edge(box.bottom[0]!, host.paint?.("muted", fittedCue) ?? fittedCue, box.bottom[1]!)];
 }
@@ -294,12 +359,15 @@ export function panelChecklist(content: PanelContent, style: RenderStyle = {}): 
     : checklistRows({ now: content.now, ...content.nowTone === undefined ? {} : { nowTone: content.nowTone }, next: content.next, groups: content.groups, footnote: true, links: true, ...content.decisions === undefined ? {} : { decisions: content.decisions } }, style);
 }
 
-/** `rows` with the row that opens `selected` marked by a pointer and in bold, so the choice never rests on colour alone. */
+/**
+ * `rows` with the row that opens `selected` marked by a pointer and in bold, so the choice never rests on colour alone.
+ * That row wraps instead of cutting its name or words, so the selection is always named in full.
+ */
 function pointed(rows: readonly ChecklistRow[], selected: string | undefined, style: RenderStyle): ChecklistRow[] {
   return rows.map(row => {
     if (row.open === undefined || row.open.key !== selected) return row;
     const [, ...rest] = row.left;
-    return { ...row, left: [{ text: style.ascii ? "> " : "▸ ", tone: "strong" }, ...rest.map(span => span.text.trim() === "" || (span.tone !== "muted" && span.tone !== undefined) ? span : { ...span, tone: "strong" as const })] };
+    return { ...row, wrap: true, left: [{ text: style.ascii ? "> " : "▸ ", tone: "strong" }, ...rest.map(span => span.text.trim() === "" || (span.tone !== "muted" && span.tone !== undefined) ? span : { ...span, tone: "strong" as const })] };
   });
 }
 
@@ -310,15 +378,133 @@ function pointed(rows: readonly ChecklistRow[], selected: string | undefined, st
  * recorded, and each answered question, ends with a word that says whether it links to the chat; `selected` names the
  * one the pointer is on. It ends, as the printed checklist does, by saying the record is what pdd-kit noted on this machine.
  */
-export function panelRows(content: PanelContent, width: number, host: BoxHost, selected?: string): string[] {
+export function panelRows(content: PanelContent, width: number, host: BoxHost, selected?: string, listCues: readonly string[] = panelCues.list, idleCues: readonly string[] = [panelCloseCue]): string[] {
   const style = styleOf(host);
-  const rows = pointed(panelChecklist(content, style), selected, style);
+  const rows = [...plansRow(content, style), ...pointed(panelChecklist(content, style), selected, style)];
   const heading = `PDD Kit${content.heading === undefined ? "" : ` · ${content.heading}`}`;
   const opens = rows.some(row => row.open !== undefined);
-  const cues = opens ? panelCues.list : [panelCloseCue];
+  const cues = opens ? listCues : idleCues;
   const natural = Math.max(...layoutRows(rows.filter(row => row.kind !== "note"), style).map(line => host.measure(line)));
   const inner = Math.max(1, Math.min(Math.max(natural, host.measure(heading) + 4) + 2, width - 2));
   return boxed(host.ascii ? heading.replaceAll("·", "-") : heading, layoutRows(rows, style, Math.max(1, inner - 2)), cues.map(cue => host.ascii ? cue.replace("↑↓", "Up/Down") : cue), width, natural, host);
+}
+
+/** The graph view's cues when it has nothing to choose: it still names the view `g` goes back to. */
+const idleGraphCues = panelCues.graph.filter(cue => cue !== "↑↓ choose" && cue !== "Enter open");
+
+/** The checklist's cues in the panel when it has nothing to choose: it still names the view `g` switches to. */
+const idleChecklistCues = panelCues.checklist.filter(cue => cue !== "↑↓ choose" && cue !== "Enter open");
+
+/** The drawing, or nothing when its layout faults, so the panel shows the checklist rather than break the agent's screen. */
+function drawnOrNothing(draw: () => Span[][]): Span[][] | undefined {
+  try {
+    return draw();
+  } catch {
+    return undefined;
+  }
+}
+
+/** The drawing each candidate's name stands for. */
+export const graphDrawings: Readonly<Record<Drawing, GraphRows>> = { metro: metroRows, flow: flowRows, compact: compactRows };
+
+/** The plans a request needs, each with its mark, the shown one in bold: `plans  ✓ ledger  ● refunds  ○ payouts`. */
+function plansRow(content: PanelContent, style: RenderStyle): ChecklistRow[] {
+  if (content.plans === undefined || content.plans.length < 2) return [];
+  return [{ kind: "heading", left: [{ text: "plans", tone: "muted" }, ...content.plans.flatMap(plan => [{ text: "  " }, { text: statusMark(plan.status, style), tone: plan.status }, { text: " " }, { text: plan.slug, ...plan.slug === content.plan ? { tone: "strong" as const } : {} }])] }];
+}
+
+/** The selected item, named as the checklist names it, after the checklist's pointer: `▸ ● Reviewers agree with the contracts   now, try 2 of 5`. */
+function selectedRow(groups: readonly ProgressGroup[], selected: string | undefined, style: RenderStyle): ChecklistRow[] {
+  const item = selected === undefined ? undefined : groups.flatMap(group => group.items).find(entry => entry.key === selected);
+  if (item === undefined) return [];
+  const rows = checklistRows({ groups: [{ label: "", status: item.status, mark: item.mark, items: [item] }], links: true }, style).filter(row => row.kind === "step");
+  return pointed(rows.map(row => ({ ...row, wrap: true, open: { kind: "step", key: item.key!, label: item.label, entries: item.entries ?? [] } })), selected, style).map(row => ({ ...row, left: row.left.map((span, index) => index === 0 ? span : span.text === "    " ? { text: "" } : span) }));
+}
+
+/** The selected answered question, named as the checklist names it, after the checklist's pointer: `▸ Mode`. */
+function selectedDecision(decisions: readonly Decision[] | undefined, selected: string | undefined, style: RenderStyle): ChecklistRow[] {
+  if (decisions === undefined) return [];
+  const rows = checklistRows({ groups: [], links: true, decisions }, style).filter(row => row.kind === "decision" && row.open?.key === selected);
+  return pointed(rows, selected, style);
+}
+
+/**
+ * The progress as a graph, in the same box as the checklist: the same title, Now and Next, Set up and the record note,
+ * with `drawing` in place of the plan's stages, and below it the selected item in the checklist's own words. A selected
+ * setup or quick check row keeps the checklist's pointer at the top instead, and a selected answered question is named below.
+ */
+export function graphPanelRows(content: PanelContent, width: number, host: BoxHost, selected: string | undefined, drawing: Drawing): string[] {
+  if (content.groups.length === 0) return panelRows(content, width, host, selected, panelCues.graph, idleGraphCues);
+  const style = styleOf(host);
+  const plain = { ...style, paint: undefined } satisfies RenderStyle;
+  const planGroups = content.groups.filter(group => group.label === "Plan" || group.label === "Prove" || group.label === "Ship");
+  const otherGroups = content.groups.filter(group => !planGroups.includes(group));
+  const heading = `PDD Kit${content.heading === undefined ? "" : ` · ${content.heading}`}`;
+  const inner = Math.max(1, width - 4);
+  const topRows = checklistRows({ now: content.now, ...content.nowTone === undefined ? {} : { nowTone: content.nowTone }, next: content.next, groups: otherGroups, links: true }, style);
+  const top = [...plansRow(content, style), ...pointed(topRows, selected, style)];
+  const topLines = layoutRows(top, style, inner);
+  const drawn = planGroups.length === 0 ? [] : drawnOrNothing(() => graphDrawings[drawing]({ groups: planGroups, ...selected === undefined ? {} : { selected } }, inner, style));
+  if (drawn === undefined) return panelRows(content, width, host, selected, panelCues.graph, idleGraphCues);
+  const paintSpan = (span: Span) => span.tone === undefined || host.paint === undefined ? span.text : host.paint(span.tone, span.text);
+  const drawnLines = drawn.map(row => row.map(paintSpan).join(""));
+  const named = [...selectedRow(planGroups, selected, style), ...selectedDecision(content.decisions, selected, style)];
+  // The compact box leaves out the record note, so it fits a short terminal; the checklist and the full drawings keep it.
+  const note = drawing === "compact" && drawn.length > 0 ? [] : [...named.length > 0 || drawn.length === 0 ? [{ kind: "gap" as const, left: [] }] : [], { kind: "note" as const, left: [{ text: recordFootnote, tone: "muted" as const }] }];
+  const bottom: ChecklistRow[] = [...named, ...note];
+  const natural = Math.max(host.measure(heading) + 4, ...layoutRows(top.filter(row => row.kind !== "note"), plain).map(line => host.measure(line)), ...drawn.map(row => row.reduce((sum, span) => sum + host.measure(span.text), 0)), ...layoutRows(bottom.filter(row => row.kind !== "note"), plain).map(line => host.measure(line)));
+  const room = Math.max(1, Math.min(natural, inner));
+  const lines = [...topLines, ...topLines.length > 0 && drawnLines.length > 0 ? [""] : [], ...drawnLines, ...drawnLines.length > 0 && bottom.length > 0 ? [""] : [], ...layoutRows(bottom, style, room)].map(line => host.measure(line) > inner ? host.fit(line, inner) : line);
+  const opens = content.groups.some(group => group.items.some(item => item.key !== undefined)) || (content.decisions ?? []).length > 0;
+  const cues = (opens ? panelCues.graph : idleGraphCues).map(cue => host.ascii ? cue.replace("↑↓", "Up/Down") : cue);
+  return boxed(host.ascii ? heading.replaceAll("·", "-") : heading, lines, cues, width, room, host);
+}
+
+/**
+ * Whether a drawing cuts any of its own text at `width`, in the style it will be drawn in and with any of `selections`
+ * selected, or faults: then it doesn't fit, whatever the rows. A cut ends in its style's ellipsis: "…" in Unicode, and
+ * in ASCII "." on the metro map and "..." at a row's end on the flow chart. Below 4 columns a cut may have no room for
+ * its ellipsis, so a drawing that narrow counts as cutting.
+ */
+function drawingCuts(content: PanelContent, width: number, drawing: "metro" | "flow", host: BoxHost, selections: readonly (string | undefined)[]): boolean {
+  const planGroups = content.groups.filter(group => group.label === "Plan" || group.label === "Prove" || group.label === "Ship");
+  if (planGroups.length === 0) return false;
+  const inner = Math.max(1, width - 4);
+  if (inner < 4) return true;
+  const style: RenderStyle = host.ascii ? { ascii: true } : {};
+  const cut = (row: readonly Span[]) => {
+    const text = row.map(span => span.text).join("");
+    return !host.ascii ? text.includes("…") : drawing === "metro" ? text.includes(".") : text.trimEnd().endsWith("...");
+  };
+  return selections.some(selected => {
+    const drawn = drawnOrNothing(() => graphDrawings[drawing]({ groups: planGroups, ...selected === undefined ? {} : { selected } }, inner, style));
+    return drawn === undefined || drawn.some(cut);
+  });
+}
+
+/**
+ * The graph view for the room the panel has (§5.7 of the /pdd-graph design): the person's drawing, metro or flow, when
+ * its whole box, with the tallest selected row any item gives, fits `rows` lines and the drawing cuts none of its text;
+ * else the compact line from 24 columns; else the checklist. `compact` forces the compact line. Nothing is stored, so
+ * the panel decides again at every render, and a resize brings the chosen drawing back.
+ */
+export function graphViewRows(content: PanelContent, width: number, host: BoxHost, selected: string | undefined, drawing: Drawing, rows: number): string[] {
+  const chosen = drawing === "flow" ? "flow" : "metro";
+  // A width that isn't a whole number is made one once, here: a fraction is rounded down, and a width that isn't
+  // finite, or is below 1, is the printed graph's. Like a height that isn't one, it gives no room to measure, so the panel draws what
+  // was asked for at that width: the person's drawing, or the compact line when it is forced.
+  if (!Number.isSafeInteger(width)) return graphPanelRows(content, Number.isFinite(width) && width >= 1 ? Math.min(Math.floor(width), Number.MAX_SAFE_INTEGER) : printedGraphWidth, host, selected, drawing === "compact" ? "compact" : chosen);
+  const full = drawing === "compact" ? [] : graphPanelRows(content, width, host, selected, chosen);
+  const keys = drawing === "compact" ? [] : panelChecklist(content).flatMap(row => row.open === undefined ? [] : [row.open.key]);
+  const tallest = Math.max(full.length, ...keys.map(key => graphPanelRows(content, width, host, key, chosen).length));
+  const cuts = drawing !== "compact" && drawingCuts(content, width, chosen, host, [selected, ...keys]);
+  // A height that isn't a whole number gives no room to measure, so the panel draws what was asked for, as `show` does:
+  // the person's drawing, or the compact line when it is forced.
+  if (!Number.isSafeInteger(tallest) || !Number.isSafeInteger(rows)) return drawing === "compact" ? graphPanelRows(content, width, host, selected, "compact") : full;
+  const shown = panelDrawing(chosen, tallest, rows, cuts, width, drawing === "compact");
+  if (shown === "compact") return graphPanelRows(content, width, host, selected, "compact");
+  if (shown === "checklist") return panelRows(content, width, host, selected, panelCues.graph, idleGraphCues);
+  return full;
 }
 
 /** A preview in a box: `scroll` lines down, as many lines as `height` holds, and the keys it takes in its bottom edge. */
@@ -357,9 +543,13 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
   let unwatch: (() => void) | undefined;
   let closed = false;
   let selected: string | undefined;
-  let open: { target: Openable; preview: Preview; scroll: number; file: number; files: StepFiles | undefined; request?: AbortController } | undefined;
+  let open: { target: Openable; preview: Preview; scroll: number; file: number; files: StepFiles | undefined; followFile?: { width: number; height: number }; request?: AbortController } | undefined;
+  let view: PanelView = host.view ?? "checklist";
+  let chosenPlan: string | undefined;
+  const expanded = new Set<string>();
   let lastWidth = 80;
   let readRequest = 0;
+  let loadRequest = 0;
   let reading: { view: FileView; scroll: number; layout: (width: number) => readonly string[]; lines?: { width: number; lines: readonly string[] } } | undefined;
   const aborter = new AbortController();
   const previews = new Map<string, Preview>();
@@ -367,13 +557,15 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
   const root = progressRoot(cwd).catch(() => cwd);
   const openables = () => panelChecklist(content).flatMap(row => row.open === undefined ? [] : [row.open]);
   const load = async () => {
+    const request = ++loadRequest;
     const at = await root;
-    const view = await progressViewAt(at).catch(() => undefined);
-    const decisions = view?.plan === undefined ? [] : await planDecisions(at, view.plan).catch(() => []);
-    if (closed) return;
-    content = { groups: view?.groups ?? [], ...view?.title === undefined ? {} : { heading: view.title }, ...view?.now === undefined ? {} : { now: view.now }, ...view?.nowTone === undefined ? {} : { nowTone: view.nowTone }, ...view?.next === undefined ? {} : { next: view.next }, ...decisions.length === 0 ? {} : { decisions } };
+    const shown = await progressViewAt(at, undefined, {}, { ...chosenPlan === undefined ? {} : { plan: chosenPlan }, expanded }).catch(() => undefined);
+    const decisions = shown?.plan === undefined ? [] : await planDecisions(at, shown.plan).catch(() => []);
+    if (closed || request !== loadRequest) return;
+    content = { groups: shown?.groups ?? [], ...shown?.title === undefined ? {} : { heading: shown.title }, ...shown?.now === undefined ? {} : { now: shown.now }, ...shown?.nowTone === undefined ? {} : { nowTone: shown.nowTone }, ...shown?.next === undefined ? {} : { next: shown.next }, ...decisions.length === 0 ? {} : { decisions }, ...shown?.plans === undefined ? {} : { plans: shown.plans }, ...shown?.plan === undefined ? {} : { plan: shown.plan } };
     const keys = openables().map(entry => entry.key);
-    if (selected === undefined || !keys.includes(selected)) selected = keys.findLast((key, index) => openables()[index]!.kind === "step") ?? keys[0];
+    const isMove = (key: string) => key.startsWith("jump:") || key.startsWith("fold:");
+    if (selected === undefined || !keys.includes(selected)) selected = keys.findLast((key, index) => openables()[index]!.kind === "step" && !isMove(key)) ?? keys[0];
     if (open !== undefined) void loadFiles(open);
     host.requestRender();
   };
@@ -393,6 +585,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
     current.files = files;
     current.file = index >= 0 ? index : Math.max(0, Math.min(current.file, next.length - 1));
     if (next.length > 0) keepFileInView(current);
+    else current.followFile = undefined;
     host.requestRender();
   };
   const show = async (target: Openable) => {
@@ -433,7 +626,10 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
     selected = keys[Math.max(0, Math.min(keys.length - 1, at + by))];
     host.requestRender();
   };
-  const height = () => Math.max(3, host.rows?.() ?? 24);
+  // The terminal's rows as the host reports them: the graph view checks them as given, so a height that isn't a whole
+  // number draws what was asked for, and a preview takes at least 3 rows, or 24 when the height isn't a number.
+  const rows = () => host.rows?.() ?? 24;
+  const height = () => Number.isFinite(rows()) ? Math.max(3, Math.floor(rows())) : 24;
   const page = () => Math.max(1, height() - 3);
   const readLines = (width: number) => {
     if (reading === undefined) return [];
@@ -444,7 +640,8 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
   const keepFileInView = (current: NonNullable<typeof open>) => {
     const line = selectedFileLine(shown(current), Math.max(1, lastWidth - 4), current.file, styleOf(host), host.measure);
     if (line === undefined) return;
-    const room = Math.max(1, height() - 2);
+    current.followFile = { width: lastWidth, height: height() };
+    const room = Math.max(1, current.followFile.height - 2);
     const margin = room >= 3 ? 1 : 0;
     if (current.file === 0 && line < room) current.scroll = 0;
     else if (line - margin < current.scroll) current.scroll = Math.max(0, line - margin);
@@ -463,14 +660,17 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
     render: width => {
       lastWidth = width;
       if (reading !== undefined) return fileRows(reading.view, readLines(width), width, height(), reading.scroll, host);
-      return open === undefined ? panelRows(content, width, host, selected) : previewRows(shown(open), width, height(), open.scroll, host, open.file);
+      if (open?.followFile !== undefined && (open.followFile.width !== width || open.followFile.height !== height())) keepFileInView(open);
+      return open !== undefined ? previewRows(shown(open), width, height(), open.scroll, host, open.file)
+        : view === "graph" ? graphViewRows(content, width, host, selected, host.drawing ?? "metro", rows() < 3 && Number.isSafeInteger(rows()) ? 3 : rows())
+        : panelRows(content, width, host, selected, panelCues.checklist, idleChecklistCues);
     },
     invalidate() {
       if (reading !== undefined) reading.lines = undefined;
     },
     handleInput(data) {
       if (closed) return false;
-      const key = host.keyOf?.(data) ?? (data === "j" ? "down" : data === "k" ? "up" : undefined);
+      const key = host.keyOf?.(data) ?? (data === "j" ? "down" : data === "k" ? "up" : data === "g" ? "switch-view" : data === "\t" ? "next-plan" : data === "p" ? "paste" : data === "o" ? "open-in-editor" : /^[1-9]$/.test(data) ? `file-${data}` as FileKey : undefined);
       if (reading !== undefined) {
         if (host.isClose(data)) {
           reading = undefined;
@@ -484,7 +684,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
           host.requestRender();
           return true;
         }
-        if (data === "o" && host.openInEditor !== undefined) {
+        if (key === "open-in-editor" && host.openInEditor !== undefined) {
           const { path, firstLine } = reading.view;
           const openInEditor = host.openInEditor;
           void root.then(at => {
@@ -520,17 +720,20 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
         }
         const by = key === "down" ? 1 : key === "up" ? -1 : key === "page-down" ? page() : key === "page-up" ? -page() : 0;
         if (by !== 0) {
+          open.followFile = undefined;
           open.scroll = Math.max(0, open.scroll + by);
           host.requestRender();
           return true;
         }
-        const file = /^[1-9]$/.test(data) ? files[Number(data) - 1] : undefined;
+        const file = key?.startsWith("file-") ? files[Number(key.slice("file-".length)) - 1] : undefined;
         if (file !== undefined) {
-          open.file = Number(data) - 1;
+          open.file = files.indexOf(file);
+          keepFileInView(open);
           void read(file);
+          host.requestRender();
           return true;
         }
-        if (data === "p" && host.putInPrompt !== undefined && open.preview.place !== undefined) {
+        if (key === "paste" && host.putInPrompt !== undefined && open.preview.place !== undefined) {
           host.putInPrompt(chatLink(open.preview.place));
           dispose();
           host.close();
@@ -547,9 +750,29 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
         move(key === "down" ? 1 : -1);
         return true;
       }
+      if (key === "switch-view") {
+        view = view === "checklist" ? "graph" : "checklist";
+        host.requestRender();
+        return true;
+      }
+      if (key === "next-plan") {
+        const plans = content.plans ?? [];
+        if (plans.length < 2 || content.plan === undefined) return false;
+        const from = chosenPlan !== undefined && plans.some(plan => plan.slug === chosenPlan) ? chosenPlan : content.plan;
+        const at = plans.findIndex(plan => plan.slug === from);
+        chosenPlan = plans[(at + 1) % plans.length]!.slug;
+        void load();
+        return true;
+      }
       if (key === "open") {
         const target = openables().find(entry => entry.key === selected);
         if (target === undefined) return false;
+        if (target.kind === "step" && target.key.startsWith("fold:")) {
+          if (expanded.has(target.key)) expanded.delete(target.key);
+          else expanded.add(target.key);
+          void load();
+          return true;
+        }
         void show(target);
         return true;
       }

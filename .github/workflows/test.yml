@@ -503,14 +503,14 @@ jobs:
       - *newest-release-install
 
       # The Atomic and Pi packages' tests, where paths differ from Linux: macOS's temporary folder is behind a link, and
-      # Windows can name it in 8.3 form. This job doesn't build the native module, so their ast_grep test is left out
-      # here; the test job builds it and runs that test on Linux.
+      # Windows can name it in 8.3 form. This job doesn't build the native module, so their ast_grep test and the
+      # step-preview test, which lists a step's files, are left out here; the test job builds it and runs them on Linux.
       - name: Test the Atomic and Pi packages
         if: matrix.release
         shell: bash
         run: |
           npm ci --no-audit --no-fund
-          node --test --test-force-exit --test-skip-pattern="^ast_grep finds" \
+          node --test --test-force-exit --test-skip-pattern="^(ast_grep finds|in a step's preview, 1 in the Kitty)" \
             apps/atomic-extension/test/extension.test.ts apps/pi-extension/test/extension.test.ts
 
   # The required check: it runs even when a runner fails or is cancelled, since a skipped required check counts as passed.

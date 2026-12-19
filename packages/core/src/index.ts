@@ -1,6 +1,8 @@
 export { pddKitBinDirectory, pldbServer, sessionEnvironment, type SessionEnvironment, type SessionEnvironmentOptions } from "./session.ts";
 export { astGrepDoc, astGrepParams, astGrepSummary, astGrepTool, runAstGrep, ToolError, type AstGrepParams, type AstGrepToolDetails, type AstGrepToolResult } from "./tools/ast-grep.ts";
-export { backendTitles, panelChecklist, panelCloseCue, panelCues, panelRows, previewRows, progressDisplay, progressKey, progressPanel, progressView, progressViewAt, watchProgress, type PanelContent, type PanelKey, type ProgressDisplay, type ProgressPanel, type ProgressPanelHost, type ProgressSurface, type ProgressView } from "./progress/view.ts";
+export { backendTitles, panelChecklist, panelCloseCue, panelCues, graphPanelRows, panelRows, previewRows, progressDisplay, progressKey, progressPanel, progressView, progressViewAt, watchProgress, type PanelContent, type PanelKey, type PanelView, type ProgressDisplay, type ProgressPanel, type ProgressPanelHost, type ProgressSurface, type ProgressView } from "./progress/view.ts";
+export { mermaidGraph, printedGraphWidth, progressGraph } from "./progress/graph.ts";
+export { drawings, type Drawing, type GraphContent, type GraphRows } from "./progress/graph-view.ts";
 export { chatLink, chatPlaceHere, chatReference, parseChatReference, placeTime, type Agent, type ChatPlace, type SessionClaim } from "./progress/chat-place.ts";
 export { coreReaders, findChatPlace, readerContext, withHostReaders, type ChatReaders } from "./progress/chat-find.ts";
 export { previewFound, previewSpans, previewOf, unreachableWords, type Preview, type PreviewChat, type PreviewLine } from "./progress/chat-preview.ts";

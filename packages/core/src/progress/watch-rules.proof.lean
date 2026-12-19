@@ -16,11 +16,3 @@ prove_correct screenWindow by
 
 prove_correct currentSelection by
   velvet_vcgen [currentSelection] with finish [Pure.currentSelection]
-
-prove_correct spotAltQ by
-  velvet_vcgen [spotAltQ] with (expose_names)
-  all_goals decide
-
-prove_correct spotInterrupt by
-  velvet_vcgen [spotInterrupt] with (expose_names)
-  all_goals decide

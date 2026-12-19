@@ -18,3 +18,4 @@ Follow the source owner to an operation. Read its status and decisions before re
 - [PDD Kit terms](glossary.md)
 - [Status Panel terms](panel-glossary.md)
 - [LemmaScript test file selection terms](test-selection-glossary.md)
+- [/pdd-graph entrypoint terms](graph-glossary.md)

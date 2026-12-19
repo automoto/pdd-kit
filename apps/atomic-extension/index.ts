@@ -4,21 +4,27 @@ import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getMarkdownTheme, type ExtensionAPI } from "@bastani/atomic";
 import { Key, Markdown, matchesKey, Text, truncateToWidth, visibleWidth } from "@bastani/atomic-tui";
-import { astGrepSummary, astGrepTool, atomicReader, progressDisplay, progressPanel, runAstGrep, sessionEnvironment, storedSessionReader, updateNotice, type AstGrepToolDetails, type PanelKey } from "@githubnext/pdd-kit-core";
+import { astGrepSummary, astGrepTool, atomicReader, progressDisplay, progressPanel, runAstGrep, sessionEnvironment, storedSessionReader, updateNotice, type AstGrepToolDetails, type PanelKey, type PanelView } from "@githubnext/pdd-kit-core";
 
 /**
- * The theme colour of each tone in the /pdd-status panel: green for done, the accent for the step under way, red for a
+ * The theme colour of each tone in the /pdd-status and /pdd-graph panels: green for done, the warning colour (the theme's orange) for the step under way, red for a
  * stop, and muted (not dim, which is too faint to read) for what is still to do. A mark and a word always say the same.
  */
-const toneColours = { done: "success", now: "accent", "to-do": "muted", stopped: "error", attention: "warning", muted: "muted" } as const;
+const toneColours = { done: "success", now: "warning", "to-do": "muted", stopped: "error", attention: "warning", muted: "muted" } as const;
 
 /** A tone in the agent's theme: bold for what leads, and bold in the warning colour for what waits on the person. */
 const themePaint = (theme: { fg(color: (typeof toneColours)[keyof typeof toneColours], text: string): string; bold(text: string): string }) =>
-  (tone: keyof typeof toneColours | "strong", text: string) => tone === "strong" ? theme.bold(text) : tone === "attention" ? theme.bold(theme.fg("warning", text)) : theme.fg(toneColours[tone], text);
+  (tone: keyof typeof toneColours | "strong" | "selected", text: string) => tone === "selected" ? `\x1b[7m${theme.bold(text)}\x1b[27m` : tone === "strong" ? theme.bold(text) : tone === "attention" ? theme.bold(theme.fg("warning", text)) : theme.fg(toneColours[tone], text);
 
-/** Which of the /pdd-status panel's keys `data` is: the arrows, Enter, Page Up and Page Down. */
+/** The key that opens a preview's numbered file, 1 to 9, in any form the terminal sends. */
+const fileKeyOf = (data: string): PanelKey | undefined => {
+  const digit = (["1", "2", "3", "4", "5", "6", "7", "8", "9"] as const).find(digit => matchesKey(data, digit));
+  return digit === undefined ? undefined : `file-${digit}`;
+};
+
+/** Which of the /pdd-status panel's keys `data` is: the arrows, Enter, Page Up and Page Down, g, Tab, j, k, p, o and 1 to 9, in any form the terminal sends. */
 const panelKeyOf = (data: string): PanelKey | undefined =>
-  matchesKey(data, Key.up) ? "up" : matchesKey(data, Key.down) ? "down" : matchesKey(data, Key.enter) ? "open" : matchesKey(data, Key.pageUp) ? "page-up" : matchesKey(data, Key.pageDown) ? "page-down" : undefined;
+  matchesKey(data, Key.up) ? "up" : matchesKey(data, Key.down) ? "down" : matchesKey(data, Key.enter) ? "open" : matchesKey(data, Key.pageUp) ? "page-up" : matchesKey(data, Key.pageDown) ? "page-down" : matchesKey(data, "g") ? "switch-view" : matchesKey(data, Key.tab) ? "next-plan" : matchesKey(data, "j") ? "down" : matchesKey(data, "k") ? "up" : matchesKey(data, "p") ? "paste" : matchesKey(data, "o") ? "open-in-editor" : fileKeyOf(data);
 
 /** The PDD Kit skills: vendored into the published package, or the repository's own copy in a checkout. */
 function skillsRoot(): string | undefined {
@@ -78,24 +84,32 @@ export default function pddKit(atomic: ExtensionAPI): void {
     if (notice !== undefined) ctx.ui.notify(notice, "info");
   });
 
+  const openPanel = async (ctx: Parameters<Parameters<typeof atomic.registerCommand>[1]["handler"]>[1], view: PanelView) => {
+    if (!ctx.hasUI) return;
+    await ctx.ui.custom<void>((tui, theme, _keybindings, done) => progressPanel(ctx.cwd, {
+      view,
+      requestRender: () => tui.requestRender(),
+      close: () => done(),
+      isClose: data => matchesKey(data, Key.escape) || matchesKey(data, "q"),
+      keyOf: panelKeyOf,
+      measure: visibleWidth,
+      fit: (text, width) => truncateToWidth(text, width),
+      paint: themePaint(theme),
+      rows: () => tui.terminal.rows,
+      putInPrompt: text => ctx.ui.pasteToEditor(text),
+      renderMarkdown: (text, width) => new Markdown(text, 0, 0, getMarkdownTheme()).render(width),
+      readers: { atomic: storedSessionReader(atomicReader, async session => (await ctx.sessionManager.getSessionStore().load(session)).entries) },
+    }), { overlay: true });
+  };
+
   atomic.registerCommand("pdd-status", {
     description: "Show where this project's verification stands, step by step",
-    handler: async (_args, ctx) => {
-      if (!ctx.hasUI) return;
-      await ctx.ui.custom<void>((tui, theme, _keybindings, done) => progressPanel(ctx.cwd, {
-        requestRender: () => tui.requestRender(),
-        close: () => done(),
-        isClose: data => matchesKey(data, Key.escape) || data === "q",
-        keyOf: panelKeyOf,
-        measure: visibleWidth,
-        fit: (text, width) => truncateToWidth(text, width),
-        paint: themePaint(theme),
-        rows: () => tui.terminal.rows,
-        putInPrompt: text => ctx.ui.pasteToEditor(text),
-        renderMarkdown: (text, width) => new Markdown(text, 0, 0, getMarkdownTheme()).render(width),
-        readers: { atomic: storedSessionReader(atomicReader, async session => (await ctx.sessionManager.getSessionStore().load(session)).entries) },
-      }), { overlay: true });
-    },
+    handler: async (_args, ctx) => await openPanel(ctx, "checklist"),
+  });
+
+  atomic.registerCommand("pdd-graph", {
+    description: "Show this project's verification as a graph: each step, the path the run took and each move back",
+    handler: async (_args, ctx) => await openPanel(ctx, "graph"),
   });
 
   atomic.on("tool_execution_end", async (_event, ctx) => {

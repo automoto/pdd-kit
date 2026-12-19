@@ -10,6 +10,7 @@ The `pdd-kit` plugin gives Claude Code skills and tools for formal verification.
 - **`pldb`** is a remote MCP server that lets Claude look up published proof techniques in research papers.
 - **Verification progress in the status line**, if you agree: a line under the prompt, such as `⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan`. See [Show progress in the status line](#show-progress-in-the-status-line).
 - **`/pdd-status`** opens the [verification checklist](#see-the-checklist) without asking Claude.
+- **`/pdd-graph`** shows the same run as a map of its steps and each move back, in the same pane. `/pdd-graph flow` draws it as a flow chart.
 
 <details>
 <summary>What each skill does</summary>

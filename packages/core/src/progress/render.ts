@@ -1,7 +1,11 @@
-import { columnsOf, fitColumns, wrapText } from "./columns.ts";
+import { splitColumns, columnsOf, fitColumns, wrapText } from "./columns.ts";
+import { milestoneShortName, statusMarkOf } from "./marks.ts";
 import { printedText } from "../workflows/lib/printed-path.ts";
-import { finishesMilestone, milestoneOf, milestones, stages, tryCaps, waitingOn, type PlanStep, type WaitingOn } from "./progress-rules.ts";
+import { finishesMilestone, milestoneOf, milestones, tryCaps, waitingOn, type PlanStep, type WaitingOn } from "./progress-rules.ts";
+import { focusIndex, milestoneStatus, progressGroupsOf, type GroupItem } from "./graph-rules.ts";
+import { isPlanStep, milestoneOf as milestoneOfStep, transitionRefusal } from "./step-rules.ts";
 import { reviewMessage } from "./review-message.ts";
+import { placeTime } from "./chat-place.ts";
 import type { ChatPlace } from "./chat-place.ts";
 import type { Decision } from "./decisions.ts";
 import type { HistoryEntry, PlanProgress, ProgressRecord, SetupProgress } from "./progress-record.ts";
@@ -17,7 +21,7 @@ const tries = (plan: PlanProgress, kind: "review" | "attack") => `try ${plan.tri
 export type StepStatus = "done" | "now" | "to-do" | "stopped";
 
 /** What a painter may colour: the four statuses, what waits on the person, the text that leads, and the text that recedes. */
-export type Tone = StepStatus | "attention" | "strong" | "muted";
+export type Tone = StepStatus | "attention" | "strong" | "muted" | "selected";
 
 /**
  * How text is drawn. `ascii` swaps every Unicode mark for ASCII, for a terminal that can't show them (TERM=dumb, or a
@@ -26,20 +30,19 @@ export type Tone = StepStatus | "attention" | "strong" | "muted";
  */
 export interface RenderStyle { ascii?: boolean; paint?: (tone: Tone, text: string) => string }
 
-const glyphs: Record<"unicode" | "ascii", Record<StepStatus, string>> = {
-  unicode: { done: "✓", now: "●", "to-do": "○", stopped: "✗" },
-  ascii: { done: "[x]", now: "[>]", "to-do": "[ ]", stopped: "[!]" },
-};
-
-/** A status's mark in the style's glyph set. */
-export const statusMark = (status: StepStatus, style: RenderStyle = {}): string => glyphs[style.ascii ? "ascii" : "unicode"][status];
+/** A status's mark in the style's glyph set (marks.ts's statusMarkOf). */
+export const statusMark = (status: StepStatus, style: RenderStyle = {}): string => statusMarkOf(status, style.ascii === true);
 
 /** A status in words, read beside its mark, so a screen reader and a monochrome terminal say the same as the colour. */
 export const statusWords: Record<StepStatus, string> = { done: "done", now: "now", "to-do": "to do", stopped: "stopped" };
 
-const ansi: Record<Tone, [string, string]> = {
-  done: ["32", "39"], now: ["36", "39"], "to-do": ["2", "22"], stopped: ["31", "39"], attention: ["1;33", "22;39"], strong: ["1", "22"], muted: ["2", "22"],
-};
+/** Each tone's SGR codes on and off. Now is orange: 256-colour 208 where the terminal has it, else yellow. The selection is reverse video. */
+const ansiOf = (colours256: boolean): Record<Tone, [string, string]> => ({
+  done: ["32", "39"], now: [colours256 ? "38;5;208" : "33", "39"], "to-do": ["2", "22"], stopped: ["31", "39"], attention: ["1;33", "22;39"], strong: ["1", "22"], muted: ["2", "22"], selected: ["7;1", "27;22"],
+});
+
+/** Whether a terminal says it shows 256 colours or more: a COLORTERM of truecolor or 24bit, or a TERM that names 256 colours. */
+const has256Colours = (env: Readonly<Record<string, string | undefined>>) => /^(truecolor|24bit)$/i.test(env.COLORTERM ?? "") || /256col/i.test(env.TERM ?? "");
 
 /**
  * How text is drawn for the terminal it prints to, after clig.dev: output that isn't a terminal gets plain Unicode text
@@ -52,6 +55,7 @@ export function terminalStyle(env: Readonly<Record<string, string | undefined>>,
   const locale = env.LC_ALL || env.LC_CTYPE || env.LANG || "";
   const ascii = term === "dumb" || (locale !== "" && !/utf-?8/i.test(locale));
   const colour = term !== "dumb" && !env.NO_COLOR;
+  const ansi = ansiOf(has256Colours(env));
   return {
     ...ascii ? { ascii } : {},
     ...colour ? { paint: (tone: Tone, text: string) => `\x1b[${ansi[tone][0]}m${text}\x1b[${ansi[tone][1]}m` } : {},
@@ -97,15 +101,55 @@ function setupWords(setup: SetupProgress, titles: BackendTitles): string {
   return `${title} is set up`;
 }
 
-/** A quick check has no plan. Otherwise show the active plan, the one that moved last, or the first. */
+/**
+ * Where a recorded time falls among all times, as a whole number graph-rules.ts can order: its milliseconds since 1970.
+ * A time that doesn't read as one ranks below every time that does, so a plan whose last step has such a time is the
+ * one that moved last only when no plan's last step has a time that reads, and then the first of them.
+ */
+export function timeRank(at: string): number {
+  const time = Date.parse(at);
+  return Number.isSafeInteger(time) ? time : Number.MIN_SAFE_INTEGER;
+}
+
+/**
+ * `text` as graph-rules.ts reads it: each backslash doubled, and each lone half of a surrogate pair written as `\u` and
+ * its four hex digits. Lean's strings hold no lone half, and two texts read alike exactly when they are alike, so the
+ * rules compare and join them as node does the originals; the shown text is read from the record, never from this.
+ */
+export function leanText(text: string): string {
+  return text.replace(/\\|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g,
+    unit => unit === "\\" ? "\\\\" : `\\u${unit.charCodeAt(0).toString(16)}`);
+}
+
+/**
+ * The plan the person is most likely looking at: none during an inline check; otherwise the active one, else the one
+ * whose last plan step is latest, else the first, as graph-rules.ts's focusIndex proves it chooses from the record's
+ * plans. Only plan steps count, as everywhere the plan is drawn: an inline check or a setup step recorded in a plan's
+ * history moves no plan.
+ */
 export function focusPlan(record: ProgressRecord): PlanProgress | undefined {
   const active = record.active;
   if (active?.kind === "quick" && record.quick !== undefined) return undefined;
-  if (active?.kind === "plan") return record.plans.find(plan => plan.slug === active.slug);
-  const moved = record.plans.filter(plan => plan.history.length > 0);
-  const lastAt = (plan: PlanProgress) => plan.history.at(-1)!.at;
-  const last = moved.reduce<PlanProgress | undefined>((latest, plan) => latest === undefined || lastAt(plan) > lastAt(latest) ? plan : latest, undefined);
-  return last ?? record.plans[0];
+  const last = (plan: PlanProgress) => plan.history.findLast(recorded => isPlanStep(recorded.step));
+  const index = focusIndex(active?.kind ?? "", active?.kind === "plan" ? leanText(active.slug) : "", record.plans.map(plan => leanText(plan.slug)),
+    record.plans.map(plan => timeRank(last(plan)?.at ?? "")), record.plans.map(plan => last(plan) !== undefined));
+  return index < 0 ? undefined : record.plans[index];
+}
+
+/**
+ * The plan the checklist and the graph draw, as graph-rules.ts reads its history: its plan steps, each one's place in
+ * the whole history, its milestone and whether the rules allow the move into it. None while the inline check is the
+ * active entry or there is no plan.
+ */
+export function drawnPlan(record: ProgressRecord): { plan: PlanProgress; origin: number[]; steps: HistoryEntry[]; ms: number[]; legal: boolean[] } | undefined {
+  const plan = focusPlan(record);
+  if (plan === undefined) return undefined;
+  const origin = plan.history.flatMap((recorded, k) => isPlanStep(recorded.step) ? [k] : []);
+  const steps = origin.map(k => plan.history[k]!);
+  return {
+    plan, origin, steps, ms: steps.map(recorded => milestoneOf(recorded.step as PlanStep)),
+    legal: steps.map((recorded, k) => k === 0 || transitionRefusal(steps[k - 1]!.step, recorded.step) === ""),
+  };
 }
 
 const ofPlans = (record: ProgressRecord, plan: PlanProgress) =>
@@ -197,18 +241,21 @@ export function progressNowNext(record: ProgressRecord, titles: BackendTitles = 
 
 export type Mark = "✓" | "●" | "○" | "✗";
 
-const markOf = (status: StepStatus) => glyphs.unicode[status] as Mark;
+const markOf = (status: StepStatus) => statusMarkOf(status, false) as Mark;
 
+/** Each milestone's status, by graph-rules.ts's proven rule, so the checklist and the graph agree. */
 function milestoneStatuses(step: PlanStep | undefined): StepStatus[] {
-  if (step === undefined) return milestones.map(() => "to-do");
-  const at = milestoneOf(step);
-  return milestones.map((_, index) => {
-    if (index < at) return "done";
-    if (index > at) return "to-do";
-    if (finishesMilestone(step)) return "done";
-    return step === "blocked" || step === "failed" ? "stopped" : "now";
-  });
+  const at = step === undefined ? -1 : milestoneOf(step);
+  const finished = step !== undefined && finishesMilestone(step);
+  const stopped = step === "blocked" || step === "failed";
+  return milestones.map((_, index) => Number.isSafeInteger(index) && Number.isSafeInteger(at) ? milestoneStatus(index, at, finished, stopped) : "to-do");
 }
+
+/** A recorded time as the checklist's rows show it: the UTC hour and minute, as `14:02`. */
+export const clockOf = (at: string): string => Number.isNaN(Date.parse(at)) ? "" : placeTime(at).split(" ").at(-2)!;
+
+/** Each milestone's short name, as the graph's stations and the checklist's jump rows say it. */
+export const milestoneShortNames: readonly string[] = milestones.map((_, index) => Number.isSafeInteger(index) ? milestoneShortName(index) : "");
 
 /**
  * How far a plan is, from 0 to 100: each of its eight milestones counts the same, and the one it is on counts half
@@ -257,8 +304,29 @@ export type Openable =
   | { kind: "step"; key: string; label: string; entries: StepEntry[] }
   | { kind: "decision"; key: string; decision: Decision };
 
-/** One step of a group: where it stands (and its Unicode mark), its label, its tries while it counts them, and the recorded steps behind it. */
-export interface ProgressItem { status: StepStatus; mark: Mark; label: string; tries?: string; entries?: StepEntry[]; key?: string }
+/** A move back the plan's history recorded: the milestone it left and the one it went back to, and when. */
+export interface Jump { from: number; to: number; at: string }
+
+/**
+ * One step of a group: where it stands (and its Unicode mark), its label, its tries while it counts them, and the
+ * recorded steps behind it. A milestone of a plan also says which it is, how often it was redone, and the repairs of the
+ * current round. A move back is an item of its own, right after the milestone it left, as is the "+N earlier" item that
+ * folds a milestone's older moves back.
+ */
+export interface ProgressItem {
+  status: StepStatus;
+  mark: Mark;
+  label: string;
+  tries?: string;
+  entries?: StepEntry[];
+  key?: string;
+  milestone?: number;
+  redone?: number;
+  repairs?: number;
+  jump?: Jump;
+  folded?: number;
+  stop?: "blocked" | "failed";
+}
 
 /**
  * One stage of the checklist: Set up, Plan, Prove or Ship (or the inline Quick check), its mark, its items, and how
@@ -266,45 +334,66 @@ export interface ProgressItem { status: StepStatus; mark: Mark; label: string; t
  */
 export interface ProgressGroup { label: string; status: StepStatus; mark: Mark; items: ProgressItem[]; done?: number; total?: number }
 
-/** A stage's status from its items': stopped when one stopped, done when all are, to do when none started, else now. */
-function stageStatus(items: readonly ProgressItem[]): StepStatus {
-  if (items.some(item => item.status === "stopped")) return "stopped";
-  if (items.every(item => item.status === "done")) return "done";
-  if (items.every(item => item.status === "to-do")) return "to-do";
-  return "now";
-}
-
-const item = (status: StepStatus, label: string, extra: { tries?: string; entries?: StepEntry[]; key?: string } = {}): ProgressItem => ({ status, mark: markOf(status), label, ...extra });
 const entriesOf = (entries: readonly StepEntry[], key: string) => entries.length === 0 ? {} : { entries: entries.map(entry => ({ ...entry })), key };
 const entry = (step: StepEntry["step"], at: string, chat: ChatPlace | undefined, note?: string): StepEntry => ({ step, at, ...note === undefined ? {} : { note }, ...chat === undefined ? {} : { chat } });
-const group = (label: string, items: ProgressItem[], counted: boolean): ProgressGroup => {
-  const status = stageStatus(items);
-  return { label, status, mark: markOf(status), items, ...counted ? { done: items.filter(entry => entry.status === "done").length, total: items.length } : {} };
-};
 
-/** The progress as stages: the backends' setup, then the focused plan's Plan, Prove and Ship, each with its steps. */
-export function progressGroups(record: ProgressRecord, titles: BackendTitles = {}): ProgressGroup[] {
-  const setupItems: ProgressItem[] = record.setup.map(setup => {
-    const opens = entriesOf([entry(setup.step, setup.at, setup.chat)], `setup:${setup.backend}`);
-    return setup.step === "setup.ready"
-      ? item("done", titleOf(titles, setup.backend), opens)
-      : item("now", setupWords(setup, titles).replace(/^Setting up /, ""), opens);
-  });
-  const setup: ProgressGroup[] = setupItems.length === 0 ? [] : [group("Set up", setupItems, false)];
-  if (record.active?.kind === "quick" && record.quick !== undefined) {
-    const quick = record.quick;
-    return [...setup, group("Quick check", [item("now", noteOf(quick.note, "Checking"), entriesOf([entry(quick.step, quick.at, quick.chat, quick.note)], "quick"))], false)];
-  }
-  const plan = focusPlan(record);
-  if (plan === undefined) return setup;
-  const statuses = milestoneStatuses(plan.step);
-  const counting = plan.step === "plan.review" ? "review" : plan.step === "prove.attack" ? "attack" : undefined;
-  return [...setup, ...stages.map(stage => group(stage, milestones.flatMap((milestone, index) => milestone.stage !== stage ? [] : [
-    item(statuses[index]!, milestone.label, {
-      ...statuses[index] === "now" && counting !== undefined ? { tries: tries(plan, counting) } : {},
-      ...entriesOf(plan.history.filter(recorded => (milestone.steps as readonly string[]).includes(recorded.step)), `plan:${plan.slug}:${index}`),
-    }),
-  ]), true))];
+/** How the checklist and the graph show a plan's moves back: `expanded` names the fold items opened to show every move. */
+export interface GroupOptions { expanded?: ReadonlySet<string> }
+
+/**
+ * The progress as stages: the backends' setup, then the focused plan's Plan, Prove and Ship, each with its steps.
+ * graph-rules.ts's progressGroupsOf builds them, proven: this reads the record for it (each backend's title, each
+ * plan step's milestone, whether its move is allowed and what it is, the inline check's note as printed) and turns
+ * its items back into the record's recorded steps.
+ */
+export function progressGroups(record: ProgressRecord, titles: BackendTitles = {}, options: GroupOptions = {}): ProgressGroup[] {
+  const quick = record.active?.kind === "quick" ? record.quick : undefined;
+  const drawn = drawnPlan(record);
+  const plan = drawn?.plan;
+  const history = plan?.history ?? [];
+  const steps = drawn?.steps ?? [];
+  const step = plan?.step;
+  const at = step === undefined ? -1 : milestoneOfStep(step);
+  const review = plan?.tries.review ?? 0;
+  const attack = plan?.tries.attack ?? 0;
+  // graph-rules.ts reads numbers as safe integers and text as Lean strings, which hold no lone half of a surrogate pair.
+  // Text the rules compare or join into keys (a slug, a backend, a recorded time) goes in as leanText, which keeps two
+  // texts apart exactly when they differ; the times the items show are read back from the record. Text only shown, a
+  // backend's title or the inline check's note, shows a lone half as U+FFFD. A plan whose tries count or a recorded try
+  // isn't a safe integer is drawn as no plan: the setup and the inline check stay, and no plan's groups. An opened fold's
+  // key that isn't well-formed is no key graph-rules.ts mints, so it opens nothing and stays out.
+  const titled = record.setup.map(setup => titleOf(titles, setup.backend).toWellFormed());
+  const setupSteps = record.setup.map(setup => setup.step);
+  const backends = record.setup.map(setup => leanText(setup.backend));
+  const note = quick === undefined ? "" : noteOf(quick.note, "Checking").toWellFormed();
+  const counted = steps.every(recorded => Number.isSafeInteger(recorded.try ?? 1));
+  const grouped = Number.isSafeInteger(review) && Number.isSafeInteger(attack) && counted && drawn !== undefined
+    ? progressGroupsOf(
+      titled, setupSteps, backends, quick !== undefined, note, 0,
+      leanText(drawn.plan.slug), step ?? "", at, step !== undefined && finishesMilestone(step), review, attack,
+      drawn.ms, drawn.legal, steps.map(recorded => recorded.step === "plan.review"), steps.map(recorded => recorded.step === "prove.attack"),
+      steps.map(recorded => recorded.step === "prove.repair"), steps.map(recorded => recorded.try ?? 1), steps.map(recorded => recorded.step),
+      steps.map(recorded => leanText(recorded.at)), drawn.origin, [...options.expanded ?? []].filter(key => key.isWellFormed()),
+    )
+    : progressGroupsOf(titled, setupSteps, backends, quick !== undefined, note, -1, "", "", -1, false, 0, 0, [], [], [], [], [], [], [], [], [], []);
+  const recorded = (item: GroupItem) => item.kind === "setup"
+    ? item.entries.map(place => { const setup = record.setup[place]!; return entry(setup.step, setup.at, setup.chat); })
+    : item.kind === "quick" ? [entry(quick!.step, quick!.at, quick!.chat, quick!.note)] : item.entries.map(place => history[place]!);
+  const itemOf = (item: GroupItem): ProgressItem => {
+    const mark = markOf(item.status);
+    const opens = entriesOf(recorded(item), item.key);
+    if (item.kind === "fold") return { status: item.status, mark, folded: item.folded, label: item.label, ...opens };
+    if (item.kind === "move") return { status: item.status, mark, label: item.label, jump: { from: item.from, to: item.to, at: history[item.entries[0]!]!.at }, ...opens };
+    if (item.kind !== "milestone") return { status: item.status, mark, label: item.label, ...opens };
+    return {
+      status: item.status, mark, label: item.label, ...item.tries === "" ? {} : { tries: item.tries }, ...opens, milestone: item.milestone,
+      ...item.redone > 0 ? { redone: item.redone } : {}, ...item.repairs > 0 ? { repairs: item.repairs } : {}, ...item.stop === "" ? {} : { stop: item.stop as "blocked" | "failed" },
+    };
+  };
+  return grouped.groups.map(group => ({
+    label: group.label, status: group.status, mark: markOf(group.status), items: grouped.items.slice(group.first, group.first + group.count).map(itemOf),
+    ...group.counted ? { done: group.done, total: group.total } : {},
+  }));
 }
 
 /** One span of a row and how it is painted. */
@@ -314,7 +403,8 @@ export interface Span { text: string; tone?: Tone }
  * One row of a checklist: its label part, and at the right a status in words (or a stage's count). A row that opens
  * says what it opens, and its `link` says in a word whether that has a place in the chat.
  */
-export interface ChecklistRow { left: Span[]; right?: Span[]; kind: "heading" | "now" | "next" | "gap" | "stage" | "step" | "note" | "decision"; open?: Openable; link?: Span }
+/** A row of the checklist. With `wrap`, a step's name too long for its room wraps under itself instead of being cut. */
+export interface ChecklistRow { left: Span[]; right?: Span[]; kind: "heading" | "now" | "next" | "gap" | "stage" | "step" | "note" | "decision"; open?: Openable; link?: Span; wrap?: boolean }
 
 /**
  * What a checklist shows: its heading, what is happening now and next, and the stages. With `links`, each step that
@@ -333,7 +423,7 @@ const linked = (link: Span | undefined) => link === undefined ? {} : { link };
 export const stepPlace = (entries: readonly StepEntry[]): ChatPlace | undefined => entries.findLast(recorded => recorded.chat !== undefined)?.chat;
 
 /** What a checklist ends with, in every surface: the record is pdd-kit's note of the run on this machine, not a proof of it. */
-const recordFootnote = "Recorded by pdd-kit on this machine. CI's trust gate decides what's proven.";
+export const recordFootnote = "Recorded by pdd-kit on this machine. CI's trust gate decides what's proven.";
 
 /** The checklist's title: the plan (of how many), or the inline or setup work. */
 export function checklistHeading(record: ProgressRecord): string | undefined {
@@ -367,13 +457,23 @@ function checklistRowsUnnumbered(content: ChecklistContent, style: RenderStyle):
     rows.push({ kind: "stage", left: [{ text: statusMark(stage.status, style), tone: stage.status }, { text: " " }, { text: stage.label, tone: "strong" }], right: [{ text: count, tone: stage.status === "to-do" ? "muted" : stage.total === undefined ? stage.status : undefined }] });
     for (const step of stage.items) {
       const label: Tone | undefined = step.status === "now" ? "strong" : step.status === "to-do" ? "muted" : undefined;
-      const opens = content.links && step.entries !== undefined && step.key !== undefined
-        ? { open: { kind: "step", key: step.key, label: step.label, entries: step.entries } satisfies Openable, ...linked(linkSpan(stepPlace(step.entries), content.numbered === true)) }
+      const open = content.links && step.entries !== undefined && step.key !== undefined
+        ? { open: { kind: "step", key: step.key, label: step.label, entries: step.entries } satisfies Openable }
         : {};
+      const opens = "open" in open ? { ...open, ...linked(linkSpan(stepPlace(step.entries ?? []), content.numbered === true)) } : {};
+      if (step.jump !== undefined) {
+        rows.push({ kind: "step", left: [{ text: "    " }, { text: style.ascii ? "<-" : "↩", tone: "done" }, { text: " " }, { text: step.label }], right: [{ text: clockOf(step.jump.at), tone: "muted" }], ...opens });
+        continue;
+      }
+      if (step.folded !== undefined) {
+        rows.push({ kind: "step", left: [{ text: "    " }, { text: "+", tone: "muted" }, { text: " " }, { text: step.label, tone: "muted" }], ...open });
+        continue;
+      }
+      const facts = [step.tries, step.redone === undefined ? undefined : `redone ${style.ascii ? "x" : "×"}${step.redone}`, step.repairs === undefined ? undefined : `${step.repairs} repair${step.repairs === 1 ? "" : "s"}`].filter(fact => fact !== undefined);
       rows.push({
         kind: "step",
         left: [{ text: "  " }, { text: statusMark(step.status, style), tone: step.status }, { text: " " }, { text: step.label, tone: label }],
-        right: [{ text: statusWords[step.status], tone: step.status }, ...step.tries === undefined ? [] : [{ text: `, ${step.tries}`, tone: step.status }]],
+        right: [{ text: statusWords[step.status], tone: step.status }, ...facts.length === 0 ? [] : [{ text: `, ${facts.join(", ")}`, tone: step.status }]],
         ...opens,
       });
     }
@@ -392,6 +492,7 @@ function checklistRowsUnnumbered(content: ChecklistContent, style: RenderStyle):
 }
 
 const spanText = (spans: readonly Span[] = []) => spans.map(span => span.text).join("");
+const width = columnsOf;
 
 function paintSpans(spans: readonly Span[], style: RenderStyle, room = Number.POSITIVE_INFINITY): string {
   const paint = paintWith(style);
@@ -419,11 +520,102 @@ function wrap(text: string, room: number, style: RenderStyle): string[] {
   return [...lines, line];
 }
 
+/** `text` with the spaces inside each short parenthesis kept from breaking, such as "(try 2 of 5)", when it fits `room`. */
+const keptTogether = (text: string, room: number): string =>
+  text.replace(/\([^()]*\)/g, group => width(group) <= room ? group.replaceAll(" ", "\u00a0") : group);
+
+/**
+ * `text` wrapped at spaces to `room` columns a line with nothing cut: a word longer than the room is broken across
+ * lines, so a selected item is named in full however long its words.
+ */
+function wrapWhole(text: string, room: number): string[] {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.split(" ")) {
+    const joined = line === "" ? word : `${line} ${word}`;
+    if (width(joined) <= room) line = joined;
+    else if (width(word) <= room) {
+      if (line !== "") lines.push(line);
+      line = word;
+    } else {
+      // Too long for any line: its first piece goes after what the line holds when there is room for one character.
+      const start = line === "" ? "" : `${line} `;
+      const pieces = splitColumns(word, room);
+      const first = splitColumns(pieces[0]!, Math.max(1, room - width(start)));
+      if (width(start) < room && width(start) + width(first[0]!) <= room) {
+        lines.push(start + first[0]!);
+        const rest = splitColumns(word.slice(first[0]!.length), room);
+        lines.push(...rest.slice(0, -1));
+        line = rest.at(-1)!;
+      } else {
+        if (line !== "") lines.push(line);
+        lines.push(...pieces.slice(0, -1));
+        line = pieces.at(-1)!;
+      }
+    }
+  }
+  return [...lines, line];
+}
+
+/** The spans before a row's name: the pointer, then a step's mark and the space after it. */
+const nameStart = (row: ChecklistRow): number => row.kind === "decision" ? 1 : 3;
+
+/**
+ * A row's words as units that never break, each with the text that leads it: the status, each fact after it (its
+ * tries, how often it was redone, its repairs), and the link word after its dot.
+ */
+function wordUnits(words: readonly Span[]): { lead: string; spans: Span[] }[] {
+  const units: { lead: string; spans: Span[] }[] = [];
+  for (const span of words) {
+    const tone = span.tone === undefined ? {} : { tone: span.tone };
+    if (span.text.startsWith(", ")) for (const fact of span.text.slice(2).split(", ")) units.push({ lead: ", ", spans: [{ text: fact, ...tone }] });
+    else if (span.text.trim() === "·" || span.text.trim() === "-") units.push({ lead: span.text, spans: [] });
+    else if (units.length > 0 && units.at(-1)!.spans.length === 0) units.at(-1)!.spans.push(span);
+    else units.push({ lead: "", spans: [span] });
+  }
+  return units;
+}
+
+/**
+ * A selected row whose name and words don't fit on one line, in `columns` and with nothing cut: the name wrapped under
+ * itself after the pointer (and a step's mark), then its words after the name's last line while they fit there, and on
+ * lines of their own below the name, where the checklist puts a step's tries, never breaking a word or a fact. A fact
+ * that starts a line goes dim, as the checklist's tries line does.
+ */
+function wrappedName(row: ChecklistRow, style: RenderStyle, columns: number): string[] {
+  const at = nameStart(row);
+  const prefix = row.left.slice(0, at);
+  const name = row.left.slice(at);
+  const indent = width(spanText(prefix));
+  const tone = name[0]?.tone;
+  const lines = wrapWhole(spanText(name), Math.max(1, columns - indent));
+  const out = lines.map((line, index) => `${index === 0 ? paintSpans(prefix, style) : " ".repeat(indent)}${paintSpans([{ text: line, ...tone === undefined ? {} : { tone } }], style)}`);
+  let used = indent + width(lines.at(-1)!);
+  let first = true;
+  for (const unit of wordUnits(row.right ?? [])) {
+    const lead = first ? "  " : unit.lead;
+    const text = spanText(unit.spans);
+    if (used + width(lead) + width(text) <= columns) {
+      out[out.length - 1] += `${lead}${paintSpans(unit.spans, style)}`;
+      used += width(lead) + width(text);
+    } else {
+      // A fact that starts a line goes dim, and one longer than a line goes on over the next lines, so nothing is cut.
+      const tone = unit.lead === ", " ? "muted" as const : unit.spans[0]?.tone;
+      const room = Math.max(1, columns - indent - 2);
+      const pieces = unit.spans.length === 1 || unit.lead === ", " ? wrapWhole(text, room) : [text];
+      for (const piece of pieces) out.push(`${" ".repeat(indent + 2)}${pieces.length === 1 ? paintSpans(unit.lead === ", " ? unit.spans.map(span => ({ ...span, tone: "muted" as const })) : unit.spans, style, room) : paintSpans([{ text: piece, ...tone === undefined ? {} : { tone } }], style)}`);
+      used = indent + 2 + width(pieces.at(-1)!);
+    }
+    first = false;
+  }
+  return out;
+}
+
 /** A step's tries moved off its row onto a line of their own below its label, for a screen too narrow for both. */
 function triesBelow(rows: readonly ChecklistRow[]): ChecklistRow[] {
   return rows.flatMap(row => {
     const tries = row.right?.find(span => span.text.startsWith(", "));
-    if (row.kind !== "step" || tries === undefined) return [row];
+    if (row.kind !== "step" || tries === undefined || row.wrap === true) return [row];
     return [{ ...row, right: row.right!.filter(span => span !== tries) }, { kind: "step", left: [{ text: "      " }, { text: tries.text.replace(/^, /, ""), tone: "muted" }] }];
   });
 }
@@ -455,17 +647,20 @@ export function layoutRows(given: readonly ChecklistRow[], style: RenderStyle = 
       const indent = columnsOf(label!.text);
       const tone = rest[0]?.tone;
       if (columns <= indent) return wrapText(spanText(row.left), columns, columnsOf, style.ascii ? "." : "…");
-      return wrap(spanText(rest), columns - indent, style).map((line, index) => {
+      const room = columns - indent;
+      return wrap(keptTogether(spanText(rest), room), room, style).map(kept => kept.replaceAll("\u00a0", " ")).map((line, index) => {
         const painted = paintSpans([{ text: line, ...tone === undefined ? {} : { tone } }], style);
         return index === 0 ? `${paintSpans([label!], style)}${painted}` : `${" ".repeat(indent)}${painted}`;
       });
     }
-    if (row.right === undefined) return [paintSpans(row.left, style, columns)];
+    if (row.right === undefined) return row.wrap === true && columns !== undefined && row.left.length > nameStart(row) && width(spanText(row.left)) > columns ? wrappedName(row, style, columns) : [paintSpans(row.left, style, columns)];
+    const plain = spanText(row.left);
+    const room = column - 2;
+    if (row.wrap === true && columns !== undefined && row.left.length > nameStart(row) && (width(plain) > room || width(plain) + 2 + width(spanText(row.right)) > columns)) return wrappedName(row, style, columns);
     if (columns !== undefined && stacked(row)) {
       const status = wrapText(spanText(row.right), columns, columnsOf, style.ascii ? "." : "…");
       return [paintSpans(row.left, style, columns), ...status.map(line => paintWith(style)(row.right?.[0]?.tone, line))];
     }
-    const room = column - 2;
     const left = paintSpans(row.left, style, room);
     const gap = " ".repeat(column - columnsOf(fitText(spanText(row.left), room, style)));
     return [`${left}${gap}${paintSpans(row.right, style)}`];

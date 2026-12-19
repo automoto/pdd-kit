@@ -19,3 +19,7 @@ This is a proposed test strategy. The boundary example is not a proof for other 
 [Status Panel scope and limits](../../../panel-selection.md) · [StatusPanel correspondence](../../../preview-ownership-model.md) · [Status Panel terms](../../../../plans/panel-glossary.md)
 
 Related operations: [`progressPanel`](../../../packages/core/progress/view/progress-panel.md), [`Atomic /pdd-status`](../../atomic-extension/pdd-status.md).
+
+## Evidence from the former /pdd-graph plans
+
+From the former status-panel plan's fourth entrypoint and the former pdd-graph plan's third.

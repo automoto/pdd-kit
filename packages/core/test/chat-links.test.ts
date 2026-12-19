@@ -263,7 +263,7 @@ test("the panel's pointer moves over the steps that open, Enter opens a step's c
   await next;
   const list = panel.render(90);
   assert.ok(list.some(line => line.includes("▸ ● Contracts written and checked") && line.includes("now · chat")), list.join("\n"));
-  assert.ok(list.at(-1)!.includes(panelCues.list.join(" · ")));
+  assert.ok(list.at(-1)!.includes(panelCues.checklist.join(" · ")), list.at(-1));
   assert.equal(panel.handleInput("\x1b[A"), true);
   assert.ok(panel.render(90).some(line => line.includes("▸ ✓ What it should do, and how to check it")));
   assert.equal(panel.handleInput("\x1b[B"), true);
@@ -285,6 +285,32 @@ test("the panel's pointer moves over the steps that open, Enter opens a step's c
   assert.equal(closed, true);
   assert.equal(prompt.length, 1);
   assert.equal(parseChatReference(/\((pdd-chat:[^)]+)\)$/.exec(prompt[0]!)![1]!)?.marker, second);
+});
+
+test("a record edited to hold two setup entries for one backend shows the last: the panel selects it and Enter opens its chat", async t => {
+  const root = await project(t);
+  const chat = (marker: string) => ({ marker, at: "2026-12-16T09:30:00.000Z", sessions: [{ agent: "pi", session: "p1" }] });
+  await mkdir(join(progressFile(root), ".."), { recursive: true });
+  await writeFile(progressFile(root), JSON.stringify({ version: 1, plans: [], setup: [
+    { backend: "verus", step: "setup.install", at: "2026-12-16T09:00:00.000Z", chat: chat("pk11111111") },
+    { backend: "verus", step: "setup.ready", at: "2026-12-16T09:10:00.000Z", chat: chat("pk22222222") },
+  ] }));
+  assert.deepEqual((await readProgress(root)).setup.map(setup => setup.chat?.marker), ["pk22222222"]);
+  let wake = () => {};
+  const rendered = () => new Promise<void>(done => void (wake = done));
+  const prompt: string[] = [];
+  let next = rendered();
+  const panel = progressPanel(root, { ...plainHost, ascii: false, requestRender: () => wake(), close: () => {}, isClose: data => data === "\x1b", keyOf: data => keys[data], rows: () => 30, putInPrompt: text => void prompt.push(text) });
+  t.after(() => panel.dispose());
+  await next;
+  const list = panel.render(90);
+  assert.equal(list.filter(line => line.includes("▸")).length, 1, list.join("\n"));
+  next = rendered();
+  assert.equal(panel.handleInput("\r"), true);
+  await next;
+  assert.equal(panel.handleInput("p"), true);
+  assert.equal(prompt.length, 1);
+  assert.equal(parseChatReference(/\((pdd-chat:[^)]+)\)$/.exec(prompt[0]!)![1]!)?.marker, "pk22222222");
 });
 
 test("the preview wraps the whole session id and the ASCII loading message inside its border", () => {

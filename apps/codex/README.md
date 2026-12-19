@@ -11,6 +11,7 @@ The `pdd-kit` plugin provides skills and `pldb`. Setup adds a separate server fo
 - **`ast_grep`** searches local code by structure. For example, Codex can find calls to `insert` across line breaks without matching comments. The local `pdd-kit` server provides this tool through the Model Context Protocol (MCP). It searches the folder where you run Codex.
 - **`pldb`** is a remote MCP server that lets Codex look up published proof techniques in research papers.
 - **`$pdd-status`** shows the [verification checklist](#see-the-checklist).
+- **`$pdd-graph`** shows the same run as a map of its steps and each move back. Add `flow` for a flow chart, or `mermaid` for Mermaid.
 
 <details>
 <summary>What each skill does</summary>
@@ -23,6 +24,7 @@ The `pdd-kit` plugin provides skills and `pldb`. Setup adds a separate server fo
 | `pdd-ship` | Adds the proof to your build and CI. |
 | `pdd-setup` | Installs a proof backend. |
 | `pdd-status` | Shows the checklist of where verification stands, only when you run it. |
+| `pdd-graph` | Shows the run as a graph of its steps, only when you run it. |
 | `verus`, `lemmascript-typescript`, `pulse-c`, `pulse-csharp`, `tla` | The rules of each proof backend: Rust, TypeScript, C, C#, and protocols and state machines. |
 | `lean4`, `lean-proof`, `lean-mwe` | Help with native Lean projects and the Lean proofs that LemmaScript generates. |
 | `fstar-coder`, `fstarverifier`, `krmlextraction`, `pal-proving`, `proofdebugging`, `smtprofiling`, `specreview` | Help with Pulse proofs for C and C#. |

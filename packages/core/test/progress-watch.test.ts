@@ -273,8 +273,7 @@ test("under a real pseudo-terminal, pdd-kit tool progress watch draws the panel 
   let shown = "";
   child.stdout.on("data", chunk => void (shown += String(chunk)));
   const exited = new Promise<number | null>(done => child.on("close", code => done(code)));
-  await eventually(() => shown.includes("Esc close"), t);
-  assert.match(shown, /PDD Kit · refunds · 31%/);
+  await eventually(() => /PDD Kit · refunds · 31%/.test(shown) && shown.includes("Esc close"), t);
   child.stdin.on("error", () => {});
   child.stdin.write("q");
   assert.equal(await exited, 0);

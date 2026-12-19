@@ -10,6 +10,7 @@ The `pdd-kit` plugin gives Factory's Droid CLI skills and tools for formal verif
 - **`pldb`** is a remote MCP server that lets Droid look up published proof techniques in research papers.
 - **Verification progress in the status line**, if you agree: a line under the prompt, such as `⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan`. See [Show progress in the status line](#show-progress-in-the-status-line).
 - **`/pdd-status`** shows the [verification checklist](#see-the-checklist).
+- **`/pdd-graph`** shows the same run as a map of its steps and each move back. Add `flow` for a flow chart, or `mermaid` for Mermaid.
 
 <details>
 <summary>What each skill does</summary>

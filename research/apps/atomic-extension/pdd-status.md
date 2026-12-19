@@ -24,3 +24,7 @@ Related operations: [`Pi /pdd-status`](../pi-extension/pdd-status.md), [`progres
 
 - [`pddKit`](https://github.com/githubnext/pdd-kit/blob/1f7cfc384030343a4a4873797e3337fc356efff2/apps/atomic-extension/index.ts#L79-L96) in `apps/atomic-extension/index.ts`
 - [`pddKit`](https://github.com/githubnext/pdd-kit/blob/1f7cfc384030343a4a4873797e3337fc356efff2/apps/pi-extension/index.ts#L81-L97) in `apps/pi-extension/index.ts`
+
+## Evidence from the former /pdd-graph plans
+
+The former status-panel plan's second entrypoint and the former pdd-graph plan's second entrypoint covered both commands; their invariants are here and on the other host's page. The replay now covers both commands on both hosts: 126 traces agree.

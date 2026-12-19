@@ -10,6 +10,8 @@ Review the source and its linked revision before relying on a result. The exampl
 
 The inventory includes three local plans that were not in the previous commit: Progress bar expiry, Installer summary and Plan review messages. Together they add six invariants and 21 scenarios to the 604 invariants and 4,567 scenarios from the committed plans.
 
+The eight /pdd-graph plans, migrated after main's layout landed, add 158 invariants and 702 scenarios in the rows that start with their titles. Their rule functions became helper contracts in the operations that reach them, so several former entrypoints share one destination; an invariant of a former entrypoint that named two hosts is on each host's page. Their decisions are in each destination's Decisions section, and their review records in its research page.
+
 The first column identifies the former document and entrypoint heading, in its original order. A row with several links split one group. A repeated destination combines obligations without repeating an operation. Shared definitions moved to the corresponding glossaries. The two historical design documents and the agent observations are now [progress research](packages/core/progress/__research__.md).
 
 | Original plan and section | Current operation plans | Invariants | Scenarios |
@@ -62,6 +64,94 @@ The first column identifies the former document and entrypoint heading, in its o
 | Status Panel §3 | [`OpenCode /pdd-status`](../plans/apps/opencode-plugin/tui-plugin/status-dialog.md) | 1 | 4 |
 | Status line setup and removal §1 | [`offerStatusLine`](../plans/packages/setup/status-line/offer-status-line.md) | 3 | 61 |
 | Status line setup and removal §2 | [`restoreStatusLine`](../plans/packages/setup/status-line/restore-status-line.md) | 2 | 22 |
+| /pdd-graph entrypoints §1 | [`Atomic /pdd-graph`](../plans/apps/atomic-extension/pdd-graph.md), [`Pi /pdd-graph`](../plans/apps/pi-extension/pdd-graph.md) | 4 | 15 |
+| /pdd-graph entrypoints §2 | [`Atomic /pdd-status`](../plans/apps/atomic-extension/pdd-status.md), [`Pi /pdd-status`](../plans/apps/pi-extension/pdd-status.md) | 2 | 5 |
+| /pdd-graph entrypoints §3 | [`OpenCode /pdd-status`](../plans/apps/opencode-plugin/tui-plugin/status-dialog.md) | 1 | 2 |
+| /pdd-graph entrypoints §4 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 2 | 4 |
+| /pdd-graph entrypoints §5 | [`mermaidGraph`](../plans/packages/core/progress/graph/mermaid-graph.md) | 1 | 4 |
+| /pdd-graph entrypoints §6 | [`pdd-kit tool progress watch`](../plans/packages/core/progress/progress-cli/watch.md), [`Claude Code /pdd-graph`](../plans/apps/claude-code-plugin/hooks/pdd-graph.md) | 2 | 6 |
+| /pdd-graph entrypoints §7 | [`pdd-graph`](../plans/apps/skills/.agent-only/pdd-graph/pdd-graph.md), [`Droid /pdd-graph`](../plans/apps/droid-plugin/commands/pdd-graph.md), [`Gemini CLI /pdd-graph`](../plans/apps/gemini/commands/pdd-graph.md) | 1 | 1 |
+| Shared progress facts §1 | [`progressGroups`](../plans/packages/core/progress/render/progress-groups.md) | 1 | 5 |
+| Shared progress facts §2 | [`progressGroups`](../plans/packages/core/progress/render/progress-groups.md) | 0 | 0 |
+| Shared progress facts §3 | [`progressGroups`](../plans/packages/core/progress/render/progress-groups.md) | 1 | 7 |
+| Shared progress facts §4 | [`progressGroups`](../plans/packages/core/progress/render/progress-groups.md) | 0 | 0 |
+| Shared progress facts §5 | [`progressGroups`](../plans/packages/core/progress/render/progress-groups.md) | 1 | 9 |
+| Shared progress facts §6 | [`progressGroups`](../plans/packages/core/progress/render/progress-groups.md) | 1 | 4 |
+| Shared progress facts §7 | [`progressGroups`](../plans/packages/core/progress/render/progress-groups.md) | 1 | 5 |
+| Shared progress facts §8 | [`progressGroups`](../plans/packages/core/progress/render/progress-groups.md) | 3 | 55 |
+| Shared progress facts §9 | [`progressGroups`](../plans/packages/core/progress/render/progress-groups.md) | 1 | 14 |
+| Shared progress facts §10 | [`mermaidGraph`](../plans/packages/core/progress/graph/mermaid-graph.md) | 1 | 6 |
+| Graph renderers §1 | [`mermaidGraph`](../plans/packages/core/progress/graph/mermaid-graph.md) | 3 | 23 |
+| Graph renderers §2 | [`mermaidGraph`](../plans/packages/core/progress/graph/mermaid-graph.md) | 1 | 8 |
+| Graph renderers §3 | [`mermaidGraph`](../plans/packages/core/progress/graph/mermaid-graph.md) | 1 | 10 |
+| Graph renderers §4 | [`mermaidGraph`](../plans/packages/core/progress/graph/mermaid-graph.md) | 1 | 6 |
+| Graph renderers §5 | [`mermaidGraph`](../plans/packages/core/progress/graph/mermaid-graph.md) | 1 | 8 |
+| Graph renderers §6 | [`progressGroups`](../plans/packages/core/progress/render/progress-groups.md) | 1 | 7 |
+| Graph renderers §7 | [`progressGroups`](../plans/packages/core/progress/render/progress-groups.md) | 1 | 3 |
+| Graph renderers §8 | [`progressGroups`](../plans/packages/core/progress/render/progress-groups.md) | 1 | 7 |
+| Metro map layout §1 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 0 | 0 |
+| Metro map layout §2 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 15 |
+| Metro map layout §3 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 3 |
+| Metro map layout §4 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 1 |
+| Metro map layout §5 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 4 |
+| Metro map layout §6 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 4 |
+| Metro map layout §7 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 5 |
+| Metro map layout §8 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 4 |
+| Metro map layout §9 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 4 |
+| Metro map layout §10 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 7 |
+| Metro map layout §11 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 3 |
+| Metro map layout §12 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 4 |
+| Metro map layout §13 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 4 |
+| Metro map layout §14 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 3 |
+| Metro map layout §15 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 3 |
+| Metro map layout §16 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 2 |
+| Metro map layout §17 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 4 |
+| Metro map layout §18 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 3 |
+| Metro map layout §19 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 2 |
+| Metro map layout §20 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 16 | 24 |
+| Metro map layout §21 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 9 | 22 |
+| Metro map layout §22 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 7 | 27 |
+| Metro map layout §23 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 4 | 12 |
+| Metro map layout §24 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 2 |
+| Metro map layout §25 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 4 | 24 |
+| Metro map layout §26 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 2 |
+| Metro map layout §27 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 3 |
+| Metro map layout §28 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 4 | 8 |
+| Flow chart layout §1 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 0 | 0 |
+| Flow chart layout §2 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 0 | 0 |
+| Flow chart layout §3 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 0 | 0 |
+| Flow chart layout §4 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 3 |
+| Flow chart layout §5 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 5 |
+| Flow chart layout §6 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 7 |
+| Flow chart layout §7 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 7 |
+| Flow chart layout §8 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 2 |
+| Flow chart layout §9 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 2 |
+| Flow chart layout §10 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 3 |
+| Flow chart layout §11 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 2 | 7 |
+| Flow chart layout §12 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 2 | 8 |
+| Flow chart layout §13 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 4 | 9 |
+| Flow chart layout §14 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 5 |
+| Flow chart layout §15 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 0 | 0 |
+| Flow chart layout §16 | [`progressGraph`](../plans/packages/core/progress/graph/progress-graph.md) | 1 | 4 |
+| Compact line §1 | [`graphPanelRows`](../plans/packages/core/progress/view/graph-panel-rows.md) | 1 | 11 |
+| Compact line §2 | [`graphPanelRows`](../plans/packages/core/progress/view/graph-panel-rows.md) | 1 | 6 |
+| Compact line §3 | [`graphPanelRows`](../plans/packages/core/progress/view/graph-panel-rows.md) | 1 | 1 |
+| Compact line §4 | [`graphPanelRows`](../plans/packages/core/progress/view/graph-panel-rows.md) | 1 | 2 |
+| Compact line §5 | [`graphPanelRows`](../plans/packages/core/progress/view/graph-panel-rows.md) | 1 | 4 |
+| Compact line §6 | [`graphPanelRows`](../plans/packages/core/progress/view/graph-panel-rows.md) | 4 | 7 |
+| Compact line §7 | [`graphPanelRows`](../plans/packages/core/progress/view/graph-panel-rows.md) | 3 | 5 |
+| Compact line §8 | [`graphPanelRows`](../plans/packages/core/progress/view/graph-panel-rows.md) | 1 | 2 |
+| Compact line §9 | [`graphPanelRows`](../plans/packages/core/progress/view/graph-panel-rows.md) | 1 | 4 |
+| Compact line §10 | [`graphPanelRows`](../plans/packages/core/progress/view/graph-panel-rows.md) | 3 | 16 |
+| Compact line §11 | [`graphPanelRows`](../plans/packages/core/progress/view/graph-panel-rows.md) | 10 | 72 |
+| Watch keys §1 | [`pdd-kit tool progress watch`](../plans/packages/core/progress/progress-cli/watch.md) | 1 | 25 |
+| Watch keys §2 | [`pdd-kit tool progress watch`](../plans/packages/core/progress/progress-cli/watch.md) | 1 | 5 |
+| Watch keys §3 | [`pdd-kit tool progress watch`](../plans/packages/core/progress/progress-cli/watch.md) | 1 | 6 |
+| Watch keys §4 | [`pdd-kit tool progress open`](../plans/packages/core/progress/progress-cli/open.md) | 1 | 4 |
+| Status Panel (/pdd-graph revision) §1 | [`progressPanel`](../plans/packages/core/progress/view/progress-panel.md) | 8 | 47 |
+| Status Panel (/pdd-graph revision) §2 | [`Atomic /pdd-status`](../plans/apps/atomic-extension/pdd-status.md), [`Pi /pdd-status`](../plans/apps/pi-extension/pdd-status.md) | 1 | 3 |
+| Status Panel (/pdd-graph revision) §3 | [`Atomic /pdd-graph`](../plans/apps/atomic-extension/pdd-graph.md), [`Pi /pdd-graph`](../plans/apps/pi-extension/pdd-graph.md) | 2 | 3 |
+| Status Panel (/pdd-graph revision) §4 | [`OpenCode /pdd-status`](../plans/apps/opencode-plugin/tui-plugin/status-dialog.md) | 1 | 4 |
 
 ## Public inventory
 
@@ -75,24 +165,30 @@ The source column names the logical owner, not a re-export. The callable name st
 | [`apps/amp-plugin/.plugin-root/index.ts`](../apps/amp-plugin/.plugin-root/index.ts) | `bundledSkills` | [Plan](../plans/apps/amp-plugin/bundled-skills.md) | [Research](apps/amp-plugin/bundled-skills.md) |
 | [`apps/amp-plugin/.plugin-root/index.ts`](../apps/amp-plugin/.plugin-root/index.ts) | `Amp plugin` | [Plan](../plans/apps/amp-plugin/pdd-kit.md) | [Research](apps/amp-plugin/pdd-kit.md) |
 | [`apps/amp-plugin/.plugin-root/index.ts`](../apps/amp-plugin/.plugin-root/index.ts) | `Amp pdd-status` | [Plan](../plans/apps/amp-plugin/pdd-status.md) | [Research](apps/amp-plugin/pdd-status.md) |
+| [`apps/atomic-extension/index.ts`](../apps/atomic-extension/index.ts) | `Atomic /pdd-graph` | [Plan](../plans/apps/atomic-extension/pdd-graph.md) | [Research](apps/atomic-extension/pdd-graph.md) |
 | [`apps/atomic-extension/index.ts`](../apps/atomic-extension/index.ts) | `pdd-kit-atomic` | [Plan](../plans/apps/atomic-extension/pdd-kit.md) | [Research](apps/atomic-extension/pdd-kit.md) |
 | [`apps/atomic-extension/index.ts`](../apps/atomic-extension/index.ts) | `pddKitSkillPaths` | [Plan](../plans/apps/atomic-extension/pdd-kit-skill-paths.md) | [Research](apps/atomic-extension/pdd-kit-skill-paths.md) |
 | [`apps/atomic-extension/index.ts`](../apps/atomic-extension/index.ts) | `Atomic /pdd-status` | [Plan](../plans/apps/atomic-extension/pdd-status.md) | [Research](apps/atomic-extension/pdd-status.md) |
+| [`apps/claude-code-plugin/.plugin-root/hooks/pdd-status.js`](../apps/claude-code-plugin/.plugin-root/hooks/pdd-status.js) | `Claude Code /pdd-graph` | [Plan](../plans/apps/claude-code-plugin/hooks/pdd-graph.md) | [Research](apps/claude-code-plugin/hooks/pdd-graph.md) |
 | [`apps/claude-code-plugin/.plugin-root/hooks/pdd-status.js`](../apps/claude-code-plugin/.plugin-root/hooks/pdd-status.js) | `Claude Code /pdd-status` | [Plan](../plans/apps/claude-code-plugin/hooks/pdd-status.md) | [Research](apps/claude-code-plugin/hooks/pdd-status.md) |
 | [`apps/claude-code-plugin/.plugin-root/scripts/pdd-kit-mcp`](../apps/claude-code-plugin/.plugin-root/scripts/pdd-kit-mcp) | `pdd-kit-mcp` | [Plan](../plans/apps/claude-code-plugin/scripts/pdd-kit-mcp.md) | [Research](apps/claude-code-plugin/scripts/pdd-kit-mcp.md) |
 | [`apps/claude-code-plugin/.plugin-root/scripts/progress-hook.mjs`](../apps/claude-code-plugin/.plugin-root/scripts/progress-hook.mjs) | `progress-hook.mjs` | [Plan](../plans/apps/claude-code-plugin/scripts/progress-hook.md) | [Research](apps/claude-code-plugin/scripts/progress-hook.md) |
 | [`apps/claude-code-plugin/.plugin-root/scripts/session-env.mjs`](../apps/claude-code-plugin/.plugin-root/scripts/session-env.mjs) | `session-env.mjs` | [Plan](../plans/apps/claude-code-plugin/scripts/session-env.md) | [Research](apps/claude-code-plugin/scripts/session-env.md) |
 | [`apps/copilot/.plugin-root/com.github.copilot/extensions/pdd-status/status.mjs`](../apps/copilot/.plugin-root/com.github.copilot/extensions/pdd-status/status.mjs) | `Copilot CLI /pdd-status` | [Plan](../plans/apps/copilot/com.github.copilot/extensions/pdd-status/pdd-status.md) | [Research](apps/copilot/com.github.copilot/extensions/pdd-status/pdd-status.md) |
+| [`apps/droid-plugin/.plugin-root/commands/pdd-graph.md`](../apps/droid-plugin/.plugin-root/commands/pdd-graph.md) | `Droid /pdd-graph` | [Plan](../plans/apps/droid-plugin/commands/pdd-graph.md) | [Research](apps/droid-plugin/commands/pdd-graph.md) |
 | [`apps/droid-plugin/.plugin-root/commands/pdd-status.md`](../apps/droid-plugin/.plugin-root/commands/pdd-status.md) | `Droid /pdd-status` | [Plan](../plans/apps/droid-plugin/commands/pdd-status.md) | [Research](apps/droid-plugin/commands/pdd-status.md) |
+| [`apps/gemini/.plugin-root/commands/pdd-graph.toml`](../apps/gemini/.plugin-root/commands/pdd-graph.toml) | `Gemini CLI /pdd-graph` | [Plan](../plans/apps/gemini/commands/pdd-graph.md) | [Research](apps/gemini/commands/pdd-graph.md) |
 | [`apps/gemini/.plugin-root/commands/pdd-status.toml`](../apps/gemini/.plugin-root/commands/pdd-status.toml) | `Gemini CLI /pdd-status` | [Plan](../plans/apps/gemini/commands/pdd-status.md) | [Research](apps/gemini/commands/pdd-status.md) |
 | [`apps/opencode-plugin/index.ts`](../apps/opencode-plugin/index.ts) | `OpenCode plugin` | [Plan](../plans/apps/opencode-plugin/pdd-kit.md) | [Research](apps/opencode-plugin/pdd-kit.md) |
 | [`apps/opencode-plugin/server.ts`](../apps/opencode-plugin/server.ts) | `pddKit.setup` | [Plan](../plans/apps/opencode-plugin/server/setup.md) | [Research](apps/opencode-plugin/server/setup.md) |
 | [`apps/opencode-plugin/tui-plugin.ts`](../apps/opencode-plugin/tui-plugin.ts) | `OpenCode 2 /pdd-status` | [Plan](../plans/apps/opencode-plugin/tui-plugin/status-command.md) | [Research](apps/opencode-plugin/tui-plugin/status-command.md) |
 | [`apps/opencode-plugin/tui-plugin.ts`](../apps/opencode-plugin/tui-plugin.ts) | `OpenCode /pdd-status` | [Plan](../plans/apps/opencode-plugin/tui-plugin/status-dialog.md) | [Research](apps/opencode-plugin/tui-plugin/status-dialog.md) |
 | [`apps/opencode-plugin/tui.tsx`](../apps/opencode-plugin/tui.tsx) | `@githubnext/pdd-kit-opencode/tui` | [Plan](../plans/apps/opencode-plugin/tui/tui.md) | [Research](apps/opencode-plugin/tui/tui.md) |
+| [`apps/pi-extension/index.ts`](../apps/pi-extension/index.ts) | `Pi /pdd-graph` | [Plan](../plans/apps/pi-extension/pdd-graph.md) | [Research](apps/pi-extension/pdd-graph.md) |
 | [`apps/pi-extension/index.ts`](../apps/pi-extension/index.ts) | `pdd-kit-pi` | [Plan](../plans/apps/pi-extension/pdd-kit.md) | [Research](apps/pi-extension/pdd-kit.md) |
 | [`apps/pi-extension/index.ts`](../apps/pi-extension/index.ts) | `pddKitSkillPaths` | [Plan](../plans/apps/pi-extension/pdd-kit-skill-paths.md) | [Research](apps/pi-extension/pdd-kit-skill-paths.md) |
 | [`apps/pi-extension/index.ts`](../apps/pi-extension/index.ts) | `Pi /pdd-status` | [Plan](../plans/apps/pi-extension/pdd-status.md) | [Research](apps/pi-extension/pdd-status.md) |
+| [`apps/skills/.agent-only/pdd-graph/SKILL.md`](../apps/skills/.agent-only/pdd-graph/SKILL.md) | `pdd-graph` | [Plan](../plans/apps/skills/.agent-only/pdd-graph/pdd-graph.md) | [Research](apps/skills/.agent-only/pdd-graph/pdd-graph.md) |
 | [`apps/skills/.agent-only/pdd-status/SKILL.md`](../apps/skills/.agent-only/pdd-status/SKILL.md) | `pdd-status` | [Plan](../plans/apps/skills/.agent-only/pdd-status/pdd-status.md) | [Research](apps/skills/.agent-only/pdd-status/pdd-status.md) |
 | [`packages/core/src/backends/install.ts`](../packages/core/src/backends/install.ts) | `takeInstallLock` | [Plan](../plans/packages/core/backends/install/take-install-lock.md) | [Research](packages/core/backends/install/take-install-lock.md) |
 | [`packages/core/src/backends/lemmascript/index.ts`](../packages/core/src/backends/lemmascript/index.ts) | `LemmaScript check and prove` | [Plan](../plans/packages/core/backends/lemmascript/generate-and-build.md) | [Research](packages/core/backends/lemmascript/generate-and-build.md) |
@@ -160,6 +256,8 @@ The source column names the logical owner, not a re-export. The callable name st
 | [`packages/core/src/progress/completion-delay.ts`](../packages/core/src/progress/completion-delay.ts) | `completionDelay` | [Plan](../plans/packages/core/progress/completion-delay/completion-delay.md) | [Research](packages/core/progress/completion-delay/completion-delay.md) |
 | [`packages/core/src/progress/decisions.ts`](../packages/core/src/progress/decisions.ts) | `decisionsIn` | [Plan](../plans/packages/core/progress/decisions/decisions-in.md) | [Research](packages/core/progress/decisions/decisions-in.md) |
 | [`packages/core/src/progress/decisions.ts`](../packages/core/src/progress/decisions.ts) | `planDecisions` | [Plan](../plans/packages/core/progress/decisions/plan-decisions.md) | [Research](packages/core/progress/decisions/plan-decisions.md) |
+| [`packages/core/src/progress/graph.ts`](../packages/core/src/progress/graph.ts) | `mermaidGraph` | [Plan](../plans/packages/core/progress/graph/mermaid-graph.md) | [Research](packages/core/progress/graph/mermaid-graph.md) |
+| [`packages/core/src/progress/graph.ts`](../packages/core/src/progress/graph.ts) | `progressGraph` | [Plan](../plans/packages/core/progress/graph/progress-graph.md) | [Research](packages/core/progress/graph/progress-graph.md) |
 | [`packages/core/src/progress/progress-cli.ts`](../packages/core/src/progress/progress-cli.ts) | `pdd-kit tool progress open` | [Plan](../plans/packages/core/progress/progress-cli/open.md) | [Research](packages/core/progress/progress-cli/open.md) |
 | [`packages/core/src/progress/progress-cli.ts`](../packages/core/src/progress/progress-cli.ts) | `pdd-kit tool progress plans` | [Plan](../plans/packages/core/progress/progress-cli/plans.md) | [Research](packages/core/progress/progress-cli/plans.md) |
 | [`packages/core/src/progress/progress-cli.ts`](../packages/core/src/progress/progress-cli.ts) | `pdd-kit tool progress record` | [Plan](../plans/packages/core/progress/progress-cli/record.md) | [Research](packages/core/progress/progress-cli/record.md) |
@@ -179,6 +277,7 @@ The source column names the logical owner, not a re-export. The callable name st
 | [`packages/core/src/progress/render.ts`](../packages/core/src/progress/render.ts) | `progressTitle` | [Plan](../plans/packages/core/progress/render/progress-title.md) | [Research](packages/core/progress/render/progress-title.md) |
 | [`packages/core/src/progress/review-message.ts`](../packages/core/src/progress/review-message.ts) | `reviewMessage` | [Plan](../plans/packages/core/progress/review-message/review-message.md) | [Research](packages/core/progress/review-message/review-message.md) |
 | [`packages/core/src/progress/view.ts`](../packages/core/src/progress/view.ts) | `backendTitles` | [Plan](../plans/packages/core/progress/view/backend-titles.md) | [Research](packages/core/progress/view/backend-titles.md) |
+| [`packages/core/src/progress/view.ts`](../packages/core/src/progress/view.ts) | `graphPanelRows` | [Plan](../plans/packages/core/progress/view/graph-panel-rows.md) | [Research](packages/core/progress/view/graph-panel-rows.md) |
 | [`packages/core/src/progress/view.ts`](../packages/core/src/progress/view.ts) | `panelChecklist` | [Plan](../plans/packages/core/progress/view/panel-checklist.md) | [Research](packages/core/progress/view/panel-checklist.md) |
 | [`packages/core/src/progress/view.ts`](../packages/core/src/progress/view.ts) | `panelRows` | [Plan](../plans/packages/core/progress/view/panel-rows.md) | [Research](packages/core/progress/view/panel-rows.md) |
 | [`packages/core/src/progress/view.ts`](../packages/core/src/progress/view.ts) | `previewRows` | [Plan](../plans/packages/core/progress/view/preview-rows.md) | [Research](packages/core/progress/view/preview-rows.md) |

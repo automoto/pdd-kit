@@ -13,6 +13,7 @@ Progress records verification steps, resolves chat references and renders status
 - [chat-readers](chat-readers/__research__.md)
 - [completion-delay](completion-delay/__research__.md)
 - [decisions](decisions/__research__.md)
+- [graph](graph/__research__.md)
 - [progress-cli](progress-cli/__research__.md)
 - [progress-record](progress-record/__research__.md)
 - [render](render/__research__.md)

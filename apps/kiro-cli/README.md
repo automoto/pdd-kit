@@ -23,6 +23,7 @@ A power is Kiro's name for a plugin. Kiro activates it when you use a word such 
 | `pdd-ship` | Adds the proof to your build and CI. |
 | `pdd-setup` | Installs a proof backend. |
 | `pdd-status` | Shows the checklist of where verification stands, when you run `/pdd-status`. |
+| `pdd-graph` | Shows the run as a graph of its steps, when you run `/pdd-graph`. |
 | `verus`, `lemmascript-typescript`, `pulse-c`, `pulse-csharp`, `tla` | The rules of each proof backend: Rust, TypeScript, C, C#, and protocols and state machines. |
 | `lean4`, `lean-proof`, `lean-mwe` | Help with native Lean projects and the Lean proofs that LemmaScript generates. |
 | `fstar-coder`, `fstarverifier`, `krmlextraction`, `pal-proving`, `proofdebugging`, `smtprofiling`, `specreview` | Help with Pulse proofs for C and C#. |

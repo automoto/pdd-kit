@@ -7,6 +7,7 @@ The view translates a progress record into host displays, previews and selectabl
 ## Operations
 
 - [`backendTitles`](backend-titles.md)
+- [`graphPanelRows`](graph-panel-rows.md)
 - [`panelChecklist`](panel-checklist.md)
 - [`panelRows`](panel-rows.md)
 - [`previewRows`](preview-rows.md)

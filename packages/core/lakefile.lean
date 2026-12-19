@@ -98,6 +98,18 @@ lean_lib CommitLinkRules where
   roots := #[`«commit-link-rules.types», `«commit-link-rules.def», `«commit-link-rules.spec», `«commit-link-rules.proof»,
     `«commit-link-rules.test.def»]
 
+-- src/progress/compact.ts and its tests
+lean_lib Compact where
+  srcDir := "src/progress"
+  roots := #[`«compact.types», `«compact.def», `«compact.spec», `«compact.proof», `«compact.test.types», `«compact.test.def»,
+    `«compact.test.proof»]
+
+-- src/progress/compact-rules.ts and its tests
+lean_lib CompactRules where
+  srcDir := "src/progress"
+  roots := #[`«compact-rules.types», `«compact-rules.def», `«compact-rules.spec», `«compact-rules.proof», `«compact-rules.test.types»,
+    `«compact-rules.test.def», `«compact-rules.test.proof»]
+
 lean_lib CompletionDelay where
   srcDir := "src/progress"
   roots := #[`«completion-delay.types», `«completion-delay.def», `«completion-delay.proof», `«completion-delay.test.types», `«completion-delay.test.def», `«completion-delay.test.proof»]
@@ -147,6 +159,11 @@ lean_lib FStarScanRules where
   srcDir := "src/backends/fstar-kit"
   roots := #[`«fstar-scan-rules.types», `«fstar-scan-rules.def», `«fstar-scan-rules.proof», `«fstar-scan-rules.test.def»]
 
+-- src/progress/flow-rules.ts and its tests
+lean_lib FlowRules where
+  srcDir := "src/progress"
+  roots := #[`«flow-rules.types», `«flow-rules.def», `«flow-rules.spec», `«flow-rules.proof», `«flow-rules.test.types», `«flow-rules.test.def», `«flow-rules.test.proof»]
+
 -- src/fstar-lib-rules.ts and its tests
 lean_lib FstarLibRules where
   srcDir := "src"
@@ -171,6 +188,11 @@ lean_lib GitListEntries where
 lean_lib GlibcFloorRules where
   srcDir := "src"
   roots := #[`«glibc-floor-rules.types», `«glibc-floor-rules.def», `«glibc-floor-rules.spec», `«glibc-floor-rules.proof», `«glibc-floor-rules.test.def»]
+
+-- src/progress/graph-rules.ts and its tests
+lean_lib GraphRules where
+  srcDir := "src/progress"
+  roots := #[`«graph-rules.types», `«graph-rules.def», `«graph-rules.spec», `«graph-rules.proof», `«graph-rules.test.types», `«graph-rules.test.def», `«graph-rules.test.proof»]
 
 -- src/backends/lemmascript/import-rules.ts and its tests
 lean_lib ImportRules where
@@ -222,6 +244,11 @@ lean_lib LscPackageRules where
   srcDir := "src/backends/lemmascript"
   roots := #[`«lsc-package-rules.types», `«lsc-package-rules.def», `«lsc-package-rules.spec», `«lsc-package-rules.proof», `«lsc-package-rules.test.types», `«lsc-package-rules.test.def», `«lsc-package-rules.test.proof»]
 
+-- src/progress/marks.ts and its tests
+lean_lib Marks where
+  srcDir := "src/progress"
+  roots := #[`«marks.types», `«marks.def», `«marks.proof», `«marks.test.types», `«marks.test.def», `«marks.test.proof»]
+
 -- src/workflows/lib/mask-rules.ts and its tests
 lean_lib MaskRules where
   srcDir := "src/workflows/lib"
@@ -231,6 +258,21 @@ lean_lib MaskRules where
 lean_lib McpProtocolRules where
   srcDir := "src/mcp"
   roots := #[`«protocol-rules.types», `«protocol-rules.def», `«protocol-rules.spec», `«protocol-rules.proof», `«protocol-rules.test.types», `«protocol-rules.test.def», `«protocol-rules.test.proof»]
+
+-- src/progress/mermaid.ts and its tests
+lean_lib Mermaid where
+  srcDir := "src/progress"
+  roots := #[`«mermaid.types», `«mermaid.def», `«mermaid.spec», `«mermaid.proof», `«mermaid.test.def»]
+
+-- src/progress/metro-map.ts and its tests
+lean_lib MetroMap where
+  srcDir := "src/progress"
+  roots := #[`«metro-map.types», `«metro-map.def», `«metro-map.spec», `«metro-map.proof», `«metro-map.test.def»]
+
+-- src/progress/metro-rules.ts and its tests
+lean_lib MetroRules where
+  srcDir := "src/progress"
+  roots := #[`«metro-rules.types», `«metro-rules.def», `«metro-rules.spec», `«metro-rules.proof», `«metro-rules.test.types», `«metro-rules.test.def», `«metro-rules.test.proof»]
 
 -- src/workflows/lib/mutant-rules.ts and its tests
 lean_lib MutantRules where

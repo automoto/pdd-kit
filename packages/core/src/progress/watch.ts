@@ -113,7 +113,7 @@ const leave = "\x1b[?2026l\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l";
  * and reads keys in raw mode, and puts each back as it was on every way out. Resolves 0 when closed, and 1 when the
  * output failed; rejects, after putting the terminal back, when the panel threw.
  */
-export async function watchPanel(cwd: string, input: WatchInput, output: WatchOutput, signal: AbortSignal, env: Readonly<Record<string, string | undefined>> = process.env): Promise<number> {
+export async function watchPanel(cwd: string, input: WatchInput, output: WatchOutput, signal: AbortSignal, env: Readonly<Record<string, string | undefined>> = process.env, opening: Pick<ProgressPanelHost, "view" | "drawing"> = {}): Promise<number> {
   if (signal.aborted) return 0;
   const style = terminalStyle(env, true);
   const ascii = style.ascii === true;
@@ -230,6 +230,7 @@ export async function watchPanel(cwd: string, input: WatchInput, output: WatchOu
       ...style.paint === undefined ? {} : { paint: style.paint },
       rows,
       ascii,
+      ...opening,
     };
     const panel = progressPanel(cwd, host);
     process.once("exit", restore);

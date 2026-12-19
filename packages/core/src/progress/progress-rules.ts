@@ -4,6 +4,7 @@
  * checks a step's evidence and render.ts words it. Each decision is step-rules.ts's, proved with LemmaScript; this file
  * gives the steps their types and names the milestones the checklist shows.
  */
+import { milestoneLabel } from "./marks.ts";
 import * as rules from "./step-rules.ts";
 
 export const planSteps = ["plan.intent", "plan.backend", "plan.spec", "plan.check", "plan.review", "plan.write", "plan.intent-review", "plan.ready"] as const;
@@ -56,14 +57,14 @@ export function waitingOn(step: Step): WaitingOn {
 export type Stage = "Plan" | "Prove" | "Ship";
 
 export const milestones: readonly { label: string; stage: Stage; steps: readonly PlanStep[] }[] = [
-  { label: "What it should do, and how to check it", stage: "Plan", steps: ["plan.intent", "plan.backend"] },
-  { label: "Contracts written and checked", stage: "Plan", steps: ["plan.spec", "plan.check"] },
-  { label: "Reviewers agree with the contracts", stage: "Plan", steps: ["plan.review"] },
-  { label: "Plan written for you to read", stage: "Plan", steps: ["plan.write", "plan.intent-review"] },
-  { label: "You approve the plan", stage: "Plan", steps: ["plan.ready", "approved"] },
-  { label: "Code and its proof", stage: "Prove", steps: ["prove.implement"] },
-  { label: "Proof passes security testing", stage: "Prove", steps: ["prove.attack", "prove.repair", "proved", "blocked", "failed"] },
-  { label: "Build and CI check the proof", stage: "Ship", steps: ["ship.build", "ship.ci", "ship.done"] },
+  { label: milestoneLabel(0), stage: "Plan", steps: ["plan.intent", "plan.backend"] },
+  { label: milestoneLabel(1), stage: "Plan", steps: ["plan.spec", "plan.check"] },
+  { label: milestoneLabel(2), stage: "Plan", steps: ["plan.review"] },
+  { label: milestoneLabel(3), stage: "Plan", steps: ["plan.write", "plan.intent-review"] },
+  { label: milestoneLabel(4), stage: "Plan", steps: ["plan.ready", "approved"] },
+  { label: milestoneLabel(5), stage: "Prove", steps: ["prove.implement"] },
+  { label: milestoneLabel(6), stage: "Prove", steps: ["prove.attack", "prove.repair", "proved", "blocked", "failed"] },
+  { label: milestoneLabel(7), stage: "Ship", steps: ["ship.build", "ship.ci", "ship.done"] },
 ];
 
 export const stages: readonly Stage[] = ["Plan", "Prove", "Ship"];

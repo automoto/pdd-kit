@@ -66,7 +66,7 @@ Read(n) ==                                                                  \* s
            job == [open |-> s.open, path |-> fs[k+1],                       \* src: const read = async (file: StepFile) => {
                    request |-> s.readRequest + 1, pending |-> TRUE]         \* src: const request = ++readRequest;
        IN /\ k+1 \in DOMAIN fs                                              \* synth: chosen file exists
-          /\ s' = [s EXCEPT !.file = IF n = 0 THEN @ ELSE k,                \* src: open.file = Number(data) - 1;
+          /\ s' = [s EXCEPT !.file = IF n = 0 THEN @ ELSE k,                \* src: open.file = files.indexOf(file);
                             !.readRequest = job.request, !.reads = Append(@, job)]  \* src: const view = await readFileView(at, file);
 
 ReadReply(i, ok) ==                                                         \* synth: file view or undefined

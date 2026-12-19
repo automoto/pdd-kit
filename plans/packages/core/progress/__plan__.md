@@ -13,6 +13,7 @@ Progress records verification steps, resolves chat references and renders status
 - [chat-readers](chat-readers/__plan__.md)
 - [completion-delay](completion-delay/__plan__.md)
 - [decisions](decisions/__plan__.md)
+- [graph](graph/__plan__.md)
 - [progress-cli](progress-cli/__plan__.md)
 - [progress-record](progress-record/__plan__.md)
 - [render](render/__plan__.md)
@@ -22,3 +23,9 @@ Progress records verification steps, resolves chat references and renders status
 ## Shared references
 
 - [Progress chat links terms](chat-glossary.md)
+- [Shared progress facts terms](graph-rules-glossary.md)
+- [Marks and Mermaid chart terms](graph-renderers-glossary.md)
+- [Metro map terms](metro-glossary.md)
+- [Flow chart terms](flow-glossary.md)
+- [Compact line terms](compact-glossary.md)
+- [Watch keys terms](watch-glossary.md)

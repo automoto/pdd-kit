@@ -42,11 +42,11 @@ export interface Plugin {
 export const plugins: readonly Plugin[] = [
   { root: "apps/amp-plugin/.plugin-root" },
   { root: "apps/claude-code-plugin/.plugin-root", mcpLauncher: true, mcpStartScripts: true, sessionHook: true, projectDirVariable: "CLAUDE_PROJECT_DIR", envFileVariable: "CLAUDE_ENV_FILE" },
-  { root: "apps/codex/.plugin-root", progressHook: true, agentSkills: ["pdd-status"] },
-  { root: "apps/copilot/.plugin-root", mcpLauncher: true, progressHook: true, projectDirVariable: "COPILOT_SESSION_CWD", agentSkills: ["pdd-status"] },
+  { root: "apps/codex/.plugin-root", progressHook: true, agentSkills: ["pdd-status", "pdd-graph"] },
+  { root: "apps/copilot/.plugin-root", mcpLauncher: true, progressHook: true, projectDirVariable: "COPILOT_SESSION_CWD", agentSkills: ["pdd-status", "pdd-graph"] },
   { root: "apps/droid-plugin/.plugin-root", mcpLauncher: true, mcpStartScripts: true, sessionHook: true, envFileVariable: "CLAUDE_ENV_FILE" },
   { root: "apps/gemini/.plugin-root", mcpLauncher: true, mcpStartScripts: true, progressHook: true },
-  { root: "apps/kiro-cli/.plugin-root", mcpLauncher: true, mcpStartScripts: true, agentSkills: ["pdd-status"] },
+  { root: "apps/kiro-cli/.plugin-root", mcpLauncher: true, mcpStartScripts: true, agentSkills: ["pdd-status", "pdd-graph"] },
 ];
 
 export const pluginsWithSkillCopies = plugins.map((plugin) => plugin.root);

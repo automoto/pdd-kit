@@ -725,7 +725,8 @@ test("Claude Code: hooks.json keeps the session-start hook and names the /pdd-st
 const claudeMod = async (placed: boolean, run: (argv: string[]) => Promise<Json>) => {
   const { register } = await import(pathToFileURL(join(repoRoot, claudeRoot, "hooks", "pdd-status.js")).href);
   const handlers = new Map<string, (...args: any[]) => Promise<any>>();
-  register((event: string, filterOrHandler: any, handler?: any) => handlers.set(event, handler ?? filterOrHandler));
+  // Claude Code runs a command.run hook only for the command its matcher names, so each command's hook is kept by name.
+  register((event: string, filterOrHandler: any, handler?: any) => handlers.set(handler !== undefined && typeof filterOrHandler?.command === "string" ? `${event}:${filterOrHandler.command}` : event, handler ?? filterOrHandler));
   const calls: Json[] = [];
   const $ = {
     plugin: { root: "/plugin root" },
@@ -749,19 +750,31 @@ test("Claude Code's /pdd-status mod registers the command, and passes links or a
   const { handlers, calls, $ } = await claudeMod(false, async () => ({ exitCode: 0, stdout: "refunds · 6% done\n", stderr: "" }));
   assert.equal(await handlers.get("session.start")!($, {}, async () => "started"), "started");
   assert.deepEqual(calls.shift(), { register: { name: "pdd-status", description: "Show where the verification run stands", argumentHint: "[links | <number>]" } });
+  assert.deepEqual(calls.shift(), { register: { name: "pdd-graph", description: "Show the verification run as a graph of its steps", argumentHint: "[flow]" } });
   for (const [args, words] of [["", []], [" links ", ["links"]], ["3", ["3"]]] as const) {
-    await handlers.get("command.run")!($, { args });
+    await handlers.get("command.run:pdd-status")!($, { args });
     assert.deepEqual(calls.shift(), { run: ["/plugin root/scripts/pdd-status", ...words], init: { cwd: "/plugin root", env: { CLAUDE_PROJECT_DIR: "/project" }, timeoutMs: 30000 } });
     calls.shift();
   }
 });
 
+test("Claude Code's /pdd-graph mod asks scripts/pdd-status for the graph, or the flow chart, and shows it in the same pane titled PDD graph", async () => {
+  const pane = await claudeMod(true, async () => ({ exitCode: 0, stdout: "refunds · 6% done\n\n✓━━━● intent\n", stderr: "" }));
+  for (const [args, words] of [["", ["graph"]], [" flow ", ["graph", "flow"]]] as const) {
+    assert.deepEqual(await pane.handlers.get("command.run:pdd-graph")!(pane.$, { args }), {});
+    assert.deepEqual(pane.calls.filter(call => call.run).at(-1)!.run, ["/plugin root/scripts/pdd-status", ...words]);
+    assert.deepEqual(pane.calls.at(-1), { open: { id: "pdd-status", title: "PDD graph", focus: true, closeOnEscape: true, columns: 18 } });
+  }
+  const texts = paneTexts(await pane.handlers.get("ui.render")!(pane.$, { requestId: "pdd-status", props: { bodyColumns: 60 } }, async () => "another pane"));
+  assert.match(texts.at(-1)!, /^Esc closes · \/pdd-status shows the checklist/);
+});
+
 test("Claude Code's /pdd-status mod shows what scripts/pdd-status prints in a pane that Esc closes, and as text for the person alone where no pane can open", async () => {
   const output = async () => ({ exitCode: 0, stdout: "refunds · 6% done\n\n● Plan   0 of 5 done\n", stderr: "" });
   const printed = await claudeMod(false, output);
-  assert.deepEqual(await printed.handlers.get("command.run")!(printed.$, { args: "" }), { text: "refunds · 6% done\n\n● Plan   0 of 5 done", isTextDisplayOnly: true });
+  assert.deepEqual(await printed.handlers.get("command.run:pdd-status")!(printed.$, { args: "" }), { text: "refunds · 6% done\n\n● Plan   0 of 5 done", isTextDisplayOnly: true });
   const pane = await claudeMod(true, output);
-  assert.deepEqual(await pane.handlers.get("command.run")!(pane.$, { args: "" }), {});
+  assert.deepEqual(await pane.handlers.get("command.run:pdd-status")!(pane.$, { args: "" }), {});
   // It asks for a dock as wide as the widest line; Claude Code gives at most 45% of the terminal.
   assert.deepEqual(pane.calls.at(-1), { open: { id: "pdd-status", title: "PDD status", focus: true, closeOnEscape: true, columns: 21 } });
   const render = pane.handlers.get("ui.render")!;
@@ -774,7 +787,7 @@ test("Claude Code's /pdd-status mod shows what scripts/pdd-status prints in a pa
 test("Claude Code's /pdd-status mod has pdd-kit fit the checklist again to a pane narrower than its widest line", async () => {
   const fitted = (argv: string[]) => argv.includes("--width") ? "fitted to 12" : "a line wider than twelve";
   const pane = await claudeMod(true, async (argv) => ({ exitCode: 0, stdout: `${fitted(argv)}\n`, stderr: "" }));
-  await pane.handlers.get("command.run")!(pane.$, { args: "links" });
+  await pane.handlers.get("command.run:pdd-status")!(pane.$, { args: "links" });
   const render = pane.handlers.get("ui.render")!;
   assert.deepEqual(paneTexts(await render(pane.$, { requestId: "pdd-status", props: { bodyColumns: 12 } }, async () => undefined))[0], "a line wider than twelve");
   await new Promise((resolve) => setImmediate(resolve));
@@ -789,7 +802,7 @@ test("Claude Code: a late resize of the links checklist cannot replace the step 
     if (argv.includes("--width")) return resize.promise;
     return { stdout: argv.includes("2") ? "step two" : "a checklist wider than twelve" };
   });
-  const run = handlers.get("command.run")!;
+  const run = handlers.get("command.run:pdd-status")!;
   const render = () => handlers.get("ui.render")!($, { requestId: "pdd-status", props: { bodyColumns: 12 } });
   await run($, { args: "links" });
   await render();
@@ -805,7 +818,7 @@ test("Claude Code's /pdd-status mod says in one line when scripts/pdd-status can
     [async () => ({ exitCode: 0, stdout: "\n", stderr: "" }), "PDD Kit can't show progress: it printed nothing."],
   ] as const) {
     const { handlers, $ } = await claudeMod(false, run);
-    assert.deepEqual(await handlers.get("command.run")!($, { args: "" }), { text: expected, isTextDisplayOnly: true });
+    assert.deepEqual(await handlers.get("command.run:pdd-status")!($, { args: "" }), { text: expected, isTextDisplayOnly: true });
   }
 });
 
@@ -817,7 +830,7 @@ const runPddStatus = (args: string[], path: string, project: string) =>
     timeout: 30_000,
   });
 
-test("Claude Code's scripts/pdd-status runs the checklist, the checklist with links, or open <number> in the project folder", () => {
+test("Claude Code's scripts/pdd-status runs the checklist, the checklist with links, open <number>, or the graph in the project folder", () => {
   const bin = join(scratch("install"), "bin");
   writeProgressPrinter(bin);
   const project = scratch("project");
@@ -828,6 +841,9 @@ test("Claude Code's scripts/pdd-status runs the checklist, the checklist with li
     [["something"], "tool progress show --format checklist"],
     [["links", "--width", "40"], "tool progress show --format checklist --links --width 40"],
     [["3", "--width", "40"], "tool progress open 3 --width 40"],
+    [["graph"], "tool progress show --format graph"],
+    [["graph", "flow"], "tool progress show --format graph --drawing flow"],
+    [["graph", "--width", "40"], "tool progress show --format graph --width 40"],
   ] as const) {
     const result = runPddStatus([...args], bin, project);
     assert.deepEqual([result.status, result.stdout, result.stderr], [0, `${words}|${project}\n`, ""], args.join(" "));
@@ -974,6 +990,24 @@ test("where the model shows /pdd-status, the command asks for pdd-kit's output e
       "- a number, such as `3`: `pdd-kit tool progress open 3`",
       "- `links`: `pdd-kit tool progress show --format checklist --links`",
       "Reply with its output exactly, in one fenced `text` code block. Add nothing before or after it, and change nothing in it.",
+      "If the command fails or prints nothing, reply with one plain line that says so, and nothing else.",
+    ]) assert.ok(prompt.includes(expected), `${file} says: ${expected}`);
+  }
+});
+
+const graphPrompts = () => ({
+  "apps/droid-plugin/.plugin-root/commands/pdd-graph.md": readFileSync(join(repoRoot, "apps/droid-plugin/.plugin-root/commands/pdd-graph.md"), "utf8"),
+  "apps/gemini/.plugin-root/commands/pdd-graph.toml": readFileSync(join(repoRoot, "apps/gemini/.plugin-root/commands/pdd-graph.toml"), "utf8"),
+  "apps/skills/.agent-only/pdd-graph/SKILL.md": readFileSync(join(agentSkillsDir, "pdd-graph", "SKILL.md"), "utf8"),
+});
+
+test("where the model shows /pdd-graph, the command asks for pdd-kit's output exactly, the right command for the flow chart or Mermaid, and one line when it fails", () => {
+  for (const [file, prompt] of Object.entries(graphPrompts())) {
+    for (const expected of [
+      "- nothing: `pdd-kit tool progress show --format graph`",
+      "- `flow`: `pdd-kit tool progress show --format graph --drawing flow`",
+      "- `mermaid`: `pdd-kit tool progress show --format mermaid`",
+      "Reply with its output exactly, in one fenced code block: `mermaid` for `mermaid`, `text` otherwise. Add nothing before or after it, and change nothing in it.",
       "If the command fails or prints nothing, reply with one plain line that says so, and nothing else.",
     ]) assert.ok(prompt.includes(expected), `${file} says: ${expected}`);
   }

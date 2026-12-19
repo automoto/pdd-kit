@@ -10,6 +10,7 @@ The `pdd-kit` extension gives Gemini CLI skills and tools for formal verificatio
 - **`pldb`** is a remote MCP server that lets Gemini look up published proof techniques in research papers.
 - **`GEMINI.md`**: a short file that sends verification requests to the skills.
 - **`/pdd-status`** shows the [verification checklist](#see-the-checklist).
+- **`/pdd-graph`** shows the same run as a map of its steps and each move back. Add `flow` for a flow chart, or `mermaid` for Mermaid.
 
 <details>
 <summary>What each skill does</summary>

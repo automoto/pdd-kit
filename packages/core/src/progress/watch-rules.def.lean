@@ -7,13 +7,15 @@ import «watch-rules.types»
 set_option velvet.semantics.termination "total"
 
 method watchAction (key : String) returns (res : WatchAction)
-  ensures ensures_1: (res = WatchAction.up ↔ key = esc ++ "[A" ∨ key = esc ++ "OA" : Prop)
-  ensures ensures_2: (res = WatchAction.down ↔ key = esc ++ "[B" ∨ key = esc ++ "OB" : Prop)
-  ensures ensures_3: (res = WatchAction.open ↔ key = "" ∨ key = "\n" ∨ key = esc ++ "OM" : Prop)
-  ensures ensures_4: (res = WatchAction.«page-up» ↔ key = esc ++ "[5~" : Prop)
-  ensures ensures_5: (res = WatchAction.«page-down» ↔ key = esc ++ "[6~" : Prop)
-  ensures ensures_6: (res = WatchAction.close ↔ key = esc ∨ key = "q" : Prop)
-  ensures ensures_7: (res = WatchAction.interrupt ↔ key = interruptKey : Prop)
+  ensures ensures_1: (res = WatchAction.up ↔ key = "[A" ∨ key = "OA" : Prop)
+  ensures ensures_2: (res = WatchAction.down ↔ key = "[B" ∨ key = "OB" : Prop)
+  ensures ensures_3: (res = WatchAction.open ↔ key = "" ∨ key = "\n" ∨ key = "OM" : Prop)
+  ensures ensures_4: (res = WatchAction.«page-up» ↔ key = "[5~" : Prop)
+  ensures ensures_5: (res = WatchAction.«page-down» ↔ key = "[6~" : Prop)
+  ensures ensures_6: (res = WatchAction.«switch-view» ↔ key = "g" : Prop)
+  ensures ensures_7: (res = WatchAction.«next-plan» ↔ key = "	" : Prop)
+  ensures ensures_8: (res = WatchAction.close ↔ key = "" ∨ key = "q" : Prop)
+  ensures ensures_9: (res = WatchAction.interrupt ↔ key = "" : Prop)
   do
     return Pure.watchAction key
 
@@ -45,13 +47,3 @@ method currentSelection (hasExpected : Bool) (expected : String) (actual : Strin
   ensures ensures_1: (res ↔ ¬(hasExpected) ∨ expected = actual : Prop)
   do
     return Pure.currentSelection hasExpected expected actual
-
-method spotAltQ  returns (res : WatchAction)
-  ensures ensures_1: (res = WatchAction.other : Prop)
-  do
-    return Pure.spotAltQ
-
-method spotInterrupt  returns (res : WatchAction)
-  ensures ensures_1: (res = WatchAction.interrupt : Prop)
-  do
-    return Pure.spotInterrupt

@@ -10,6 +10,8 @@ import { withClaim } from "./record-steps.ts";
 import { isStep } from "./progress-rules.ts";
 import { focusPlan, layoutRows, progressChecklist, progressChecklistRows, progressLine, progressPercent, progressWaitingOn, terminalStyle, type BackendTitles, type ChecklistRow, type Openable } from "./render.ts";
 import { watchPanel, watchRefusal, type WatchInput, type WatchOutput } from "./watch.ts";
+import { mermaidGraph, printedGraphWidth, progressGraph } from "./graph.ts";
+import { drawings, type Drawing } from "./graph-view.ts";
 import { currentSelection } from "./watch-rules.ts";
 import { formatToolHelp, readOptions, type ToolHelp } from "../backends/tool-help.ts";
 
@@ -78,21 +80,25 @@ export const progressPlansHelp: ToolHelp = {
   expectedOutput: "⊢ PDD billing/refund (1 of 2) ░░░░░░░░░░░░ 0% · Not started",
 };
 
-const formats = ["line", "checklist", "json"] as const;
+const formats = ["line", "checklist", "graph", "mermaid", "json"] as const;
 type Format = (typeof formats)[number];
 
 export const progressShowHelp: ToolHelp = {
-  summary: "Prints where the project's verification stands, as a status line, a checklist or JSON.",
-  usage: "pdd-kit tool progress show [--format line|checklist|json] [--links] [--width <n>]",
+  summary: "Prints where the project's verification stands: a status line, checklist, graph, Mermaid or JSON.",
+  usage: [
+    "pdd-kit tool progress show [--format line|checklist|mermaid|json] [--links] [--width <n>]",
+    "pdd-kit tool progress show --format graph [--drawing metro|flow|compact] [--width <n>]",
+  ],
   details: [
     "It only reads: it never changes the record. A project with no record prints PDD · No verification in progress.",
     "The record is what pdd-kit noted on this machine as the skills ran, not a proof: the checklist ends by saying so. CI's trust gate decides what's proven.",
     "In a terminal, each status is coloured as well as marked and named; set NO_COLOR to turn colour off. A dumb terminal (TERM=dumb) or one whose locale isn't UTF-8 gets ASCII marks: [x] done, [>] now, [ ] to do, [!] stopped. Output that isn't a terminal is plain text.",
   ],
   options: [
-    { term: "--format {line|checklist|json}", description: "line: one status line. checklist: what is happening now and next, then the plan's steps grouped under Set up, Plan, Prove and Ship, each step with its status in words and each stage with how many of its steps are done. json: both, the plan's percentage, who the run waits on, and the record; with --links, also opens: each row that opens, with its number for pdd-kit tool progress open, its kind (step or decision), its label, its digest for --expect and whether it links to the chat. Default: line." },
+    { term: "--format {line|checklist|graph|mermaid|json}", description: "line: one status line. checklist: what is happening now and next, then the plan's steps grouped under Set up, Plan, Prove and Ship, each step with its status in words and each stage with how many of its steps are done. graph: the same, with the plan drawn as a map of its steps, the path it took and each move back (/pdd-graph). mermaid: the plan as a Mermaid flow chart, for a pull request or a plan; PDD Kit never writes it into a file. json: both, the plan's percentage, who the run waits on, and the record; with --links, also opens: each row that opens, with its number for pdd-kit tool progress open, its kind (step or decision), its label, its digest for --expect and whether it links to the chat. Default: line." },
+    { term: "--drawing {metro|flow|compact}", description: "With --format graph: the metro map, a line of stations; the flow chart, a column of steps and questions; or the compact line, one mark for each step in a few rows, for a small terminal. Default: metro." },
     { term: "--links", description: "With --format checklist (or json, as opens): also lists the plan's answered questions, and ends each recorded step and each answer with chat, when it links to its place in the chat, or time only, and a number for pdd-kit tool progress open." },
-    { term: "--width <n>", description: "Fits the output to n columns: the line drops what comes next, then its bar, before it cuts words, and the checklist shortens its steps. Default: the terminal's width, or no limit when the output isn't a terminal." },
+    { term: "--width <n>", description: "Fits the output to n columns: the line drops what comes next, then its bar, before it cuts words, the checklist shortens its steps, and the graph wraps. Default: the terminal's width; when the output isn't a terminal, no limit, except 80 columns for the graph." },
     projectOption,
   ],
   exitCodes: [
@@ -129,14 +135,18 @@ export const progressOpenHelp: ToolHelp = {
 
 export const progressWatchHelp: ToolHelp = {
   summary: "Shows the panel /pdd-status opens, full-screen in this terminal, and keeps it up to date while the run goes on.",
-  usage: "pdd-kit tool progress watch",
+  usage: "pdd-kit tool progress watch [--view checklist|graph] [--drawing metro|flow|compact]",
   details: [
     "Run it in a split pane or a second tab beside any agent, in the project's folder. It shows what is happening now and next, each stage with its steps, and the plan's answered questions, and draws again within a second of each recorded step. A project with no record shows that no verification is in progress, and fills in when a run starts.",
-    "Up and Down (or j and k) choose a step or an answer, and Enter opens what it shows of its chat. In the preview, Up, Down, Page Up and Page Down scroll, and Esc or q goes back. At the list, Esc or q closes it, and Ctrl-C closes it from anywhere.",
+    "g switches between the checklist and the graph, keeping the same step chosen, and Tab shows the next plan when the request has several. Up and Down (or j and k) choose a step or an answer, and Enter opens what it shows of its chat; on a +N earlier row, Enter shows or folds the older moves back. In the preview, Up, Down, Page Up and Page Down scroll, and Esc or q goes back. At the list, Esc or q closes it, and Ctrl-C closes it from anywhere.",
     "It only reads: it never changes the record. It draws on the terminal's alternate screen and puts the terminal back as it was when it ends. Each status is coloured as well as marked and named; set NO_COLOR to turn colour off. A dumb terminal (TERM=dumb) or one whose locale isn't UTF-8 gets ASCII marks and box lines.",
     "It needs a terminal for its input and output. Elsewhere, run pdd-kit tool progress show --format checklist.",
   ],
-  options: [projectOption],
+  options: [
+    { term: "--view {checklist|graph}", description: "The view it opens on: the checklist (/pdd-status) or the graph (/pdd-graph). Default: checklist." },
+    { term: "--drawing {metro|flow|compact}", description: "The graph's drawing: the metro map or the flow chart, which the panel swaps for the compact line while the terminal is too small for it, or the compact line at every size. Default: metro." },
+    projectOption,
+  ],
   exitCodes: [
     { term: "0", description: "The panel was closed." },
     { term: "1", description: "The panel couldn't be drawn, or the terminal went away; stderr says why when it can." },
@@ -291,8 +301,9 @@ async function show(args: readonly string[], io: Io, titles: BackendTitles): Pro
   const links = options.has("--links");
   const widthText = text(options, "--width");
   const width = widthText === undefined ? undefined : Number(widthText);
-  if (words.length > 0 || !(formats as readonly string[]).includes(format) || (widthText !== undefined && !(/^\d+$/.test(widthText) && width! > 0))) {
-    io.err(`${command} takes --format line, checklist or json, and --width a whole number above 0.\nRun ${command} --help for an example.\n`);
+  const drawing = text(options, "--drawing") ?? "metro";
+  if (words.length > 0 || !(formats as readonly string[]).includes(format) || !(drawings as readonly string[]).includes(drawing) || (widthText !== undefined && !(/^\d+$/.test(widthText) && width! > 0))) {
+    io.err(`${command} takes --format line, checklist, graph, mermaid or json, --drawing metro, flow or compact, and --width a whole number above 0.\nRun ${command} --help for an example.\n`);
     return 2;
   }
   try {
@@ -306,6 +317,8 @@ async function show(args: readonly string[], io: Io, titles: BackendTitles): Pro
     const shown: Record<Format, () => string> = {
       line: () => progressLine(progress, titles, columns, style),
       checklist: () => progressChecklist(progress, titles, { width: columns, style, footnote: true, ...decisions === undefined ? {} : { decisions } }).join("\n"),
+      graph: () => progressGraph(progress, titles, { width: columns ?? printedGraphWidth, style, drawing: drawing as Drawing }).join("\n"),
+      mermaid: () => mermaidGraph(progress, titles) ?? "",
       json: () => JSON.stringify({
         line: progressLine(progress, titles, width), checklist: progressChecklist(progress, titles), percent: plan === undefined ? null : progressPercent(plan.step), waitingOn: progressWaitingOn(progress), record: progress,
         ...decisions === undefined ? {} : { opens: openRows(progressChecklistRows(progress, titles, { decisions })) },
@@ -408,7 +421,13 @@ async function watch(args: readonly string[], io: Io, signal: AbortSignal, input
     return 2;
   }
   try {
-    return await watchPanel(text(options, "--project") ?? process.cwd(), input, output, signal);
+    const view = text(options, "--view") ?? "checklist";
+    const drawing = text(options, "--drawing") ?? "metro";
+    if (view !== "checklist" && view !== "graph" || !(drawings as readonly string[]).includes(drawing)) {
+      io.err(`${command} takes --view checklist or graph, and --drawing metro, flow or compact.\nRun ${command} --help for what each shows.\n`);
+      return 2;
+    }
+    return await watchPanel(text(options, "--project") ?? process.cwd(), input, output, signal, process.env, { view, drawing: drawing as Drawing });
   } catch (error) {
     return failure(io, error);
   }

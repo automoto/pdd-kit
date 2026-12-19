@@ -1,23 +1,27 @@
 const esc = "\x1b";
 export const interruptKey = "\x03";
 
-export type WatchAction = "up" | "down" | "open" | "page-up" | "page-down" | "close" | "interrupt" | "other";
+export type WatchAction = "up" | "down" | "open" | "page-up" | "page-down" | "switch-view" | "next-plan" | "close" | "interrupt" | "other";
 
 /** The action of one complete key from the terminal, leaving ordinary text to the panel. */
 export function watchAction(key: string): WatchAction {
-  // Watch recognizes only the arrow, Enter and page sequences, q or Esc to close and Ctrl-C to interrupt
-  //@ ensures \result === "up" <==> (key === esc + "[A" || key === esc + "OA")
-  //@ ensures \result === "down" <==> (key === esc + "[B" || key === esc + "OB")
-  //@ ensures \result === "open" <==> (key === "\r" || key === "\n" || key === esc + "OM")
-  //@ ensures \result === "page-up" <==> key === esc + "[5~"
-  //@ ensures \result === "page-down" <==> key === esc + "[6~"
-  //@ ensures \result === "close" <==> (key === esc || key === "q")
-  //@ ensures \result === "interrupt" <==> key === interruptKey
+  // Watch recognizes only the arrow, Enter and page sequences, g to switch view, Tab for the next plan, q or Esc to close and Ctrl-C to interrupt
+  //@ ensures \result === "up" <==> (key === "[A" || key === "OA")
+  //@ ensures \result === "down" <==> (key === "[B" || key === "OB")
+  //@ ensures \result === "open" <==> (key === "\r" || key === "\n" || key === "OM")
+  //@ ensures \result === "page-up" <==> key === "[5~"
+  //@ ensures \result === "page-down" <==> key === "[6~"
+  //@ ensures \result === "switch-view" <==> key === "g"
+  //@ ensures \result === "next-plan" <==> key === "\t"
+  //@ ensures \result === "close" <==> (key === "" || key === "q")
+  //@ ensures \result === "interrupt" <==> key === ""
   if (key === "\x1b[A" || key === "\x1bOA") return "up";
   if (key === "\x1b[B" || key === "\x1bOB") return "down";
   if (key === "\r" || key === "\n" || key === "\x1bOM") return "open";
   if (key === "\x1b[5~") return "page-up";
   if (key === "\x1b[6~") return "page-down";
+  if (key === "g") return "switch-view";
+  if (key === "\t") return "next-plan";
   if (key === esc || key === "q") return "close";
   if (key === interruptKey) return "interrupt";
   return "other";
@@ -62,18 +66,4 @@ export function currentSelection(hasExpected: boolean, expected: string, actual:
   // Opening a numbered row with an expected target requires the current target to match it
   //@ ensures \result <==> (!hasExpected || expected === actual)
   return !hasExpected || expected === actual;
-}
-
-// lsc doesn't carry esc and interruptKey into imports of watchAction's contract, so its spots live here.
-
-// pdd_spot: Alt-q is a single token, not a request to close.
-//@ ensures \result === "other"
-export function spotAltQ(): WatchAction {
-  return watchAction("\x1bq");
-}
-
-// pdd_spot: Ctrl-C interrupts rather than going back from a preview.
-//@ ensures \result === "interrupt"
-export function spotInterrupt(): WatchAction {
-  return watchAction("\x03");
 }

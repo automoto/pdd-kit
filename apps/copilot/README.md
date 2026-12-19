@@ -9,6 +9,7 @@ The `pdd-kit` plugin gives GitHub Copilot CLI skills and tools for formal verifi
 - **`ast_grep`** searches local code by structure. For example, Copilot can find calls to `insert` across line breaks without matching comments. The local `pdd-kit` server provides this tool through the Model Context Protocol (MCP).
 - **`pldb`** is a remote MCP server that lets Copilot look up published proof techniques in research papers.
 - **The [verification checklist](#see-the-checklist)** shows your progress. Use `/pdd-kit:pdd-status` or, with experimental features on, `/pdd-status`.
+- **`/pdd-kit:pdd-graph`** shows the same run as a map of its steps and each move back. Add `flow` for a flow chart, or `mermaid` for Mermaid.
 
 To make installed proof tools available in Copilot's shell, run `eval "$(pdd-kit tool env)"` in Bash or Zsh before starting Copilot.
 
@@ -23,6 +24,7 @@ To make installed proof tools available in Copilot's shell, run `eval "$(pdd-kit
 | `pdd-ship` | Adds the proof to your build and CI. |
 | `pdd-setup` | Installs a proof backend. |
 | `pdd-status` | Shows the checklist of where verification stands, only when you run it. |
+| `pdd-graph` | Shows the run as a graph of its steps, only when you run it. |
 | `verus`, `lemmascript-typescript`, `pulse-c`, `pulse-csharp`, `tla` | The rules of each proof backend: Rust, TypeScript, C, C#, and protocols and state machines. |
 | `lean4`, `lean-proof`, `lean-mwe` | Help with native Lean projects and the Lean proofs that LemmaScript generates. |
 | `fstar-coder`, `fstarverifier`, `krmlextraction`, `pal-proving`, `proofdebugging`, `smtprofiling`, `specreview` | Help with Pulse proofs for C and C#. |

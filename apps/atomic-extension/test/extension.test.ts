@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, delimiter, join } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -147,20 +147,67 @@ describe("PDD Kit for Atomic", () => {
     const opened = loadExtension().commands.get("pdd-status").handler("", { cwd: project, hasUI: true, ui });
     await ready;
     assert.equal(options.overlay, true);
-    const lines: string[] = panel.render(80);
-    const plain = lines.map(line => line.replace(/<\/?(?:b|success|accent|muted|error)>/g, ""));
+    const lines: string[] = panel.render(160);
+    const plain = lines.map(line => line.replace(/<\/?(?:b|success|warning|muted|error)>/g, ""));
     assert.match(plain[0]!, /^╭─ PDD Kit · refunds · 19% ─+╮$/);
     assert.match(plain[1]!, /^│ Now:  Writing and checking the contracts +│$/);
     assert.match(plain[2]!, /^│ Next: Reviewers check them +│$/);
     assert.ok(plain.some(line => /^│ ▸ ● Contracts written and checked +now +│$/.test(line)), `the pointer starts on the step under way: ${plain.join("\n")}`);
     assert.ok(plain.some(line => /^│ {3}○ You approve the plan +to do +│$/.test(line)), plain.join("\n"));
-    assert.match(plain.at(-1)!, /^╰─ ↑↓ choose · Enter open · Esc close ─+╯$/);
+    assert.match(plain.at(-1)!, /^╰─ ↑↓ choose · Enter open · g graph · Esc close ─+╯$/);
     const footnote = plain.findLastIndex(line => /^│ +│$/.test(line)) + 1;
     assert.equal(plain.slice(footnote, -1).map(line => line.replace(/^│ | *│$/g, "")).join(" "), "Recorded by pdd-kit on this machine. CI's trust gate decides what's proven.", "the panel ends with the same footnote as pdd-kit tool progress show");
     assert.ok(lines.slice(footnote, -1).every(line => line.includes("<muted>")), "in the muted colour");
-    assert.ok(lines.some(line => line.includes("<accent>●</accent> <b>Contracts written and checked</b>") && line.includes("<accent>now</accent>")), "the step under way leads in the accent colour and bold");
+    assert.ok(lines.some(line => line.includes("<warning>●</warning> <b>Contracts written and checked</b>") && line.includes("<warning>now</warning>")), "the step under way leads in the warning colour, the theme's orange, and bold");
     assert.ok(lines.some(line => line.includes("<muted>○</muted> <muted>You approve the plan</muted>")), "a step still to do recedes in the muted colour, never the fainter dim");
     assert.ok(lines.every(line => !line.includes("<dim>")));
+    assert.equal(panel.handleInput("\x1b"), true);
+    await opened;
+    await result;
+  });
+
+  test("/pdd-graph opens the same panel on the graph, g switches it to the checklist with the same step chosen, and Esc closes it", async t => {
+    setVariables(t, { TERM: "xterm-256color", LC_ALL: "C.UTF-8" });
+    const project = join(scratch, "progress-project-graph");
+    await mkdir(join(project, ".pdd-kit", "state"), { recursive: true });
+    await writeFile(join(project, ".pdd-kit", "state", "progress.json"), JSON.stringify({ version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step: "plan.spec", tries: { review: 0, attack: 0 }, backends: [], history: [{ step: "plan.spec", at: "2026-12-11T10:00:00.000Z" }] }] }));
+    let rendered: () => void = () => {};
+    const ready = new Promise<void>(done => void (rendered = done));
+    let options: any;
+    let panel: any;
+    let result: Promise<unknown> | undefined;
+    const terminal = { rows: 40 };
+    const ui = {
+      custom: (factory: any, given: any) => {
+        options = given;
+        result = new Promise(done => {
+          panel = factory({ requestRender: () => rendered(), terminal }, { fg: (_color: string, text: string) => text, bold: (text: string) => text }, {}, done);
+        });
+        return result;
+      },
+    };
+    const opened = loadExtension().commands.get("pdd-graph").handler("", { cwd: project, hasUI: true, ui });
+    await ready;
+    assert.equal(options.overlay, true);
+    const chosen = (lines: string[]) => lines.filter(line => line.includes("▸")).map(line => line.replace(/^│ | *│$/g, "").replace(/ +/g, " "));
+    const graph: string[] = panel.render(100);
+    assert.match(graph.at(-1)!, /^╰─ ↑↓ choose · Enter open · g checklist · Esc close ─+╯$/);
+    assert.ok(graph.some(line => line.includes("intent") && line.includes("contracts") && line.includes("reviewers")), `the graph names each station: ${graph.join("\n")}`);
+    assert.deepEqual(chosen(graph), ["▸ ● Contracts written and checked now"]);
+    terminal.rows = 12;
+    const compact: string[] = panel.render(100);
+    assert.ok(compact.length <= 12 && !compact.some(line => line.includes("Recorded by")), `a short terminal gets the compact line: ${compact.join("\n")}`);
+    assert.deepEqual(chosen(compact), ["▸ ● Contracts written and checked now"]);
+    terminal.rows = 40;
+    assert.deepEqual(panel.render(100), graph, "the map comes back when the terminal grows");
+    assert.equal(panel.handleInput("g"), true);
+    const checklist: string[] = panel.render(100);
+    assert.match(checklist.at(-1)!, /^╰─ ↑↓ choose · Enter open · g graph · Esc close ─+╯$/);
+    assert.deepEqual(chosen(checklist), ["▸ ● Contracts written and checked now"]);
+    assert.equal(panel.handleInput("\x1b[103u"), true, "g in the Kitty keyboard protocol's form switches the view too");
+    assert.match(panel.render(100).at(-1)!, /g checklist/);
+    assert.equal(panel.handleInput("\x1b[107u"), true, "k in the Kitty protocol's form moves up");
+    assert.equal(panel.handleInput("\x1b[106u"), true, "j in the Kitty protocol's form moves down");
     assert.equal(panel.handleInput("\x1b"), true);
     await opened;
     await result;
@@ -187,7 +234,49 @@ describe("PDD Kit for Atomic", () => {
     await ready;
     assert.ok(panel.render(80).some((line: string) => line.includes("<b><warning>Clarifying your intent</warning></b>")));
     assert.equal(panel.handleInput("x"), false, "only Esc and q close it");
-    assert.equal(panel.handleInput("q"), true);
+    assert.equal(panel.handleInput("\x1b[113u"), true, "q in the Kitty protocol's form closes it too");
+    await opened;
+    await result;
+  });
+
+  test("in a step's preview, 1 in the Kitty keyboard protocol's form opens the first file, and o in that form opens it in the editor", { skip: needsNativeAddon, timeout: 120_000 }, async t => {
+    const project = join(scratch, "progress-project-kitty-files");
+    const at = "2026-12-11T10:00:00.000Z";
+    await mkdir(join(project, ".pdd-kit", "state"), { recursive: true });
+    await mkdir(join(project, "plans", "refunds"), { recursive: true });
+    await mkdir(join(project, "src"), { recursive: true });
+    await writeFile(join(project, "plans", "refunds", "refund_amount.md"), "Status: draft\n\n# Summary\n\n[Source](../../src/refunds.ts)\n");
+    await writeFile(join(project, "src", "refunds.ts"), "export const refund = 1;\n");
+    await writeFile(join(project, ".pdd-kit", "state", "progress.json"), JSON.stringify({ version: 1, setup: [], active: { kind: "plan", slug: "refunds/refund_amount" }, plans: [{ slug: "refunds/refund_amount", step: "plan.spec", tries: { review: 0, attack: 0 }, backends: [], history: [{ step: "plan.intent", at }, { step: "plan.spec", at }] }] }));
+    // A stand-in for VS Code's code command, which writes the arguments it was started with.
+    const bin = join(scratch, "kitty-editor-bin");
+    const launched = join(scratch, "kitty-editor-args.txt");
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, "code"), `#!/bin/sh\nprintf '%s\\n' "$@" > '${launched}'\n`);
+    await chmod(join(bin, "code"), 0o755);
+    await writeFile(join(bin, "code.cmd"), `@echo %* > "${launched}"\r\n`);
+    let rendered: () => void = () => {};
+    const ready = new Promise<void>(done => void (rendered = done));
+    let panel: any;
+    let result: Promise<unknown> | undefined;
+    const ui = { custom: (factory: any) => (result = new Promise(done => { panel = factory({ requestRender: () => rendered(), terminal: { rows: 40 } }, { fg: (_color: string, text: string) => text, bold: (text: string) => text }, {}, done); })) };
+    // The panel finds the editor when it opens, so only the opening needs the stand-in on PATH.
+    const { opened } = await withVariables({ PATH: [bin, process.env.PATH ?? ""].join(delimiter) }, async () => ({ opened: loadExtension().commands.get("pdd-status").handler("", { cwd: project, hasUI: true, ui }) }));
+    await ready;
+    assert.equal(panel.handleInput("\r"), true);
+    await eventually(() => panel.render(90).some((line: string) => line.includes("1. src/refunds.ts")) || undefined, { signal: t.signal });
+    assert.equal(panel.handleInput("\x1b[49u"), true, "1 in the Kitty protocol's form opens the first file");
+    const file: string[] = await eventually(() => {
+      const lines: string[] = panel.render(90);
+      return lines.some(line => line.includes("1  export const refund = 1;")) ? lines : undefined;
+    }, { signal: t.signal });
+    assert.match(file[0]!, /src\/refunds\.ts/);
+    assert.match(file.at(-1)!, /o open in editor/);
+    assert.equal(panel.handleInput("\x1b[111u"), true, "o in the Kitty protocol's form opens the file in the editor");
+    await eventually(async () => (await readFile(launched, "utf8").catch(() => "")).includes(`${join(project, "src", "refunds.ts")}:1`) || undefined, { signal: t.signal });
+    assert.equal(panel.handleInput("\x1b"), true);
+    assert.equal(panel.handleInput("\x1b"), true);
+    assert.equal(panel.handleInput("\x1b"), true);
     await opened;
     await result;
   });

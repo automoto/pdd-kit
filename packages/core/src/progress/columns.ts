@@ -67,6 +67,10 @@ export function fitColumns(text: string, width: number, ellipsis = "…"): strin
   return `${fitted}${styled ? "\x1b[0m" : ""}${ellipsis}`;
 }
 
+/**
+ * `text`, which holds no escape sequences, broken into pieces of at most `room` columns each, at grapheme boundaries,
+ * so nothing is cut or dropped. A grapheme wider than `room` gets a piece of its own.
+ */
 export function splitColumns(text: string, room: number, measure = graphemeColumns): string[] {
   const pieces: string[] = [];
   let piece = "";
