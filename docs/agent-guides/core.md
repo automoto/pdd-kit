@@ -14,7 +14,7 @@ This guide is for contributors who change [`packages/core`](../../packages/core/
 | [`bin/`](../../packages/core/bin/) | `pdd-kit.mjs` and its wrappers `pdd-kit` (sh, Git Bash), `pdd-kit.ps1`, `pdd-kit.cmd`. The root `bin/pdd-kit.mjs` forwards here. |
 | [`src/cli.ts`](../../packages/core/src/cli.ts) | The command line, `help` and `--version` |
 | [`src/session.ts`](../../packages/core/src/session.ts) | `sessionEnvironment` and `pldbServer` |
-| [`src/backends/`](../../packages/core/src/backends/) | The five proof backends (`verus`, `lemmascript`, `pulse-c`, `pulse-csharp`, `tla`), routing, pinned installs, and `pdd-kit tool` (`tool-cli.ts`). See [Proof backends](backends.md). |
+| [`src/backends/`](../../packages/core/src/backends/) | The six proof backends (`verus`, `lemmascript`, `pulse-c`, `pulse-csharp`, `gobra`, `tla`), routing, pinned installs, and `pdd-kit tool` (`tool-cli.ts`). See [Proof backends](backends.md). |
 | [`src/plans/`](../../packages/core/src/plans/) | `pdd-kit tool plan check`: the plan's shape, Glossary, and scenarios against the unit's tests |
 | [`src/progress/`](../../packages/core/src/progress/) | `pdd-kit tool progress`: the progress record, the evidence each step needs, receipts of gate runs, and the status line and checklist that integrations draw. See [The progress record](#the-progress-record). |
 | [`src/workflows/lib/`](../../packages/core/src/workflows/lib/) | Mutation testing, differential probes, verdicts and the spec-quality gate |
@@ -114,7 +114,7 @@ A pin is the exact version of a proof tool that PDD Kit installs. Archive and pa
 
 | Area | Pin file | Exports |
 | --- | --- | --- |
-| Verifier archives for all five backends | `src/backends/verifier-pins.ts` | `verifierRelease`, `verifierPins` |
+| Verifier archives for the backends | `src/backends/verifier-pins.ts` | `verifierRelease`, `verifierPins` |
 | Verus, its Rust toolchain, rustup and the Z3 Verus bundles | `src/backends/verus/release.ts` | `verusRelease`, `verusRustPin`, `verusRustSrcPin`, `verusRustToolsPin`, `rustupPin`, `verusZ3` |
 | Lean toolchains and Elan | `src/backends/lean-kit/pins.ts` | `nativeLeanPin` for new Lean projects, `leanToolchainPin` for LemmaScript, `elanPin` for the installer |
 | LemmaScript | `src/backends/lemmascript/pins.ts` | `lscPin`, `lscLock` (the SHA-256 of `lsc-lock.json`) |
@@ -122,9 +122,10 @@ A pin is the exact version of a proof tool that PDD Kit installs. Archive and pa
 | pal-csharp, the F\* it builds and its Z3s, its .NET SDK and opam, and the .NET it runs on | `src/backends/pulse-csharp/setup.ts` | `palcsPin`, `palcsFStar`, `palcsFStarBuild`, `palcsSdkPin`, `opamPin`, `palcsPackages`, `dotnetRuntimePin` |
 | F\* nightly and Pulse library for the C# verifier archives | `src/backends/pulse-csharp/nightly.ts` | `palcsNightly`, `palcsPulseCommit` |
 | F\*, Z3 and KaRaMeL | `src/backends/pulse-c/toolchain.ts` | `fstarPin`, `fstarChecksums`, `fstarWindows`, `fstarReleases`, `fstarDarwinLibraries`, `fstarLicenseInputs`, `karamelPin` |
-| TLA+ tools, Apalache and the Java runtime | `src/backends/tla/pins.ts` | `tlaToolsPin`, `apalachePin`, `javaRuntimePin` |
+| TLA+ tools, Apalache and the Java runtime | `src/backends/tla/pins.ts`, `src/backends/java-kit/pins.ts` | `tlaToolsPin`, `apalachePin`, `javaRuntimePin` |
+| Gobra, its Z3 solver, ANTLR, and sbt | `src/backends/gobra-kit/pin-data.ts`, `src/backends/gobra-kit/pins.ts` | `gobraPin`, `gobraZ3Pin`, `gobraJavaPin` |
 
-The five backends use `src/backends/verifier-archives.ts` to select the release files at their pins. It builds the `artifacts` table (`PinnedTool` in `src/backends/install.ts`) for each relocatable tool. Each row is keyed by platform and architecture, such as `linux-x64` or `darwin-arm64`, and gives the file, its SHA-256 and its unpack folder. A row can list several parts, which all unpack into the one folder. The table's `base` URL names the host once.
+The backends use `src/backends/verifier-archives.ts` to select the release files at their pins. It builds the `artifacts` table (`PinnedTool` in `src/backends/install.ts`) for each relocatable tool. Each row is keyed by platform and architecture, such as `linux-x64` or `darwin-arm64`, and gives the file, its SHA-256 and its unpack folder. A row can list several parts, which all unpack into the one folder. The table's `base` URL names the host once.
 
 PDD Kit unpacks the archive in a new folder beside the tool's folder, never through a link, then moves it into place. On a platform with no row, the install stops before it runs anything and names the platforms the tool has. A Linux row can name the oldest glibc its programs need; on an older Linux, the install stops before it downloads anything.
 
@@ -151,7 +152,7 @@ To move a proof tool to a new release, follow these steps:
    ```
 
    Replace `URL` with the pin's new download URL. For the Verus Rust pins, run `node packages/core/scripts/rust-pins.ts`. It checks every Rust pin against the checksums that the Rust release publishes.
-1. Read the tool's source at the new pin, and check what the backend relies on: `node bin/pdd-kit.mjs tool BACKEND source`. Replace `BACKEND` with `verus`, `lemmascript`, `pulse-c`, `pulse-csharp` or `tla`.
+1. Read the tool's source at the new pin, and check what the backend relies on: `node bin/pdd-kit.mjs tool BACKEND source`. Replace `BACKEND` with `verus`, `lemmascript`, `pulse-c`, `pulse-csharp`, `gobra` or `tla`.
 1. Run `npm test`. The core's tests run offline, so also run one of the backend's checks on a small example. The check installs the new pin when it is missing, then runs it. For TLA+, run `node bin/pdd-kit.mjs tool tla tlc Spec.tla` on a small spec.
 1. For LemmaScript, also write the lockfile again. The archive build installs `lsc` with `npm ci` from `src/backends/lemmascript/lsc-lock.json`, so every package that `lemmascript` depends on is pinned too:
 

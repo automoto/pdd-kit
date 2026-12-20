@@ -13,9 +13,10 @@ PDD Kit proves code in place when a backend's proof tool accepts it. A protocol 
 | TypeScript | **LemmaScript** | In place. LemmaScript translates the TypeScript and its `//@` contracts to Lean. |
 | C | **Pulse for C** | In place with PAL, the C annotations of Pulse. When PAL refuses a construct, PDD Kit writes that part again in Pulse and extracts it back to C. |
 | C# | **Pulse for C#** | In place with `palcs`, the C# compiler for Pulse. |
+| Go | **Gobra** | In place with `//@` and `/*@ ... @*/` comment annotations, checked by Viper (Silicon + Z3) with `--overflow`. |
 | A protocol between several actors, in any language | **TLA+** | A model that the TLC model checker explores, tied to your code by tests. |
 | A state machine that no in-place backend takes | **TLA+** | A model, as for a protocol. |
-| Anything else, such as Python or Go | None | The unit stays a trusted boundary. Its tests check it, and your agent's final report marks it trusted, not proven. |
+| Anything else, such as Python | None | The unit stays a trusted boundary. Its tests check it, and your agent's final report marks it trusted, not proven. |
 
 **Native Lean:** For a new project or migration from scratch, your agent defaults to Lean unless you specify a target language or the destination already has one. Run `pdd-kit tool lean install` to install the pinned native toolchain for a new project. The command checks release checksums, reuses Elan on your PATH if present, and leaves existing project pins alone. Put the printed toolchain name in the new project's `lean-toolchain` file. Run `lake --wfail build` on the targets that include your proofs. Installation doesn't check any proof. LemmaScript uses its own compatible Lean pin for TypeScript.
 
@@ -56,7 +57,7 @@ To fix the backend for a language or for part of your project, create `.pdd-kit/
 - **`languages`:** Maps a language to a backend ID. If that backend refuses a unit, the unit falls back as usual.
 - **`units`:** Maps a unit name, a file, or a folder to a backend ID. Paths start at the project root, and the longest matching folder wins. This choice is explicit: if the backend refuses the unit, the plan stops and tells you why, instead of falling back.
 
-Both keys are optional. The backend IDs are `verus`, `lemmascript`, `pulse-c`, `pulse-csharp`, and `tla`, in lowercase. To choose a backend for one plan only, tell your agent which backend to use.
+Both keys are optional. The backend IDs are `verus`, `lemmascript`, `pulse-c`, `pulse-csharp`, `gobra`, and `tla`, in lowercase. To choose a backend for one plan only, tell your agent which backend to use.
 
 ### Each backend's commands
 
@@ -78,6 +79,7 @@ Every backend has `mutate`, `differential`, and `spec-quality` (see [Spec qualit
 | **Pulse for C** | `toolchain` | Finds the pinned F* installation in the tools folder or on `PATH`. Then it checks that F\*, and the KaRaMeL and Z3 in that F\* install, match their pinned SHA-256 checksums. |
 | **Pulse for C#** | `report` | Runs `palcs` and F\* on C# files, and reports the diagnostics, the verification status, and escapes. |
 | **Pulse for C#** | `il` | Checks the compiled C# for `PalLang` calls left in production code, and for `.csproj` files that define `PAL` in a Release or Debug build. |
+| **Gobra** | `report` | Runs Gobra with `--overflow`, `--noassumeInjectivityOnInhale`, and `--checkConsistency`, and reports diagnostics, `stats.json` member statuses, and soundness or assumption markers. |
 | **TLA+** | `tlc SPEC_FILE` | Runs the TLC model checker, and gives one outcome: `PASS`, `COUNTEREXAMPLE` with its trace, `UNCHECKED`, or `ERROR`. `UNCHECKED` means that TLC did not check every state, for example after a timeout or a depth bound. |
 | **TLA+** | `cfg` | Writes a checked TLC configuration from a JSON description of the model. |
 | **TLA+** | `apalache` | Runs the pinned Apalache symbolic model checker with your arguments. |
@@ -98,6 +100,7 @@ PDD Kit adds these files:
 | **LemmaScript** | None | `*.test.ts` | Lean files and a Lake configuration beside `package.json`, `.github/pdd-kit/trust-gate.mjs` |
 | **Pulse for C** | `<library>/pal_specs.h` | Your C tests | A copy of `pal.h`, any Pulse rewrite in `<Module>/`, `.github/pdd-kit/trust-gate.mjs` |
 | **Pulse for C#** | `<project>/PalSpecs.cs` | Your C# test project | `.github/pdd-kit/trust-gate.mjs` |
+| **Gobra** | `<module>/gobra_specs.gobra` | `*_spots_test.go` called by `*_test.go` | `.github/pdd-kit/trust-gate.mjs` |
 | **TLA+** | None | `<owner>/<Module>.model/` | The model, its spec, TLC configurations, and `crosscheck/` |
 
 A spec module holds the specs of outside types and shared lemmas. It builds only for the proof tool, never for your release.
@@ -137,7 +140,7 @@ To run the gate, and to add it to CI, use these commands:
 | `pdd-kit tool BACKEND trust-gate --check` | Writes nothing. It exits `1` unless the committed file is current and serves the backend. |
 | `pdd-kit tool BACKEND knowledge` | Prints the CI steps for the backend: install its pinned tools, then run the gate. |
 
-Replace `BACKEND` with `verus`, `lemmascript`, `pulse-c`, or `pulse-csharp`. Each backend's `trust --help` lists its arguments.
+Replace `BACKEND` with `verus`, `lemmascript`, `pulse-c`, `pulse-csharp`, or `gobra`. Each backend's `trust --help` lists its arguments.
 
 ### Add the gate to CI
 
@@ -203,6 +206,7 @@ To run each gate on your machine, use these commands:
 | **LemmaScript** | `pdd-kit tool lemmascript trust FILE.ts...` |
 | **Pulse for C** | `pdd-kit tool pulse-c trust --run PAL_OUT FILE.c...` |
 | **Pulse for C#** | `pdd-kit tool pulse-csharp trust --out PALCS_OUT --palcs PALCS_DIR FILE.cs...` |
+| **Gobra** | `pdd-kit tool gobra trust FILE.go...` |
 
 `PAL_OUT` and `PALCS_OUT` are the folders where PAL and `palcs` wrote their output. `PALCS_DIR` is the `pal-csharp` checkout. Each command's `--help` lists the other options. Other lines name a refused construct, such as an admit, and why it fails. For the full list, see [What each backend's gate refuses](#what-each-backends-gate-refuses).
 
@@ -258,6 +262,13 @@ To run each gate on your machine, use these commands:
 - These items need a `// TRUSTED:` comment each: `[PulseBody]`, `[IncludePulse]`, `[IncludePulseFile]`, `[PulseType]`, `[SpecBinding]`, `[SpecType]`, `[SpecOp]`, `[SpecCtor]`, `[SpecCase]`, `[RegionOp]`, `[NonNull]`, and `Pal.InlinePulse`.
 - `palcs` and a Release build must compile the same code. `pdd-kit tool pulse-csharp il` also fails a production build that still calls `PalLang`, or that defines `PAL`.
 - PDD Kit builds its own .NET projects only with the .NET SDK it pins. Those projects are `palcs`, the gate's program that reads `palcs`'s compilation, and the `il` tool's stock build. `pdd-setup` installs that SDK under PDD Kit's tools folder (`~/.pdd-kit/tools/dotnet-sdk/<version>`, or `PDD_KIT_TOOLS_HOME`), and these steps take it from there before `PATH`. Without it, they stop and say how to install it.
+
+**Gobra:**
+
+- `##(...)` in-file CLI directives, `outline(...)`, `backend[...]`, `float32`/`float64`, `import "C"`, `import "unsafe"`, `assume`, and `inhale` always fail, whatever comment they carry.
+- Each `//@ trusted` item, bodyless Go declaration, and domain `axiom` needs its own `// TRUSTED: <why>` comment directly above it, with no stray `// TRUSTED:` comments elsewhere.
+- Gobra runs with `--overflow`, `--noassumeInjectivityOnInhale`, and `--checkConsistency`. Every declared function and positive `// pdd_spot` must appear in `stats.json` with `verified: true` and `success: true` on every bodyful Viper member.
+- Stock `go list -json` and `go build` must compile the same verified `.go` files with no `CgoFiles`, and each sibling refuted SPOT (`*_refute_*.go` with `//go:build pdd_refute_<name>`) must fail Gobra verification.
 - The gate evaluates your project with the SDK your project's own `global.json` selects, the one your build uses. The trust account names that SDK.
 - `pdd-setup` unpacks Microsoft's archive of the .NET SDK for your machine only when the archive has the SHA-256 PDD Kit pins for it.
 - During pal-csharp's F\* build, each downloaded Z3 file must match its pinned SHA-256; no other Z3 file downloads. `palcs` builds only when the installed Z3 matches its pinned SHA-256. On any mismatch, `pdd-setup` stops and names both checksums.

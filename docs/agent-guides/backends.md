@@ -23,9 +23,9 @@ The following table maps each part of the backends to its code:
 | [`resolve.ts`](../../packages/core/src/backends/resolve.ts), [`which-backend.ts`](../../packages/core/src/backends/which-backend.ts) | Backend routing, `supports()` calls, refusals, and `pdd-kit tool backend`, which reads `.pdd-kit/backends.json`. |
 | [`types.ts`](../../packages/core/src/backends/types.ts), [`layout.ts`](../../packages/core/src/backends/layout.ts) | The `ProofBackend` interface, and the in-place and model file layouts. |
 | [`install.ts`](../../packages/core/src/backends/install.ts), [`source.ts`](../../packages/core/src/backends/source.ts) | Checksummed installs, one folder for each tool and version, and checkouts of a tool's source at its pin. |
-| [`trust-kit/`](../../packages/core/src/backends/trust-kit/) | The one committed trust gate, `trust-gate.mjs`: the runner that LemmaScript, Pulse for C, and Pulse for C# share, and the Verus account from `verus/trust-gate-body.mjs`. |
-| [`lean-kit/`](../../packages/core/src/backends/lean-kit/), [`fstar-kit/`](../../packages/core/src/backends/fstar-kit/) | Shared code: the Lean toolchain, build, and axiom audit that LemmaScript uses, and the F\* and Pulse code. A `-kit` folder exports no backend. |
-| `<id>/index.ts` | Each backend's `ProofBackend`: `verus`, `lemmascript`, `pulse-c`, `pulse-csharp`, and `tla`. |
+| [`trust-kit/`](../../packages/core/src/backends/trust-kit/) | The one committed trust gate, `trust-gate.mjs`: the runner that Gobra, LemmaScript, Pulse for C, and Pulse for C# share, and the Verus account from `verus/trust-gate-body.mjs`. |
+| [`lean-kit/`](../../packages/core/src/backends/lean-kit/), [`fstar-kit/`](../../packages/core/src/backends/fstar-kit/), [`java-kit/`](../../packages/core/src/backends/java-kit/), [`gobra-kit/`](../../packages/core/src/backends/gobra-kit/) | Shared code: the Lean toolchain, build, and axiom audit that LemmaScript uses; F\* and Pulse; the shared Temurin JRE 21; and Gobra's pins. A `-kit` folder exports no backend. |
+| `<id>/index.ts` | Each backend's `ProofBackend`: `verus`, `lemmascript`, `pulse-c`, `pulse-csharp`, `gobra`, and `tla`. |
 | [`spec-quality-tools.ts`](../../packages/core/src/backends/spec-quality-tools.ts), [`../workflows/lib/`](../../packages/core/src/workflows/lib/) | `mutate`, `differential`, and `spec-quality`. |
 
 ## Routing
@@ -41,7 +41,7 @@ The following table maps each part of the backends to its code:
 
 With none of these, the unit stays a trusted boundary with tests (`backend: null`). `tla` runs no tool in `supports()`: it takes each `protocol` or `state-machine` unit, because TLC checks a model, not the code.
 
-For an in-place backend, `supports()` then runs the backend's pinned tool on the files that exist. Verus runs with `--no-verify`, PAL without `--palow-permissive`, and `palcs` and `lsc` as they are. A tool error becomes a refusal with reasons. `supports()` never checks a file that a plan has not created yet. It never consults a list of constructs.
+For an in-place backend, `supports()` then runs the backend's pinned tool on the files that exist. Verus runs with `--no-verify`, Gobra runs with `--noVerify --overflow --noassumeInjectivityOnInhale`, PAL without `--palow-permissive`, and `palcs` and `lsc` as they are. A tool error becomes a refusal with reasons. `supports()` never checks a file that a plan has not created yet. It never consults a list of constructs.
 
 After a refusal, `resolveBackend` does this:
 
@@ -73,7 +73,8 @@ Each backend is tried at most one time, so resolution always ends. The tests are
   - **LemmaScript:** `lemmascript/pins.ts`, and `lean-kit/pins.ts` for the Lean toolchain and elan.
   - **Pulse for C:** `pulse-c/pal.ts` and `pulse-c/toolchain.ts`.
   - **Pulse for C#:** `pulse-csharp/setup.ts`.
-  - **TLA+:** `tla/pins.ts`.
+  - **Gobra:** `gobra-kit/pin-data.ts`, `gobra-kit/pins.ts`, and `java-kit/pins.ts`.
+  - **TLA+:** `tla/pins.ts`, and `java-kit/pins.ts`.
 - `pdd-kit tool BACKEND install` uses `verifier-archives.ts` to select the exact files, alias and Linux glibc floor pinned in `verifier-pins.ts`. `pinnedToolHome()` in `install.ts` downloads them with the system `curl` from the pinned public `githubnext/pdd-kit` release, checks each SHA-256 and unpacks all parts beside `PDD_KIT_TOOLS_HOME/<tool>/<version>/` (default `~/.pdd-kit/tools`). Only a completed install moves into place.
 - Installs of one tool at one version take turns:
   - The install that runs holds an exclusive lock on the file `<tools>/.pdd-kit/<tool>/<version>.lock`. The system keeps that lock, through PDD Kit's native module. The file is never removed or moved.

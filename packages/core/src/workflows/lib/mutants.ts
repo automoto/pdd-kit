@@ -16,7 +16,7 @@ import type { MutationKind } from "./verdicts.ts";
  * and each also has a spec written into the code's own file: LemmaScript's `//@` lines in TypeScript, pal-csharp's spec
  * attributes in C#, PAL's annotation macros in C, and Verus's spec in Rust.
  */
-export type MutantLanguage = "c-like" | "typescript" | "javascript" | "csharp" | "c" | "rust" | "lean" | "tla" | "python" | "fstar";
+export type MutantLanguage = "c-like" | "typescript" | "javascript" | "csharp" | "c" | "rust" | "go" | "lean" | "tla" | "python" | "fstar";
 
 export interface Mutant {
     /** Stable within one file's text: `<operator>@<line>:<column>`, with a suffix when one site has several edits. */
@@ -36,7 +36,7 @@ export interface Mutant {
 }
 
 const extensions: Record<string, MutantLanguage> = {
-    rs: "rust", c: "c", h: "c", cc: "c-like", cpp: "c-like", cs: "csharp", ts: "typescript", tsx: "c-like", js: "javascript", mjs: "javascript", cjs: "javascript", go: "c-like", java: "c-like", dfy: "c-like",
+    rs: "rust", c: "c", h: "c", cc: "c-like", cpp: "c-like", cs: "csharp", ts: "typescript", tsx: "c-like", js: "javascript", mjs: "javascript", cjs: "javascript", go: "go", gobra: "go", java: "c-like", dfy: "c-like",
     lean: "lean", tla: "tla", py: "python", fst: "fstar", fsti: "fstar",
 };
 
@@ -78,11 +78,99 @@ function masks(text: string, language: MutantLanguage): { code: boolean[]; spec:
         else markPal(tokens, markTokens);
         return { code, spec, proof };
     }
+    if (language === "go") return maskGoMutants(text);
     const mask = new Array<boolean>(text.length).fill(true);
     const spans = maskSpans(text.split(""), language);
     for (let k = 0; k < spans.hiddenStarts.length; k++) for (let at = spans.hiddenStarts[k]!; at < spans.hiddenEnds[k]!; at++) mask[at] = false;
     for (let k = 0; k < spans.specStarts.length; k++) mark(spans.specStarts[k]!, spans.specEnds[k]!);
     return { code: mask, spec, proof };
+}
+
+/**
+ * Go code and Gobra spec masks: hides plain `//` and `/* ... *\/` comments, `"..."` interpreted strings, `'...'` rune
+ * literals, and `` `...` `` multi-line raw strings (no backslash escapes), while exposing `//@` line annotations and
+ * `/*@ ... @*\/` block annotations as mutable spec spans (`spec[at] = true`, `code[at] = true`).
+ */
+function maskGoMutants(text: string): { code: boolean[]; spec: boolean[] } {
+    const code = new Array<boolean>(text.length).fill(true);
+    const spec = new Array<boolean>(text.length).fill(false);
+    const hide = (from: number, to: number) => {
+        for (let at = from; at < to && at < text.length; at++) code[at] = false;
+    };
+    const markSpecBody = (from: number, to: number) => {
+        let j = from;
+        while (j < to) {
+            const c = text[j]!;
+            const n = text[j + 1];
+            if (c === "/" && n === "/") {
+                const start = j;
+                while (j < to && text[j] !== "\n") j++;
+                hide(start, j);
+                continue;
+            }
+            if (c === '"' || c === "'") {
+                const q = c;
+                const start = j;
+                j++;
+                while (j < to && text[j] !== q && text[j] !== "\n") j += text[j] === "\\" && j + 1 < to ? 2 : 1;
+                if (j < to && text[j] === q) j++;
+                hide(start, j);
+                continue;
+            }
+            spec[j] = true;
+            j++;
+        }
+    };
+
+    let i = 0;
+    while (i < text.length) {
+        const ch = text[i]!;
+        const next = text[i + 1];
+        if (ch === "/" && next === "/") {
+            const start = i;
+            while (i < text.length && text[i] !== "\n") i++;
+            if (text.slice(start, start + 3) === "//@") {
+                hide(start, start + 3);
+                markSpecBody(start + 3, i);
+            } else {
+                hide(start, i);
+            }
+            continue;
+        }
+        if (ch === "/" && next === "*") {
+            const start = i;
+            i += 2;
+            while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) i++;
+            if (i < text.length) i += 2;
+            if (i - start >= 6 && text.slice(start, start + 3) === "/*@" && text.slice(i - 3, i) === "@*/") {
+                hide(start, start + 3);
+                markSpecBody(start + 3, i - 3);
+                hide(i - 3, i);
+            } else {
+                hide(start, i);
+            }
+            continue;
+        }
+        if (ch === "`") {
+            const start = i;
+            i++;
+            while (i < text.length && text[i] !== "`") i++;
+            if (i < text.length) i++;
+            hide(start, i);
+            continue;
+        }
+        if (ch === '"' || ch === "'") {
+            const q = ch;
+            const start = i;
+            i++;
+            while (i < text.length && text[i] !== q && text[i] !== "\n") i += text[i] === "\\" && i + 1 < text.length ? 2 : 1;
+            if (i < text.length && text[i] === q) i++;
+            hide(start, i);
+            continue;
+        }
+        i++;
+    }
+    return { code, spec };
 }
 
 /**
@@ -761,10 +849,11 @@ function operators(language: MutantLanguage): Operator[] {
         case "csharp":
         case "c":
         case "rust":
+        case "go":
         case "fstar": {
-            // Single quotes and backticks delimit strings in TypeScript and JavaScript; elsewhere a single quote is a char's,
-            // a primed name's or a digit separator.
-            const numbers = addsNumbers(language === "typescript" || language === "javascript" ? "\"'`" : "\"");
+            // Single quotes and backticks delimit strings in TypeScript and JavaScript; backticks delimit raw strings
+            // in Go; elsewhere a single quote is a char's, a primed name's or a digit separator.
+            const numbers = addsNumbers(language === "typescript" || language === "javascript" ? "\"'`" : language === "go" ? "\"`" : "\"");
             return [
                 swap("relational", /(?<![<>=!&|+\-*/%^])(===|!==|<=|>=|==|!=|<|>)(?![<>=])/g, { "===": ["!=="], "!==": ["==="], "<=": ["<"], ">=": [">"], "<": ["<="], ">": [">="], "==": ["!="], "!=": ["=="] }, spacedAngle),
                 swap("arithmetic", /(?<![+\-*/%=<>!&|^])([+\-*%])(?![+\-*/%=>&|])/g, { "+": ["-"], "-": ["+"], "*": ["+"], "%": ["*"] }, numbers),
