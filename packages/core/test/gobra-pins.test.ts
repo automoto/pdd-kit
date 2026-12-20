@@ -54,8 +54,8 @@ test("gobraJarInstalled and gobraZ3Installed check the staged files", async t =>
   }
 });
 
-test("ensureGobra stops offline on gobra-z3 first (strictest glibc floor) without downloading", async t => {
+test("ensureGobra stops offline on temurin-jre first (refusing unsupported platforms before tool-specific pins) without downloading", async t => {
   const home = temporary("gobra-offline-");
   setVariables(t, { PDD_KIT_TOOLS_HOME: home, ATOMIC_OFFLINE: "1" });
-  await assert.rejects(ensureGobra(t.signal), { name: "ToolInstallStop", tool: gobraZ3Pin.tool });
+  await assert.rejects(ensureGobra(t.signal), { name: "ToolInstallStop", tool: javaRuntimePin.tool });
 });

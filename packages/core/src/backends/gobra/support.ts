@@ -1,7 +1,7 @@
-import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
-import { printedPath } from "../../workflows/lib/printed-path.ts";
+import { printedPath, printedTail } from "../../workflows/lib/printed-path.ts";
+import { containedFolder } from "../contained-writes.ts";
 import { filesOnDisk } from "../planned.ts";
 import { posixSh } from "../sh.ts";
 import type { Support, Unit } from "../types.ts";
@@ -35,18 +35,28 @@ export async function gobraSupports(unit: Unit, signal: AbortSignal, cwd = proce
   }
 
   const soundnessReasons: string[] = [];
-  for (const given of existing) {
-    const full = resolve(cwd, given);
-    let text: string;
-    try {
-      text = await readFile(full, "utf8");
-    } catch (error) {
-      soundnessReasons.push(`${printedPath(given)} could not be read: ${error instanceof Error ? error.message : String(error)}`);
-      continue;
+  const folder = await containedFolder(cwd);
+  try {
+    for (const given of existing) {
+      const full = resolve(cwd, given);
+      let text: string;
+      try {
+        const read = await folder.read(full);
+        if (read === undefined) {
+          soundnessReasons.push(`${printedPath(given)} could not be read: file not found`);
+          continue;
+        }
+        text = read.text;
+      } catch (error) {
+        soundnessReasons.push(`${printedPath(given)} could not be read: ${error instanceof Error ? error.message : String(error)}`);
+        continue;
+      }
+      for (const problem of gobraSoundnessProblems(printedPath(given), text)) {
+        soundnessReasons.push(problem.message);
+      }
     }
-    for (const problem of gobraSoundnessProblems(printedPath(given), text)) {
-      soundnessReasons.push(problem.message);
-    }
+  } finally {
+    folder.close();
   }
   if (soundnessReasons.length) {
     return { ok: false, reasons: soundnessReasons };
@@ -58,7 +68,8 @@ export async function gobraSupports(unit: Unit, signal: AbortSignal, cwd = proce
     signal,
   );
   if (run.error !== undefined || run.exitCode === null) {
-    throw new Error(`Could not run Gobra: ${run.error ?? (run.output.trim() || "process exited without a status code")}`);
+    const detail = run.error ?? (run.output.trim() || "process exited without a status code");
+    throw new Error(`Could not run Gobra: ${printedTail(detail)}`);
   }
   if (run.exitCode === 0) {
     return {

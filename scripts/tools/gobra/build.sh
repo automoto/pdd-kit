@@ -144,9 +144,18 @@ build_gobra() {
     -Dsbt.boot.directory="$work/sbt-boot"
     -Dcoursier.cache="$work/coursier"
   )
-  # Resolve sbt/Coursier dependencies into isolated scratch caches, then assemble gobra.jar offline.
-  (cd "$src" && COURSIER_CACHE="$work/coursier" "$sbt_home/bin/sbt" "${sbt_opts[@]}" -batch update)
-  (cd "$src" && COURSIER_CACHE="$work/coursier" offline "$sbt_home/bin/sbt" "${sbt_opts[@]}" -batch assembly)
+  # Resolve sbt/Coursier dependencies and compiler bridges across every loaded subproject into isolated scratch caches,
+  # then remove the helper file and assemble gobra.jar offline.
+  cat > "$src/.pdd-prefetch.sbt" <<'EOF'
+lazy val pddPrefetchAll = taskKey[Unit]("Fetch dependencies and Scala compiler bridges for every loaded project")
+pddPrefetchAll := {
+  val _ = update.all(ScopeFilter(inAnyProject)).value
+  val __ = (Compile / scalaCompilerBridgeBinaryJar).all(ScopeFilter(inAnyProject)).value
+}
+EOF
+  (cd "$src" && COURSIER_CACHE="$work/coursier" "$sbt_home/bin/sbt" "${sbt_opts[@]}" -batch pddPrefetchAll)
+  rm -f "$src/.pdd-prefetch.sbt"
+  (cd "$src" && COURSIER_CACHE="$work/coursier" offline "$sbt_home/bin/sbt" "${sbt_opts[@]}" -batch "set every offline := true" assembly)
 
   jar="$src/target/scala-2.13/gobra.jar"
   [ -f "$jar" ] || { echo "sbt assembly did not produce $jar" >&2; exit 1; }
@@ -170,7 +179,7 @@ offline() {
         unshare -rn "$@"
       elif sudo -n unshare -n -S "$(id -u)" -G "$(id -g)" true 2>/dev/null; then
         echo "staging with no network: sudo unshare -n as $(id -un)"
-        sudo -n unshare -n -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups --no-new-privs -- env "PATH=$PATH" "HOME=$HOME" "PLATFORM=$PLATFORM" "OUT=$OUT" "$@"
+        sudo -n unshare -n -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups --no-new-privs -- env "PATH=$PATH" "HOME=$HOME" "PLATFORM=$PLATFORM" "OUT=$OUT" "JAVA_HOME=${JAVA_HOME:-}" "COURSIER_CACHE=${COURSIER_CACHE:-}" "$@"
       elif [ -n "${CI:-}" ]; then
         echo "neither unshare -rn nor sudo unshare -n works here, and CI stages with no network" >&2
         exit 1

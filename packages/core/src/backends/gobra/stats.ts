@@ -1,3 +1,5 @@
+import { printedTail } from "../../workflows/lib/printed-path.ts";
+
 /** One Viper member entry inside Gobra's `stats.json`. */
 export interface GobraViperMemberStat {
   name: string;
@@ -32,10 +34,10 @@ export function gobraErrorLines(output: string): string[] {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     if (line.includes("Error at:") || line.includes("ERROR viper.gobra.") || line.includes("Exception:") || line.includes("LogicException")) {
-      errors.push(line.trim());
+      errors.push(printedTail(line.trim()));
       const next = lines[i + 1]?.trim();
       if (line.includes("Error at:") && next && !next.startsWith("0") && !next.startsWith("1") && !next.startsWith("2")) {
-        errors.push(next);
+        errors.push(printedTail(next));
       }
     }
   }

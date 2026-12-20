@@ -155,6 +155,7 @@ const accounts: readonly { file: string; symbol: string }[] = [
   { file: "packages/core/src/backends/pulse-c/trust.ts", symbol: "palTrust" },
   { file: "packages/core/src/backends/pulse-csharp/trust.ts", symbol: "palcsTrust" },
   { file: "packages/core/src/backends/lemmascript/trust.ts", symbol: "lemmascriptTrust" },
+  { file: "packages/core/src/backends/gobra/trust.ts", symbol: "gobraTrust" },
   // mutate's refuted-SPOT check, which checks each refuted SPOT as the LemmaScript account does: one ledger per check.
   { file: "packages/core/src/backends/lemmascript/trust.ts", symbol: "refuteSpots" },
   // Verus's account without a trust list: one ledger per account, each target Verus runs a source.
@@ -238,6 +239,8 @@ const obligationSources: readonly { file: string; symbol: string }[] = [
   { file: "packages/core/src/backends/pulse-csharp/trust.ts", symbol: "palcsObligations" },
   { file: "packages/core/src/backends/lemmascript/trust.ts", symbol: "lemmascriptObligations" },
   { file: "packages/core/src/backends/lemmascript/trust.ts", symbol: "refutedObligations" },
+  { file: "packages/core/src/backends/gobra/trust.ts", symbol: "gobraObligations" },
+  { file: "packages/core/src/backends/gobra/trust.ts", symbol: "gobraRefuteObligations" },
   // Verus: each library and binary target the account runs Verus on, which must be verified.
   { file: "packages/core/src/backends/verus/account.ts", symbol: "targetObligation" },
   // Verus: each proof-oriented test (/// pdd_spot) the sources mark, which a test target's verified run must hold.

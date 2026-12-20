@@ -3634,8 +3634,8 @@ test("writing the trust gate for the backends in any order serves exactly those 
       }
     }
   }
-  assert.equal(writes, 32, "each backend written into the folder of each set that doesn't serve it, the empty one included");
-  assert.equal(sets.length - 1, 15, "every non-empty set of the four backends");
+  assert.equal(writes, gateBackends.length * 2 ** (gateBackends.length - 1), "each backend written into the folder of each set that doesn't serve it, the empty one included");
+  assert.equal(sets.length - 1, 2 ** gateBackends.length - 1, "every non-empty set of the gate backends");
   for (const served of sets.slice(1)) {
     const folder = folders.get(served.join())!;
     const gate = files.get(served.join())!["trust-gate.mjs"]!;

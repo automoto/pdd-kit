@@ -37,12 +37,12 @@ export const gobraTool = () => checkerTool(gobraPin, gobraJarInstalled);
 export const gobraZ3Tool = () => checkerTool(gobraZ3Pin, gobraZ3Installed);
 
 /**
- * Ensures the pinned `gobra-z3` (strictest glibc floor first, so older Linux refuses before downloading JRE/JAR),
- * Temurin JRE 21 (never bypassed by ambient system Java), and `gobra.jar` are installed and returns their paths and env.
+ * Ensures the pinned Temurin JRE 21 (refusing unsupported/musl platforms before touching tool-specific pins and never
+ * bypassed by ambient system Java), `gobra-z3`, and `gobra.jar` are installed and returns their paths and env.
  */
 export async function ensureGobra(signal: AbortSignal) {
-  const z3Dir = await pinnedToolHome(gobraZ3Tool(), signal);
   const jreHome = resolve(await pinnedToolHome(jreTool, signal));
+  const z3Dir = await pinnedToolHome(gobraZ3Tool(), signal);
   const jarDir = await pinnedToolHome(gobraTool(), signal);
   const pathKey = pathName(process.env, process.platform) ?? "PATH";
   const env: NodeJS.ProcessEnv = {

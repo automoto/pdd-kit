@@ -1061,6 +1061,89 @@ function execProgramSync(program, args, options = {}) {
 return { launchArgs, notOnPath, childEnv, searchPathOnly, resolveProgram, commandProgram, programAt, thisNode, programEnvironment, invocation, spawnProgram, spawnProgramSync, execProgram, execProgramSync };
 })();
 
+// workflows/lib/printed-path.ts
+const module_workflows_lib_printed_path = (() => {
+/**
+ * How an account prints a path a project chose, and text a tool wrote. It imports nothing, since the committed trust
+ * gates carry it.
+ */
+/**
+ * A path as an account prints it: as it is, unless it holds a control character a terminal acts on (C0, DEL or C1) or
+ * starts with `"`. Then it is quoted as JSON writes a string, with DEL and each C1 control written as `\u00XX` too, so a
+ * name can't drive the terminal, and no two paths print alike.
+ */
+function printedPath(path) {
+    if (!/^"|[\u0000-\u001f\u007f-\u009f]/.test(path))
+        return path;
+    return JSON.stringify(path).replace(/[\u007f-\u009f]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+/**
+ * Text a tool wrote, in a log or its output, as a refusal or an account prints it: each C0 or C1 control as `\u{…}`,
+ * since a terminal acts on it (ESC and U+009B start a sequence, a newline starts a line the tool never wrote). DEL is
+ * left as it is: it starts no sequence, and JSON.stringify, which names a character a reader refuses, leaves it so too.
+ */
+const printedText = (text) => text.replace(/[\u0000-\u001f\u0080-\u009f]/g, char => `\\u{${char.charCodeAt(0).toString(16)}}`);
+/**
+ * The tail of what a tool wrote, as a refusal, an account or a message prints it: its line breaks (a line feed, or a
+ * carriage return right before one, as Windows ends a line) and tabs as they are, so a compiler's lines stay lines, and
+ * every other C0 or C1 control as `\u{…}`, as printedText writes it, since a terminal acts on it (ESC and U+009B start a
+ * sequence, any other carriage return writes over a line). DEL is left as it is, as printedText leaves it.
+ */
+const printedTail = (text) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u0080-\u009f]|\r(?!\n)/g, char => `\\u{${char.charCodeAt(0).toString(16)}}`);
+return { printedPath, printedText, printedTail };
+})();
+
+// readers/go-list.ts
+const module_readers_go_list = (() => {
+const { printedText } = module_workflows_lib_printed_path;
+const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const isOptionalString = (value) => value === undefined || typeof value === "string";
+const isOptionalStringArray = (value) => value === undefined || (Array.isArray(value) && value.every(item => typeof item === "string"));
+/**
+ * Reads `go list -json .` output whole: parses the package object and verifies the fields the Gobra trust gate
+ * inspects, returning any malformed output in `unread` so the caller refuses rather than trusting partial data.
+ */
+function readGoList(text) {
+    let value;
+    try {
+        value = JSON.parse(text);
+    }
+    catch (error) {
+        return {
+            records: [],
+            unread: [`go list -json output isn't JSON: ${printedText(error instanceof Error ? error.message : String(error))}`],
+        };
+    }
+    if (!isRecord(value)) {
+        return { records: [], unread: ["go list -json output isn't a JSON object"] };
+    }
+    if (!isOptionalString(value.ImportPath)
+        || !isOptionalString(value.Dir)
+        || !isOptionalStringArray(value.GoFiles)
+        || !isOptionalStringArray(value.TestGoFiles)
+        || !isOptionalStringArray(value.CgoFiles)
+        || !isOptionalStringArray(value.Imports)
+        || !isOptionalStringArray(value.TestImports)
+        || (value.Error !== undefined && (!isRecord(value.Error) || !isOptionalString(value.Error.Err)))) {
+        return { records: [], unread: ["go list -json object has unexpected field types"] };
+    }
+    return {
+        records: [{
+                ImportPath: value.ImportPath,
+                Dir: value.Dir,
+                GoFiles: value.GoFiles,
+                TestGoFiles: value.TestGoFiles,
+                CgoFiles: value.CgoFiles,
+                Imports: value.Imports,
+                TestImports: value.TestImports,
+                Error: value.Error,
+            }],
+        unread: [],
+    };
+}
+return { readGoList };
+})();
+
 // trust/ledger-record-rules.ts
 const module_trust_ledger_record_rules = (() => {
 /**
@@ -1252,38 +1335,6 @@ function justified(ledger) {
     return problemCount(ledger) === 0;
 }
 return { hasMatch, unmatchedCount, accountedFor, unaccountedCount, problemCount, justified };
-})();
-
-// workflows/lib/printed-path.ts
-const module_workflows_lib_printed_path = (() => {
-/**
- * How an account prints a path a project chose, and text a tool wrote. It imports nothing, since the committed trust
- * gates carry it.
- */
-/**
- * A path as an account prints it: as it is, unless it holds a control character a terminal acts on (C0, DEL or C1) or
- * starts with `"`. Then it is quoted as JSON writes a string, with DEL and each C1 control written as `\u00XX` too, so a
- * name can't drive the terminal, and no two paths print alike.
- */
-function printedPath(path) {
-    if (!/^"|[\u0000-\u001f\u007f-\u009f]/.test(path))
-        return path;
-    return JSON.stringify(path).replace(/[\u007f-\u009f]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
-}
-/**
- * Text a tool wrote, in a log or its output, as a refusal or an account prints it: each C0 or C1 control as `\u{…}`,
- * since a terminal acts on it (ESC and U+009B start a sequence, a newline starts a line the tool never wrote). DEL is
- * left as it is: it starts no sequence, and JSON.stringify, which names a character a reader refuses, leaves it so too.
- */
-const printedText = (text) => text.replace(/[\u0000-\u001f\u0080-\u009f]/g, char => `\\u{${char.charCodeAt(0).toString(16)}}`);
-/**
- * The tail of what a tool wrote, as a refusal, an account or a message prints it: its line breaks (a line feed, or a
- * carriage return right before one, as Windows ends a line) and tabs as they are, so a compiler's lines stay lines, and
- * every other C0 or C1 control as `\u{…}`, as printedText writes it, since a terminal acts on it (ESC and U+009B start a
- * sequence, any other carriage return writes over a line). DEL is left as it is, as printedText leaves it.
- */
-const printedTail = (text) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u0080-\u009f]|\r(?!\n)/g, char => `\\u{${char.charCodeAt(0).toString(16)}}`);
-return { printedPath, printedText, printedTail };
 })();
 
 // trust/ledger.ts
@@ -4854,6 +4905,7 @@ return { writtenText, maskSource, readSourceText, isTrusted, blockTop, trustedBe
 
 // backends/gobra/soundness.ts
 const module_backends_gobra_soundness = (() => {
+const { printedPath } = module_workflows_lib_printed_path;
 const { scanGoSource } = module_backends_trust_kit_go_lex;
 /**
  * Checks a Go or `.gobra` file for constructs that the pinned Gobra accepts unsoundly or can use to bypass verification:
@@ -4865,6 +4917,7 @@ const { scanGoSource } = module_backends_trust_kit_go_lex;
  * - `assume` and `inhale` statements in Gobra annotations (and in top-level `.gobra` code).
  */
 function gobraSoundnessProblems(file, rawText, scanned) {
+    const shown = printedPath(file);
     const normalized = rawText.replace(/\r\n?/g, "\n");
     const rawLines = normalized.split("\n");
     const problems = [];
@@ -4874,7 +4927,7 @@ function gobraSoundnessProblems(file, rawText, scanned) {
                 file,
                 line: index + 1,
                 kind: "directive",
-                message: `${file}:${index + 1}: contains raw Gobra in-file CLI directive ##(...), which can inject flags such as --noVerify and skip verification`,
+                message: `${shown}:${index + 1}: contains raw Gobra in-file CLI directive ##(...), which can inject flags such as --noVerify and skip verification`,
             });
         }
     }
@@ -4885,7 +4938,7 @@ function gobraSoundnessProblems(file, rawText, scanned) {
                 file,
                 line,
                 kind: "outline",
-                message: `${file}:${line}: uses Gobra outline(...), whose body bypasses --overflow checking in the pinned Gobra`,
+                message: `${shown}:${line}: uses Gobra outline(...), whose body bypasses --overflow checking in the pinned Gobra`,
             });
         }
         if (/\bbackend\s*\[/.test(lineText)) {
@@ -4893,7 +4946,7 @@ function gobraSoundnessProblems(file, rawText, scanned) {
                 file,
                 line,
                 kind: "backend-annotation",
-                message: `${file}:${line}: uses Gobra backend[...] annotation, which passes unchecked pragmas to Viper`,
+                message: `${shown}:${line}: uses Gobra backend[...] annotation, which passes unchecked pragmas to Viper`,
             });
         }
         if (/\bassume\b/.test(lineText)) {
@@ -4901,7 +4954,7 @@ function gobraSoundnessProblems(file, rawText, scanned) {
                 file,
                 line,
                 kind: "assume",
-                message: `${file}:${line}: uses Gobra assume, which introduces an unproven assumption`,
+                message: `${shown}:${line}: uses Gobra assume, which introduces an unproven assumption`,
             });
         }
         if (/\binhale\b/.test(lineText)) {
@@ -4909,7 +4962,7 @@ function gobraSoundnessProblems(file, rawText, scanned) {
                 file,
                 line,
                 kind: "inhale",
-                message: `${file}:${line}: uses Gobra inhale, which introduces unproven permissions or facts`,
+                message: `${shown}:${line}: uses Gobra inhale, which introduces unproven permissions or facts`,
             });
         }
         if (/\bfloat(?:32|64)\b/.test(lineText)) {
@@ -4917,7 +4970,7 @@ function gobraSoundnessProblems(file, rawText, scanned) {
                 file,
                 line,
                 kind: "float",
-                message: `${file}:${line}: uses float32/float64, which the pinned Gobra encodes as uninterpreted Int (so NaN == NaN proves true)`,
+                message: `${shown}:${line}: uses float32/float64, which the pinned Gobra encodes as uninterpreted Int (so NaN == NaN proves true)`,
             });
         }
     };
@@ -4942,7 +4995,7 @@ function gobraSoundnessProblems(file, rawText, scanned) {
                 file,
                 line: lineNo,
                 kind: "float",
-                message: `${file}:${lineNo}: uses float32/float64, which the pinned Gobra encodes as uninterpreted Int (so NaN == NaN proves true)`,
+                message: `${shown}:${lineNo}: uses float32/float64, which the pinned Gobra encodes as uninterpreted Int (so NaN == NaN proves true)`,
             });
         }
     }
@@ -4952,7 +5005,7 @@ function gobraSoundnessProblems(file, rawText, scanned) {
                 file,
                 line: imp.line,
                 kind: "cgo",
-                message: `${file}:${imp.line}: imports "C" (cgo), which Gobra does not verify`,
+                message: `${shown}:${imp.line}: imports "C" (cgo), which Gobra does not verify`,
             });
         }
         else if (imp.path === "unsafe") {
@@ -4960,7 +5013,7 @@ function gobraSoundnessProblems(file, rawText, scanned) {
                 file,
                 line: imp.line,
                 kind: "unsafe",
-                message: `${file}:${imp.line}: imports "unsafe", which breaks Gobra's memory model`,
+                message: `${shown}:${imp.line}: imports "unsafe", which breaks Gobra's memory model`,
             });
         }
     }
@@ -4971,6 +5024,7 @@ return { gobraSoundnessProblems };
 
 // backends/gobra/stats.ts
 const module_backends_gobra_stats = (() => {
+const { printedTail } = module_workflows_lib_printed_path;
 /** Extracts Gobra error lines from combined output for refusal reasons and summaries. */
 function gobraErrorLines(output) {
     const lines = output.replace(/\r\n?/g, "\n").split("\n");
@@ -4978,10 +5032,10 @@ function gobraErrorLines(output) {
     for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
         if (line.includes("Error at:") || line.includes("ERROR viper.gobra.") || line.includes("Exception:") || line.includes("LogicException")) {
-            errors.push(line.trim());
+            errors.push(printedTail(line.trim()));
             const next = lines[i + 1]?.trim();
             if (line.includes("Error at:") && next && !next.startsWith("0") && !next.startsWith("1") && !next.startsWith("2")) {
-                errors.push(next);
+                errors.push(printedTail(next));
             }
         }
     }
@@ -5123,8 +5177,10 @@ const module_backends_gobra_trust = (() => {
  * Imports only Node built-ins and trust-kit-safe modules so the committed `trust-gate.mjs` can bundle it.
  */
 const { commandProgram, notOnPath, resolveProgram, spawnProgram } = module_program_launch;
+const { readGoList } = module_readers_go_list;
 const { TrustLedger } = module_trust_ledger;
-const { shownPath } = module_workflows_lib_repository_paths;
+const { printedTail } = module_workflows_lib_printed_path;
+const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
 const { gobraJavaPin, gobraPin, gobraZ3Pin } = module_backends_gobra_kit_pin_data;
 const { scanGoSource } = module_backends_trust_kit_go_lex;
 const { matchTrusted, readSourceText } = module_backends_trust_kit_sites;
@@ -5414,13 +5470,76 @@ function gobraArgv(tools, files, moduleRoot, moduleName, statsDir) {
 }
 /** Returns a clean child environment without JVM or solver override variables. */
 function cleanGobraEnv() {
-    const env = { ...process.env };
+    const env = { ...process.env, LC_ALL: "C" };
     delete env.JAVA_TOOL_OPTIONS;
     delete env._JAVA_OPTIONS;
     delete env.JDK_JAVA_OPTIONS;
     delete env.Z3_EXE;
     delete env.BOOGIE_EXE;
     return env;
+}
+/**
+ * Enumerates Gobra's verification obligations into `ledger` for `stats` members and any declared Go functions
+ * missing from `stats`, marking readable files with no obligations via `nothingToCheck`.
+ */
+function gobraObligations(ledger, stats, readableFiles, funcsByFile, show) {
+    const lines = [];
+    const filesWithObligations = new Set();
+    const statsByKey = new Map();
+    const memberOwners = new Map();
+    const ownerCursor = new Map();
+    for (const member of stats) {
+        const key = statsMemberMatchKey(member);
+        const bucket = statsByKey.get(key) ?? [];
+        bucket.push(member);
+        statsByKey.set(key, bucket);
+        const matchingFiles = [];
+        for (const [file, funcs] of funcsByFile) {
+            if (funcs.some(fn => funcMatchKey(fn.pkg, fn.receiver, fn.name) === key))
+                matchingFiles.push(file);
+        }
+        let ownerFile = readableFiles[0];
+        if (matchingFiles.length > 0) {
+            const idx = ownerCursor.get(key) ?? 0;
+            ownerFile = matchingFiles[Math.min(idx, matchingFiles.length - 1)];
+            ownerCursor.set(key, idx + 1);
+        }
+        const ownerShown = show(ownerFile);
+        memberOwners.set(member, ownerShown);
+        filesWithObligations.add(ownerFile);
+        const err = ledger.obligation(ownerShown, "gobra-member", member.id, `${ownerShown} (${member.name})`);
+        if (err)
+            lines.push(err);
+    }
+    // Every declared top-level function/method in input files must be accounted for in stats.json with count parity.
+    const declaredCounts = new Map();
+    for (const [file, funcs] of funcsByFile) {
+        const shown = show(file);
+        for (const fn of funcs) {
+            const key = funcMatchKey(fn.pkg, fn.receiver, fn.name);
+            const seenIndex = declaredCounts.get(key) ?? 0;
+            declaredCounts.set(key, seenIndex + 1);
+            const matches = statsByKey.get(key) ?? [];
+            if (seenIndex < matches.length)
+                continue;
+            filesWithObligations.add(file);
+            const err = ledger.obligation(shown, "declared-func", `${shown}:${fn.line}:${fn.name}`, `${shown}:${fn.line}`);
+            if (err)
+                lines.push(err);
+        }
+    }
+    for (const file of readableFiles) {
+        if (filesWithObligations.has(file))
+            continue;
+        const err = ledger.nothingToCheck(show(file));
+        if (err)
+            lines.push(err);
+    }
+    return { lines, statsByKey, memberOwners };
+}
+/** Enumerates a refuted SPOT obligation into `ledger`. */
+function gobraRefuteObligations(ledger, refuteShown) {
+    return ledger.obligation(refuteShown, "refuted-spot", refuteShown, refuteShown);
 }
 /** Runs `gobra`'s full trust gate over `options.files` and returns the formatted ledger account and verdict. */
 async function gobraTrust(options) {
@@ -5431,6 +5550,7 @@ async function gobraTrust(options) {
     const ledger = new TrustLedger();
     const lines = [];
     const fail = (line) => { lines.push(ledger.refusal(line)); };
+    const readableFiles = [];
     const sources = new Map();
     const funcsByFile = new Map();
     const spotsByFile = new Map();
@@ -5445,17 +5565,20 @@ async function gobraTrust(options) {
             lines.push(ledger.incomplete(`PROBLEM    ${shown} can't be read`));
             continue;
         }
-        const source = readSourceText(file, text, "go");
+        const real = realPathAsStored(file);
+        if (!sources.has(real))
+            readableFiles.push(real);
+        const source = readSourceText(real, text, "go");
         const scanned = scanGoSource(text);
-        sources.set(file, source);
+        sources.set(real, source);
         // 1. Unconditional soundness refusals (no // TRUSTED: can excuse these).
         for (const problem of gobraSoundnessProblems(shown, text, scanned)) {
             fail(`UNSOUND    ${problem.message}`);
         }
         // 2. Scan top-level functions and positive SPOTs.
         const funcs = scanGoTopLevelFuncs(source.code);
-        funcsByFile.set(file, funcs);
-        spotsByFile.set(file, scanPositiveSpots(source, funcs));
+        funcsByFile.set(real, funcs);
+        spotsByFile.set(real, scanPositiveSpots(source, funcs));
         // 3. Scan Gobra annotations (and top-level code in `.gobra` files) for `trusted` modifiers and every `axiom`.
         const trustedDeclLines = new Set();
         const scanTrustLine = (part, lineNo, blockStartLine) => {
@@ -5490,7 +5613,7 @@ async function gobraTrust(options) {
                 scanTrustLine(bodyLines[offset], comment.line + offset, blockAnchor);
             }
         }
-        if (/\.gobra$/i.test(file)) {
+        if (/\.gobra$/i.test(real)) {
             for (let idx = 0; idx < source.code.length; idx++) {
                 scanTrustLine(source.code[idx], idx + 1);
             }
@@ -5575,38 +5698,17 @@ async function gobraTrust(options) {
         }
     }
     // 6. Account for stats.json members, declared functions, and positive SPOTs by `(pkg, receiver, name)`.
-    const filesWithObligations = new Set();
-    const statsByKey = new Map();
-    if (stats !== undefined) {
+    if (stats !== undefined && readableFiles.length > 0) {
         const totalDeclared = [...funcsByFile.values()].reduce((acc, list) => acc + list.length, 0);
         if (stats.length === 0 && totalDeclared > 0) {
             fail("GOBRA      stats.json contains 0 members: Gobra verified nothing");
         }
+        const obligations = gobraObligations(ledger, stats, readableFiles, funcsByFile, show);
+        lines.push(...obligations.lines);
         let statsTrustedCount = 0;
         let statsAbstractFuncCount = 0;
-        const ownerCursor = new Map();
         for (const member of stats) {
-            const key = statsMemberMatchKey(member);
-            const bucket = statsByKey.get(key) ?? [];
-            bucket.push(member);
-            statsByKey.set(key, bucket);
-            // Map member to the input file declaring that `(pkg, receiver, name)`.
-            const matchingFiles = [];
-            for (const [file, funcs] of funcsByFile) {
-                if (funcs.some(fn => funcMatchKey(fn.pkg, fn.receiver, fn.name) === key))
-                    matchingFiles.push(file);
-            }
-            let ownerFile = files[0];
-            if (matchingFiles.length > 0) {
-                const idx = ownerCursor.get(key) ?? 0;
-                ownerFile = matchingFiles[Math.min(idx, matchingFiles.length - 1)];
-                ownerCursor.set(key, idx + 1);
-            }
-            const ownerShown = show(ownerFile);
-            filesWithObligations.add(ownerFile);
-            const err = ledger.obligation(ownerShown, "gobra-member", member.id, `${ownerShown} (${member.name})`);
-            if (err)
-                lines.push(err);
+            const ownerShown = obligations.memberOwners.get(member) ?? show(readableFiles[0]);
             if (member.trusted) {
                 statsTrustedCount++;
                 lines.push(`trusted    ${member.id}  (${member.nodeType})`);
@@ -5652,28 +5754,11 @@ async function gobraTrust(options) {
                 anchors: [],
             });
         }
-        // Verify every declared top-level function/method in input files is accounted for in stats.json with count parity.
-        const declaredCounts = new Map();
-        for (const [file, funcs] of funcsByFile) {
-            const shown = show(file);
-            for (const fn of funcs) {
-                const key = funcMatchKey(fn.pkg, fn.receiver, fn.name);
-                const seenIndex = declaredCounts.get(key) ?? 0;
-                declaredCounts.set(key, seenIndex + 1);
-                const matches = statsByKey.get(key) ?? [];
-                if (seenIndex < matches.length)
-                    continue;
-                filesWithObligations.add(file);
-                const err = ledger.obligation(shown, "declared-func", `${shown}:${fn.line}:${fn.name}`, `${shown}:${fn.line}`);
-                if (err)
-                    lines.push(err);
-            }
-        }
         // Verify every positive // pdd_spot function was verified cleanly and is not trusted/abstract.
         for (const [file, spots] of spotsByFile) {
             const shown = show(file);
             for (const spot of spots) {
-                const matches = statsByKey.get(funcMatchKey(spot.pkg, spot.receiver, spot.name)) ?? [];
+                const matches = obligations.statsByKey.get(funcMatchKey(spot.pkg, spot.receiver, spot.name)) ?? [];
                 const verifiedClean = matches.length > 0 && matches.every(m => !m.trusted && !m.abstract && m.viperMembers.length > 0 && m.viperMembers.every(vm => vm.success && (!vm.hasBody || vm.verified)));
                 if (!verifiedClean) {
                     fail(`SPOT       ${shown}:${spot.line}  pdd_spot ${spot.name} was not verified cleanly by Gobra`);
@@ -5683,13 +5768,6 @@ async function gobraTrust(options) {
                 }
             }
         }
-        for (const file of files) {
-            if (!sources.has(file) || filesWithObligations.has(file))
-                continue;
-            const err = ledger.nothingToCheck(show(file));
-            if (err)
-                lines.push(err);
-        }
     }
     // 7. Match // TRUSTED: comments against every trust site and reject strays.
     const trust = matchTrusted(sites, [...sources.values()], options.owned ?? (() => true), root);
@@ -5698,11 +5776,11 @@ async function gobraTrust(options) {
     }
     // 8. Check Go build parity (`go list -json`, `go build`, and `go test -c` for SPOT files) per package directory.
     const pkgFiles = new Map();
-    const gobraSpecFiles = files.filter(file => /\.gobra$/i.test(file));
-    for (const file of files) {
+    const gobraSpecFiles = readableFiles.filter(file => /\.gobra$/i.test(file));
+    for (const file of readableFiles) {
         if (!file.endsWith(".go") || isGoRefuteFile(file))
             continue;
-        const dir = dirname(file);
+        const dir = realPathAsStored(dirname(file));
         const list = pkgFiles.get(dir) ?? [];
         list.push(file);
         pkgFiles.set(dir, list);
@@ -5714,21 +5792,18 @@ async function gobraTrust(options) {
         }
         else {
             for (const [dir, dirFiles] of pkgFiles) {
-                const listed = await run([goBin, "list", "-json", "."], dir, cleanGobraEnv());
+                const listed = await run([goBin, "list", "-json", "."], dir, { ...cleanGobraEnv(), LC_ALL: "C" });
                 if (listed.code !== 0) {
-                    fail(`DRIFT      go list -json failed in ${show(dir)}: ${(listed.stderr || listed.stdout).trim().split("\n")[0] ?? `exit ${listed.code}`}`);
+                    const detail = printedTail((listed.stderr || listed.stdout).trim().slice(0, 400));
+                    fail(`DRIFT      go list -json failed in ${show(dir)}: ${detail || `exit ${listed.code}`}`);
                     continue;
                 }
-                let pkg;
-                try {
-                    pkg = JSON.parse(listed.stdout);
-                }
-                catch (error) {
-                    lines.push(ledger.unread(`UNREAD     go list -json in ${show(dir)}: ${error instanceof Error ? error.message : String(error)}`));
+                const listedPackages = ledger.records(readGoList(listed.stdout), `go list -json in ${show(dir)}`, lines);
+                const pkg = listedPackages[0];
+                if (!pkg)
                     continue;
-                }
                 if (pkg.Error?.Err) {
-                    fail(`DRIFT      go list reported an error in ${show(dir)}: ${pkg.Error.Err}`);
+                    fail(`DRIFT      go list reported an error in ${show(dir)}: ${printedTail(pkg.Error.Err)}`);
                     continue;
                 }
                 if ((pkg.CgoFiles ?? []).length > 0) {
@@ -5754,7 +5829,8 @@ async function gobraTrust(options) {
                 }
                 const built = await run([goBin, "build", "."], dir, cleanGobraEnv());
                 if (built.code !== 0) {
-                    fail(`DRIFT      go build failed in ${show(dir)}: ${(built.stderr || built.stdout).trim().split("\n")[0] ?? `exit ${built.code}`}`);
+                    const detail = printedTail((built.stderr || built.stdout).trim().slice(0, 400));
+                    fail(`DRIFT      go build failed in ${show(dir)}: ${detail || `exit ${built.code}`}`);
                     continue;
                 }
                 if (hasSpotFiles) {
@@ -5762,7 +5838,8 @@ async function gobraTrust(options) {
                     try {
                         const testBuild = await run([goBin, "test", "-c", "-o", join(binDir, "spots.test"), "."], dir, cleanGobraEnv());
                         if (testBuild.code !== 0) {
-                            fail(`DRIFT      go test -c failed in ${show(dir)} (SPOT files did not compile): ${(testBuild.stderr || testBuild.stdout).trim().split("\n")[0] ?? `exit ${testBuild.code}`}`);
+                            const detail = printedTail((testBuild.stderr || testBuild.stdout).trim().slice(0, 400));
+                            fail(`DRIFT      go test -c failed in ${show(dir)} (SPOT files did not compile): ${detail || `exit ${testBuild.code}`}`);
                             continue;
                         }
                     }
@@ -5798,7 +5875,7 @@ async function gobraTrust(options) {
                 }
                 const refuteFuncs = scanGoTopLevelFuncs(refuteScanned.code.split("\n"));
                 const refuteKeys = new Set(refuteFuncs.map(fn => funcMatchKey(fn.pkg, fn.receiver, fn.name)));
-                const obErr = ledger.obligation(refuteShown, "refuted-spot", refuteShown, refuteShown);
+                const obErr = gobraRefuteObligations(ledger, refuteShown);
                 if (obErr)
                     lines.push(obErr);
                 if (resolvedRefuteTools === undefined)
@@ -5816,7 +5893,7 @@ async function gobraTrust(options) {
                         fail(`REFUTE     ${refuteShown} verified cleanly, but a refuted SPOT must fail verification`);
                     }
                     else if (result.code === null) {
-                        lines.push(ledger.incomplete(`REFUTE     could not start Gobra on ${refuteShown}: ${result.stderr.trim()}`));
+                        lines.push(ledger.incomplete(`REFUTE     could not start Gobra on ${refuteShown}: ${printedTail(result.stderr.trim())}`));
                     }
                     else {
                         // Require stats.json to confirm Gobra reached Viper verification and failed on a member from refuteFile,
@@ -5857,7 +5934,7 @@ async function gobraTrust(options) {
     lines.push(...verdict.lines);
     return { text: lines.join("\n"), ok: verdict.justified };
 }
-return { resolvePinnedGobraTools, scanGoTopLevelFuncs, gobraTrust };
+return { resolvePinnedGobraTools, scanGoTopLevelFuncs, gobraObligations, gobraRefuteObligations, gobraTrust };
 })();
 
 // backends/lean-kit/audit-rules.ts

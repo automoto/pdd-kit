@@ -10,7 +10,7 @@ import { gobraSoundnessProblems } from "./soundness.ts";
 /** Environment variables that could affect a manual Gobra invocation outside pdd-kit's pinned runner. */
 export function gobraEnvironmentNotes(env: NodeJS.ProcessEnv): string[] {
   const notes: string[] = [];
-  for (const name of ["Z3_EXE", "BOOGIE_EXE", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS"]) {
+  for (const name of ["Z3_EXE", "BOOGIE_EXE", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS"] as const) {
     if (env[name]) notes.push(`${name} is set`);
   }
   return notes;

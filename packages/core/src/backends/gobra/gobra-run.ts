@@ -46,9 +46,7 @@ export async function runGobra(
   const resolved = files.map(file => resolve(options.cwd, file));
   const moduleRoot = resolved.length ? goModuleRoot(resolved[0]!, options.cwd) : resolve(options.cwd);
   const moduleName = goModuleName(moduleRoot);
-  const statsDir = options.collectStats ? await mkdtemp(join(tmpdir(), "pdd-kit-gobra-stats-")) : undefined;
-
-  const argv: string[] = [
+  const baseArgv: string[] = [
     java,
     "-Xss128m",
     "-Dfile.encoding=UTF-8",
@@ -61,13 +59,11 @@ export async function runGobra(
     "--overflow",
     "--noassumeInjectivityOnInhale",
   ];
-  if (moduleName) argv.push("--module", moduleName);
+  if (moduleName) baseArgv.push("--module", moduleName);
   const includes = new Set<string>([moduleRoot, ...(options.includeDirs ?? []).map(dir => resolve(options.cwd, dir))]);
-  for (const dir of includes) argv.push("--include", dir);
-  if (options.noVerify) argv.push("--noVerify");
-  if (options.checkConsistency) argv.push("--checkConsistency");
-  if (statsDir) argv.push("--gobraDirectory", statsDir);
-  argv.push("-i", ...resolved);
+  for (const dir of includes) baseArgv.push("--include", dir);
+  if (options.noVerify) baseArgv.push("--noVerify");
+  if (options.checkConsistency) baseArgv.push("--checkConsistency");
 
   const cleanEnv: NodeJS.ProcessEnv = { ...env };
   delete cleanEnv.JAVA_TOOL_OPTIONS;
@@ -76,22 +72,35 @@ export async function runGobra(
   delete cleanEnv.Z3_EXE;
   delete cleanEnv.BOOGIE_EXE;
 
+  if (!options.collectStats) {
+    const argv = [...baseArgv, "-i", ...resolved];
+    const run = await runProcess(argv, { cwd: moduleRoot, env: cleanEnv, signal });
+    return {
+      command: argv.map(shellQuote).join(" "),
+      exitCode: run.exit_code,
+      stdout: run.stdout,
+      stderr: run.stderr,
+      output: `${run.stdout}${run.stderr}`,
+      ...(run.error !== undefined ? { error: run.error } : {}),
+    };
+  }
+
+  const statsDir = await mkdtemp(join(tmpdir(), "pdd-kit-gobra-stats-"));
+  const argv = [...baseArgv, "--gobraDirectory", statsDir, "-i", ...resolved];
   try {
     const run = await runProcess(argv, { cwd: moduleRoot, env: cleanEnv, signal });
     const output = `${run.stdout}${run.stderr}`;
     let stats: GobraMemberStat[] | undefined;
     let statsError: string | undefined;
-    if (statsDir) {
-      const statsPath = join(statsDir, "stats.json");
-      if (existsSync(statsPath)) {
-        try {
-          stats = parseGobraStats(await readFile(statsPath, "utf8"));
-        } catch (error) {
-          statsError = error instanceof Error ? error.message : String(error);
-        }
-      } else {
-        statsError = "Gobra wrote no stats.json";
+    const statsPath = join(statsDir, "stats.json");
+    if (existsSync(statsPath)) {
+      try {
+        stats = parseGobraStats(await readFile(statsPath, "utf8"));
+      } catch (error) {
+        statsError = error instanceof Error ? error.message : String(error);
       }
+    } else {
+      statsError = "Gobra wrote no stats.json";
     }
     return {
       command: argv.map(shellQuote).join(" "),
@@ -104,7 +113,7 @@ export async function runGobra(
       statsError,
     };
   } finally {
-    if (statsDir) await rm(statsDir, { recursive: true, force: true });
+    await rm(statsDir, { recursive: true, force: true });
   }
 }
 
