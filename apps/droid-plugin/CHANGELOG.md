@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.0.14] - 2026-12-20
+
+### Fixed
+
+- When the MCP server cannot find Node.js, it now recommends a current LTS release instead of requiring Node.js 24.20.
+  ([#726](https://github.com/githubnext/pdd-kit/pull/726))
+
 ## [0.0.13] - 2026-12-19
 
 ### Added

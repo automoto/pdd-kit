@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.0.14] - 2026-12-20
+
+### Changed
+
+- Setup and CI instructions no longer ask for GitHub credentials to install the pinned proof tools.
+  ([#726](https://github.com/githubnext/pdd-kit/pull/726))
+
 ## [0.0.11] - 2026-12-18
 
 ### Fixed

@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+## [0.0.14] - 2026-12-20
+
+You can install PDD Kit and its verification tools without signing in to GitHub.
+
+- **Public downloads.** The installer checks each archive before unpacking it. Optional `GH_TOKEN` and `GITHUB_TOKEN` values apply only to release metadata requests. ([#726](https://github.com/githubnext/pdd-kit/pull/726))
+- **Node.js compatibility.** The CLI checks for built-in TypeScript support and module hooks instead of requiring Node.js 24.20. Node.js 24.14.1 now works. Your coding agent may have its own requirements. ([#726](https://github.com/githubnext/pdd-kit/pull/726))
+- **Safer updates.** The installer stops before downloading if another program owns the `pdd-kit` command. It keeps your previous installation if the new CLI fails to start. ([#726](https://github.com/githubnext/pdd-kit/pull/726))
+
+### Changed
+
+- GitHub release notes now start with what changed and link to the full comparison. Installation instructions stay in the README.
+  ([#726](https://github.com/githubnext/pdd-kit/pull/726))
+
+### Fixed
+
+- You can install PDD Kit from public GitHub releases without a GitHub account. If GitHub limits API requests, the installer can use `GH_TOKEN` or `GITHUB_TOKEN` for release metadata.
+  ([#726](https://github.com/githubnext/pdd-kit/pull/726))
+- If another program already owns the `pdd-kit` command, installation stops before downloading or replacing the app.
+  ([#726](https://github.com/githubnext/pdd-kit/pull/726))
+
 ## [0.0.13] - 2026-12-19
 
 PDD Kit 0.0.13 shows where a verification run went back to an earlier step. You can open the files behind a step directly from the progress panel.

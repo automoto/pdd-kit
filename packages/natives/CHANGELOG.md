@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.0.14] - 2026-12-20
+
+### Changed
+
+- The native packages now accept the same Node.js versions as the standalone command.
+  ([#726](https://github.com/githubnext/pdd-kit/pull/726))
+
 ## [0.0.8] - 2026-12-17
 
 ### Changed
