@@ -101,6 +101,7 @@ their own installers when your machine has none. Each tool stays under its own l
 | pal-csharp | [FStarLang/pal-csharp](https://github.com/FStarLang/pal-csharp) | Apache-2.0 |
 | TLA+ tools (TLC, SANY) | [tlaplus/tlaplus](https://github.com/tlaplus/tlaplus) | MIT |
 | Apalache | [apalache-mc/apalache](https://github.com/apalache-mc/apalache) | Apache-2.0 |
+| Gobra | [viperproject/gobra](https://github.com/viperproject/gobra) | MPL-2.0 (Public Domain and BSD-3-Clause exceptions listed in `LICENSE`) |
 | .NET SDK | [dotnet/sdk](https://github.com/dotnet/sdk) | MIT |
 | OCaml and opam | [ocaml/ocaml](https://github.com/ocaml/ocaml), [ocaml/opam](https://github.com/ocaml/opam) | LGPL-2.1 with the OCaml linking exception |
 
@@ -132,5 +133,7 @@ The archives also hold these components:
 | zstd 1.5.7 (macOS) | `fstar` | [facebook/zstd](https://github.com/facebook/zstd) | BSD-3-Clause OR GPL-2.0 |
 | LemmaScript's npm dependencies | `lemmascript` | [npmjs.com](https://www.npmjs.com) | Each package's own license, kept in its folder |
 | Mathlib, Velvet and the other Lake packages that LemmaScript uses | `lemmascript-lake` | [leanprover-community/mathlib4](https://github.com/leanprover-community/mathlib4) and the packages LemmaScript's `lake-manifest.json` names | Each package's own license, kept in its folder (mathlib: Apache-2.0) |
+| Gobra and Viper (Silver, Silicon, Carbon, ViperServer), plus Go stdlib stubs | `gobra` | [viperproject/gobra](https://github.com/viperproject/gobra) | MPL-2.0; Go Authors BSD-3-Clause for `stubs/sync` and `builtin/` |
+| Z3 4.16.0 for Gobra | `gobra-z3` | [Z3Prover/z3](https://github.com/Z3Prover/z3) | MIT |
 
 The `pal` archive is PAL's own package, as PAL's `make package` (`opt/package.sh`) builds it at the pinned commit, unchanged.

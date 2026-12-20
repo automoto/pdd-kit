@@ -21,9 +21,10 @@ const workflow = load(readFileSync(join(root, ".github", "workflows", "tools.yml
 const built = (plan: FamilyPlan) => (plan.every ? "every" : [...plan.jobs.keys()].sort());
 const changing = (path: string, repository = tree) => built(familyPlan(repository, [{ path, deleted: false }]));
 
-test("a pull request builds only the families whose scripts read what it changes: lsc.ts the lean family alone, which installs and smoke-tests lsc, and the TLA+ pins TLA+ alone", () => {
+test("a pull request builds only the families whose scripts read what it changes: lsc.ts the lean family alone, which installs and smoke-tests lsc, and the TLA+ pins TLA+ and Gobra (which uses TLA+'s JRE)", () => {
   assert.deepEqual(changing("packages/core/src/backends/lemmascript/lsc.ts"), ["lean"]);
-  assert.deepEqual(changing("packages/core/src/backends/tla/pins.ts"), ["tla"]);
+  assert.deepEqual(changing("packages/core/src/backends/tla/pins.ts"), ["gobra", "tla"]);
+  assert.deepEqual(changing("packages/core/src/backends/gobra-kit/pins.ts"), ["gobra", "tla"]);
   assert.deepEqual(changing("packages/core/src/backends/lean-kit/pins.ts"), ["lean"]);
   assert.deepEqual(changing("README.md"), [], "a change no family reads builds none");
   assert.deepEqual(changing("packages/core/src/backends/lemmascript/index.ts"), [], "the LemmaScript backend no family's script loads");
@@ -43,7 +44,7 @@ test("every family builds for a change to a file every family reads, or more tha
   }
   assert.match((familyPlan(tree, [{ path: "packages/core/src/backends/tla/old.ts", deleted: true }]) as { why: string }).why, /deletes packages\/core\/src\/backends\/tla\/old\.ts/);
   assert.equal(built(familyPlan(tree, [{ path: "scripts/tools/old-helper.txt", deleted: true }])), "every", "a file of scripts/tools' own, gone or not");
-  assert.deepEqual(built(familyPlan(tree, [{ path: "scripts/tools/tla/fixtures/old.txt", deleted: true }], tree)), ["tla"], "a file gone from a family's folder builds that family");
+  assert.deepEqual(built(familyPlan(tree, [{ path: "scripts/tools/tla/fixtures/old.txt", deleted: true }], tree)), ["gobra", "tla"], "a file gone from a family's folder builds that family and any family that uses its zips");
 });
 
 test("a deleted file builds the families whose scripts read it before the change, none when none did, and every family when the plan can't read the tree before it; a rename is a deletion and an addition", () => {
@@ -55,9 +56,9 @@ test("a deleted file builds the families whose scripts read it before the change
   const unread = before({ "packages/core/src/backends/tla/old.ts": "export const old = 1;\n" });
   assert.deepEqual(built(familyPlan(tree, [{ path: "packages/core/src/backends/tla/old.ts", deleted: true }], unread)), [], "no family read it");
   const read = before({ "packages/core/src/backends/tla/old.ts": "export const old = 1;\n" }, '\nnode "$repo/packages/core/src/backends/tla/old.ts"\n');
-  assert.deepEqual(built(familyPlan(tree, [{ path: "packages/core/src/backends/tla/old.ts", deleted: true }], read)), ["tla"], "tla's build read it");
+  assert.deepEqual(built(familyPlan(tree, [{ path: "packages/core/src/backends/tla/old.ts", deleted: true }], read)), ["gobra", "tla"], "tla's build read it");
   const renamed: Repository = { files: [...files, "packages/core/src/backends/tla/new.ts"], read: path => (path === "packages/core/src/backends/tla/new.ts" ? "export const old = 1;\n" : tree.read(path) + (path === "scripts/tools/lean/build.sh" ? '\nnode "$repo/packages/core/src/backends/tla/new.ts"\n' : "")) };
-  assert.deepEqual(built(familyPlan(renamed, [{ path: "packages/core/src/backends/tla/old.ts", deleted: true }, { path: "packages/core/src/backends/tla/new.ts", deleted: false }], read)), ["lean", "tla"], "the families that read the old name, and those that read the new one");
+  assert.deepEqual(built(familyPlan(renamed, [{ path: "packages/core/src/backends/tla/old.ts", deleted: true }, { path: "packages/core/src/backends/tla/new.ts", deleted: false }], read)), ["gobra", "lean", "tla"], "the families that read the old name, and those that read the new one");
   assert.equal(built(familyPlan(tree, [{ path: "packages/core/src/backends/tla/old.ts", deleted: true }])), "every", "with no tree before the change, every family");
   const shared = before({ "packages/core/src/backends/old-shared.ts": "export const old = 1;\n" }, '\nnode "$repo/packages/core/src/backends/old-shared.ts"\n');
   const sharedToo: Repository = { files: shared.files, read: path => shared.read(path) + (path === "scripts/tools/verus/smoke.sh" ? '\nnode "$repo/packages/core/src/backends/old-shared.ts"\n' : "") };
@@ -128,7 +129,7 @@ test("a module of scripts/tools/ that names a repository file by its path reads 
   const extra = "packages/core/src/backends/verus/support.ts";
   assert.deepEqual(changing(extra), [], "no family reads it on this tree");
   const reading: Repository = { files, read: path => tree.read(path) + (path === "scripts/tools/tla/smoke.mjs" ? `\nconst extra = join(root, "${extra}");\n` : "") };
-  assert.deepEqual(changing(extra, reading), ["tla"]);
+  assert.deepEqual(changing(extra, reading), ["gobra", "tla"]);
 });
 
 test("a change git lists no file of builds every family", () => {
@@ -196,6 +197,7 @@ const makes: Record<string, string[]> = {
   lean: ["lean", "lemmascript", "lemmascript-lake"],
   palcs: ["pal-csharp", "dotnet-runtime"],
   pal: ["pal"],
+  gobra: ["gobra", "gobra-z3"],
 };
 
 test("each family uses exactly the families whose zips its scripts read, and each tool in the inventory is one family's", () => {
