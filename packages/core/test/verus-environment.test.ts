@@ -256,10 +256,10 @@ test("scaffold sets the host's own crate up in place from what the installed car
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("the Verus installer selects each platform's authenticated GitHub release archive and unpacks it at the tool root", () => {
+test("the Verus installer selects each platform's pinned public GitHub release archive and unpacks it at the tool root", () => {
   const table = verusTool.artifacts!();
   assert.equal(new URL(table.base).origin, "https://github.com");
-  assert.equal(table.signIn, "github");
+  assert.equal(table.source, "github");
   for (const platform of ["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64", "win32-x64", "win32-arm64"] as const) {
     const archive = table.files[platform] as Artifact;
     assert.equal(archive.file, `verus-${verusRelease.version}-${platform}.zip`);

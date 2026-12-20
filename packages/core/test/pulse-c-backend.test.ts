@@ -194,7 +194,7 @@ test("a PAL that isn't built at the pinned commit is installed with pdd-setup's 
     await writeFile(join(pal, ".git", "HEAD"), "0123456789abcdef0123456789abcdef01234567\n");
     await assert.rejects(resolveBackend(unit("Inc", clean), {}, undefined, signal()), (error: unknown) =>
         error instanceof ToolInstallStop && error.message.startsWith(`pal ${palPin.version} isn't installed in `) && /this session is offline/.test(error.message), "a checkout at another commit is not the pinned PAL");
-    assert.equal(palTool.artifacts?.().signIn, "github");
+    assert.equal(palTool.artifacts?.().source, "github");
     assert.deepEqual(palTool.install("x"), []);
     const none = await pulseC.supports({ name: "Header", language: "c", source: "h.h", files: ["h.h"] }, signal());
     assert.ok(!none.ok && none.fallback === undefined, "a unit with no C needs no PAL");

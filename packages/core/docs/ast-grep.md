@@ -20,7 +20,7 @@ On Windows, run this in PowerShell:
 irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1 | iex
 ```
 
-If the download fails or asks for your GitHub sign-in, use the commands in [Install with your GitHub sign-in](../../../docs/getting-started/installation.md#install-with-your-github-sign-in). For the options, see [Installation](../../../docs/getting-started/installation.md). The installer adds `ast_grep` to each agent that it finds. You do not configure anything:
+You don't need a GitHub account. For installer options, see [Installation](../../../docs/getting-started/installation.md). The installer adds `ast_grep` to each agent that it finds. You do not configure anything:
 
 - **Atomic, Pi, OpenCode, and Amp:** `ast_grep` is a built-in tool of the PDD Kit extension or plugin.
 - **Claude Code, Codex, Copilot CLI, Droid, Gemini CLI, and Kiro CLI:** `ast_grep` comes from the PDD Kit MCP server, which the agent starts with `pdd-kit mcp`. Each agent shows it under its own name. Claude Code, for example, lists `mcp__plugin_pdd-kit_pdd-kit__ast_grep`.

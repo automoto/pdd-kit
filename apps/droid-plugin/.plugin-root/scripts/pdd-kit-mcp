@@ -7,5 +7,5 @@ for dir in $PATH; do
     /*) if [ -f "$dir/node" ] && [ -x "$dir/node" ]; then exec "$dir/node" "$script" "$@"; fi ;;
   esac
 done
-echo "PDD Kit's MCP server can't start: Node.js isn't in an absolute folder on PATH. Install Node.js 24.20 or later and put its folder on PATH as an absolute path without quotes, then start a new session." >&2
+echo "PDD Kit's MCP server can't start: Node.js isn't in an absolute folder on PATH. Install a current Node.js LTS release and put its folder on PATH as an absolute path without quotes, then start a new session." >&2
 exit 127

@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { buildReleaseNotes } from "../scripts/build-release-notes.ts";
 
-test("release notes lead with the root summary and merge the chosen version's package entries in changelog order", () => {
+test("release notes use the exact version's root summary without repeating detailed entries", () => {
   const root = `# Changelog
 
 ## [Unreleased]
@@ -32,41 +32,20 @@ Search is faster.
 
 - Earlier wording.
 `;
-  const workspace = `## [1.0.1]
-
-### Fixed
-
-- The index stays current
-  after an edit. ([#1](https://example.test/1) by [@alex](https://github.com/alex))
-
-### Added
-
-- Searches reuse the index.
-`;
+  const workspace = "## [1.0.1]\n\n### Added\n\n- Searches reuse the index.\n";
   assert.equal(buildReleaseNotes("1.0.1", [root.replaceAll("\n", "\r\n"), workspace]), `Search is faster.
 
-- **Index.** Searches reuse the index.
-
-<details>
-<summary>Full changelog</summary>
-
-### Added
-
-- Searches reuse the index.
-
-### Fixed
-
-- Results keep their order.
-- The index stays current
-  after an edit. ([#1](https://example.test/1) by [alex](https://github.com/alex))
-
-</details>`);
+- **Index.** Searches reuse the index.`);
 });
 
 test("without a summary, a prerelease lists each full entry once per section, not once per package", () => {
   const root = "## [1.0.1-alpha.1]\n\n### Fixed\n\n- A shared fix.\n- Other fix.\n";
-  const workspace = "## [1.0.1-alpha.1]\n\n### Fixed\n\n- A shared\n  fix.\n- Other fix.\n  On Windows.\n\n### Security\n\n- Restricted access.\n";
-  assert.equal(buildReleaseNotes("1.0.1-alpha.1", [root, workspace]), `### Fixed
+  const workspace = "## [1.0.1-alpha.1]\n\n### Added\n\n- A new command.\n\n### Fixed\n\n- A shared\n  fix.\n- Other fix.\n  On Windows.\n\n### Security\n\n- Restricted access.\n";
+  assert.equal(buildReleaseNotes("1.0.1-alpha.1", [root, workspace]), `### Added
+
+- A new command.
+
+### Fixed
 
 - A shared fix.
 - Other fix.
@@ -95,16 +74,10 @@ Use \`@scope/pkg\`, not @other/tool. Contact dev@example.test.`;
 npm install @scope/pkg
 \`\`\`
 
-Use \`@scope/pkg\`, not \`@other/tool\`. Contact dev@example.test.
+Use \`@scope/pkg\`, not \`@other/tool\`. Contact dev@example.test.`);
+  assert.equal(buildReleaseNotes("2.0.0", ["", workspace]), `### Fixed
 
-<details>
-<summary>Full changelog</summary>
-
-### Fixed
-
-- \`@person\` fixed \`@decorator\` with [alex](https://github.com/alex).
-
-</details>`);
+- \`@person\` fixed \`@decorator\` with [alex](https://github.com/alex).`);
 });
 
 test("only contributor profiles lose their at sign; versioned package names and code samples stay literal", () => {

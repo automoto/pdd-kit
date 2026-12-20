@@ -3,17 +3,19 @@ EXTENDS Naturals, Sequences
 VARIABLES input, pc, dir, history
 
 Usable == input.cache \in {"local", "cached"}
-Eligible == ~Usable /\ input.mode = "signed" /\ input.row \in {"native", "portable", "alias"}
+Eligible == ~Usable /\ input.mode \in {"online", "tokens"} /\ input.row \in {"native", "portable", "alias"}
 Expected == [i \in 1..input.count |-> <<"github.com/githubnext/pdd-kit", "release", "verifier", "pin", input.row, i>>]
 
-\* The installer requests only the pinned files in order, with GitHub sign-in and a complete, compatible selection.
+\* The installer requests only the pinned files in order, from a complete, compatible selection, with or without tokens in the caller's environment.
 PinnedRequests ==
-    /\ history.sent # <<>> => Eligible
+    /\ history.attempts # <<>> => (history.preflight /\ Eligible)
+    /\ Len(history.sent) <= Len(history.attempts)
+    /\ input.fault = "noCurl" => Len(history.sent) < input.at
     /\ Len(history.sent) <= input.count
     /\ Len(history.sent) <= Len(history.staged) + 1
-    /\ \A i \in DOMAIN history.sent : history.sent[i] = Expected[i]
+    /\ \A i \in DOMAIN Expected : i \in DOMAIN history.sent => history.sent[i] = Expected[i]
 
-\* The installer requires a separate successful GitHub CLI download and matching digest for each part before unpacking it.
+\* The installer requires a separate successful download and matching digest for each part before unpacking it.
 AuthorizedParts ==
     /\ Len(history.replies) <= Len(history.sent)
     /\ Len(history.digests) <= Len(history.replies)
@@ -26,9 +28,10 @@ AuthorizedParts ==
 \* The installer publishes the whole tool in one step only after the build, readiness, lock and mark checks succeed.
 CheckedPublication ==
     IF dir.kind = "fresh" THEN
-        /\ dir.files = Expected /\ history.staged = Expected
+        /\ dir.files = Expected
+        /\ history.staged = Expected
         /\ history.checks = {"metadata", "readiness", "lockCheck", "mark"}
-        /\ Eligible /\ input.fault \in {"ok", "cleanup"}
+        /\ history.preflight /\ Eligible /\ input.fault \in {"ok", "cleanup"}
     ELSE dir.files = <<>>
 
 \* The installer reuses a checked local or cached tool offline and never substitutes another source on failure.
@@ -36,6 +39,7 @@ CorrectResult ==
     /\ Usable => (dir.kind = input.cache /\ history.sent = <<>>)
     /\ pc = "returned" => dir.kind \in {"local", "cached", "fresh"}
     /\ pc \in {"returned", "stopped"} =>
+        /\ history.preflight = ~Usable
         /\ (pc = "returned") = (Usable \/ (Eligible /\ input.fault \in {"ok", "peer"}))
         /\ (dir.kind = "fresh") = (Eligible /\ input.fault \in {"ok", "cleanup"})
         /\ (Eligible /\ input.fault = "peer") => (dir.kind = "cached" /\ history.sent = <<>>)

@@ -14,20 +14,20 @@ def installAction (usable : Bool) (offline : Bool) : String :=
     else
       "install"
 
-def archiveRoute (requestedSignIn : Bool) (pinnedSource : Bool) : String :=
-  if requestedSignIn ≠ pinnedSource then
+def archiveRoute (requestedTools : Bool) (pinnedSource : Bool) : String :=
+  if requestedTools ≠ pinnedSource then
     "invalid"
   else
-    if requestedSignIn then
-      "authenticated"
+    if requestedTools then
+      "pinned"
     else
       "independent"
 
-def verifierRequest (route : String) (canSignIn : Bool) : Bool :=
-  route = "authenticated" ∧ canSignIn
+def verifierRequest (route : String) (curlAvailable : Bool) : Bool :=
+  route = "pinned" ∧ curlAvailable
 
-def verifierTransfer (requested : Bool) (completed : Bool) (admitted : Bool) : Bool :=
-  requested ∧ completed ∧ admitted
+def verifierTransfer (requested : Bool) (archiveWritten : Bool) (exitZero : Bool) : Bool :=
+  requested ∧ archiveWritten ∧ exitZero
 
 def archiveAction (downloaded : Bool) (digestMatches : Bool) : String :=
   if ¬(downloaded) then

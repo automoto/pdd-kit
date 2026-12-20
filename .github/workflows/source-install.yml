@@ -61,19 +61,8 @@ jobs:
           # No token, so the node-versions manifest lookup spends nothing of this repository's API budget.
           token: ''
 
-      # check-latest gets the newest release node-version names, not a runner's older cached one. This stops the job if
-      # the Node it got is still below package.json's engines floor.
       - name: Check Node.js against engines
-        shell: bash
-        run: |
-          node -e '
-            const floor = require("./package.json").engines.node;
-            const want = /^>=(\d+)\.(\d+)\.(\d+)$/.exec(floor);
-            if (!want) throw new Error(`engines.node is "${floor}", not >=X.Y.Z`);
-            const have = process.versions.node.split(".").map(Number);
-            const order = [0, 1, 2].map(i => Math.sign(have[i] - Number(want[i + 1]))).find(sign => sign !== 0) ?? 0;
-            if (order < 0) { console.error(`Node.js ${process.versions.node} is below engines.node ${floor}`); process.exit(1); }
-            console.log(`Node.js ${process.versions.node} meets engines.node ${floor}`);'
+        run: node .github/scripts/check-node.mjs
 
       # rustup comes preinstalled on GitHub-hosted runners; the native build takes its stable toolchain.
       - name: Set Rust's default toolchain

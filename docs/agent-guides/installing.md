@@ -12,7 +12,7 @@ Show warnings and `PATH` advice before setup. Setup knows the installed version 
 
 ## Release tags and filenames
 
-Keep the exact GitHub release tag in download URLs, `gh release download`, and the `--cert-identity` value for `gh attestation verify`. For example, tag `0.0.1` uses `@refs/tags/0.0.1` in the identity and `pdd-kit-0.0.1-linux-x64.tar.gz` for the Linux x64 archive. When parsing a legacy tag, omit its leading `v` only from the asset filename.
+Resolve the public `releases/latest` redirect before trying the public REST API. Use the release list only for `--prerelease` or when the API confirms there's no stable release. Keep the exact GitHub release tag in download URLs and the `--cert-identity` value for `gh attestation verify`. For example, tag `0.0.1` uses `@refs/tags/0.0.1` in the identity and `pdd-kit-0.0.1-linux-x64.tar.gz` for the Linux x64 archive. When parsing a legacy tag, omit its leading `v` only from the asset filename.
 
 The installer must not add a `v` to a tag or try a different tag when a download fails. `0.0.0` is the checkout version, not a release. See [Choose options](../getting-started/installation.md#choose-options) and [Check a release download](../reference/verifying-your-install.md#check-a-release-download).
 
@@ -68,7 +68,7 @@ These test files cover the installers, setup and uninstall:
 
 | Test | What it covers |
 | --- | --- |
-| `tests/install.test.ts` | `install.sh` with fake releases, `gh`, `npm` and `git`: the record, updates, links, staging folders |
+| `tests/install.test.ts` | `install.sh` with fake releases, `curl`, `gh`, `npm` and `git`: the record, updates, links, staging folders |
 | `tests/install-windows.test.ts` | `install.ps1` and `install.cmd`, on Windows CI only |
 | `packages/core/test/update.test.ts` | When `pdd-kit update` runs the installer, the arguments on both platforms, and what to do after failure |
 | `packages/setup/test/uninstall.test.ts` | What `pdd-kit uninstall` removes, keeps and names, with and without `--purge`, and changes while it asks |

@@ -74,7 +74,7 @@ Each backend is tried at most one time, so resolution always ends. The tests are
   - **Pulse for C:** `pulse-c/pal.ts` and `pulse-c/toolchain.ts`.
   - **Pulse for C#:** `pulse-csharp/setup.ts`.
   - **TLA+:** `tla/pins.ts`.
-- `pdd-kit tool BACKEND install` uses `verifier-archives.ts` to select the exact files, alias and Linux glibc floor pinned in `verifier-pins.ts`. `pinnedToolHome()` in `install.ts` downloads them with `gh` from the pinned `githubnext/pdd-kit` release, checks each SHA-256 and unpacks all parts beside `PDD_KIT_TOOLS_HOME/<tool>/<version>/` (default `~/.pdd-kit/tools`). Only a completed install moves into place.
+- `pdd-kit tool BACKEND install` uses `verifier-archives.ts` to select the exact files, alias and Linux glibc floor pinned in `verifier-pins.ts`. `pinnedToolHome()` in `install.ts` downloads them with the system `curl` from the pinned public `githubnext/pdd-kit` release, checks each SHA-256 and unpacks all parts beside `PDD_KIT_TOOLS_HOME/<tool>/<version>/` (default `~/.pdd-kit/tools`). Only a completed install moves into place.
 - Installs of one tool at one version take turns:
   - The install that runs holds an exclusive lock on the file `<tools>/.pdd-kit/<tool>/<version>.lock`. The system keeps that lock, through PDD Kit's native module. The file is never removed or moved.
   - Another install waits for the lock. As soon as the first install has made the tool, the waiting install uses that copy.
@@ -141,7 +141,7 @@ The install ends in one of three states:
 - **Refused:** an install stopped with pdd-kit's unsupported-machine message (`… for this machine (…), so nothing was installed`, or `… only, so it installs nothing here`). Refusals happen before any install and leave no tool folder. The job passes, and its summary names the refusal.
 - **Failed:** anything else, including installs that exit 0 while the ready check still fails. The job fails.
 
-The backend install step uses the workflow's read-only access to the repository for archive downloads. The proof and refutation steps run with the installed tools. The checkout's own proof jobs use `proofBootstrap` in `.github/scripts/run-ci-steps.ts` instead of those downloads, so a pin can be tested before a release.
+The backend install step downloads verifier archives without a GitHub login or token. The proof and refutation steps run with the installed tools. The checkout's own proof jobs use `proofBootstrap` in `.github/scripts/run-ci-steps.ts` instead of those downloads, so a pin can be tested before a release.
 
 A new backend needs a `cells` entry in `scripts/install-matrix.ts` for its layout, proven unit, refuted unit with expected message, and real-tool tests. `tests/install-matrix.test.ts` fails until the backend has one.
 

@@ -7,25 +7,25 @@ export function installAction(usable: boolean, offline: boolean): string {
   return offline ? "offline" : "install";
 }
 
-export function archiveRoute(requestedSignIn: boolean, pinnedSource: boolean): string {
-  // A tool set download requires both the sign-in selector and the pinned source, and neither can fall back to an unsigned download
-  //@ ensures \result === "authenticated" <==> (requestedSignIn && pinnedSource)
-  //@ ensures \result === "independent" <==> (!requestedSignIn && !pinnedSource)
-  //@ ensures \result === "invalid" <==> (requestedSignIn !== pinnedSource)
-  if (requestedSignIn !== pinnedSource) return "invalid";
-  return requestedSignIn ? "authenticated" : "independent";
+export function archiveRoute(requestedTools: boolean, pinnedSource: boolean): string {
+  // A tool set download requires both the tools selector and the pinned source; neither alone permits an independent download
+  //@ ensures \result === "pinned" <==> (requestedTools && pinnedSource)
+  //@ ensures \result === "independent" <==> (!requestedTools && !pinnedSource)
+  //@ ensures \result === "invalid" <==> (requestedTools !== pinnedSource)
+  if (requestedTools !== pinnedSource) return "invalid";
+  return requestedTools ? "pinned" : "independent";
 }
 
-export function verifierRequest(route: string, canSignIn: boolean): boolean {
-  // The installer requests a verifier archive only through the authenticated route with a sign-in
-  //@ ensures \result <==> (route === "authenticated" && canSignIn)
-  return route === "authenticated" && canSignIn;
+export function verifierRequest(route: string, curlAvailable: boolean): boolean {
+  // The installer requests a verifier archive exactly when the route is pinned and system curl is available
+  //@ ensures \result <==> (route === "pinned" && curlAvailable)
+  return route === "pinned" && curlAvailable;
 }
 
-export function verifierTransfer(requested: boolean, completed: boolean, admitted: boolean): boolean {
-  // A verifier download succeeds only when the authenticated transfer completes and the source grants access
-  //@ ensures \result <==> (requested && completed && admitted)
-  return requested && completed && admitted;
+export function verifierTransfer(requested: boolean, archiveWritten: boolean, exitZero: boolean): boolean {
+  // A download succeeds exactly when requested and curl writes the archive and exits with status zero
+  //@ ensures \result <==> (requested && archiveWritten && exitZero)
+  return requested && archiveWritten && exitZero;
 }
 
 export function archiveAction(downloaded: boolean, digestMatches: boolean): string {

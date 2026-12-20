@@ -21,9 +21,9 @@ spec written before that is a guess someone has to undo; and it wires no CI work
 Do setup inline and without asking: a request that needs formal verification already authorizes
 installing what the backend needs. Never use `sudo` or a system package manager; when something needs
 one, report the exact command for the user to run as a blocker. `pdd-kit tool <backend> install` reuses
-installed tools and downloads missing verifier archives from the pinned GitHub release. If `gh` isn't
-signed in or the account can't read the release, stop and report the tool, version, host and error.
-Leave signing in to the user. Don't build a substitute or change the pin. Preserve the host's working toolchain,
+installed tools and downloads missing verifier archives from the pinned public release without a sign-in.
+If a download or checksum check fails, stop and report the tool, version, host and error.
+Don't build a substitute or change the pin. Preserve the host's working toolchain,
 existing behavior and unrelated changes. Don't commit, publish, launch, deploy or touch production
 unless asked. Setup is complete only when the backend's real check command exits 0 on real code;
 tests, `--version` and a successful binding build don't count.

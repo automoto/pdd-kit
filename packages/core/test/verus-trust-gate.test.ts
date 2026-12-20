@@ -21,6 +21,7 @@ import { platformOf } from "../src/backends/install.ts";
 import { programFile, systemFolders, writeStandIn } from "./support/stand-in.ts";
 import { zip } from "./support/zip.ts";
 import { ownTargetDir } from "./support/cargo-target.ts";
+import { verifierCurl } from "./support/offline-tools.ts";
 
 const execFileAsync = promisify(execFile);
 const here = `verus-${verusBundleName()}`;
@@ -484,7 +485,7 @@ test("a verus only in the project, as its .verus holds one, is never run: the co
     assert.deepEqual((await calls()).filter(call => call.startsWith("verus") || call.startsWith("cargo")), [], "neither the project's verus nor cargo ran");
 });
 
-test("verus trust requires a GitHub sign-in for a fresh installation, never runs the project's .verus, and reuses an installed release offline", async t => {
+test("verus trust stops on a failed download, never runs the project's .verus, and reuses an installed release offline", async t => {
     const { crate, env, calls } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }], null);
     // The folder fakeProject made, which removes it after the test: crate is <root>/verified/verus.
     const root = dirname(dirname(crate));
@@ -492,10 +493,10 @@ test("verus trust requires a GitHub sign-in for a fresh installation, never runs
     const project = join(crate, ".verus", here);
     await bundleIn(project, join(root, "project-calls.log"));
     const inProject = { ...env, PATH: `${project}${delimiter}${env.PATH}` };
-    const unsigned = { ...env, ATOMIC_OFFLINE: "0", HOME: root, USERPROFILE: root, GITHUB_TOKEN: "", PATH: [project, env.PATH!.split(delimiter)[0]!].join(delimiter) };
-    const refused = await tool(unsigned, "trust", ["--crate", crate, "--expect", join(crate, "trusted.txt")]);
+    const fresh = { ...env, ATOMIC_OFFLINE: "0", HOME: root, USERPROFILE: root, NODE_OPTIONS: verifierCurl, PATH: [project, env.PATH!.split(delimiter)[0]!].join(delimiter) };
+    const refused = await tool(fresh, "trust", ["--crate", crate, "--expect", join(crate, "trusted.txt")]);
     assert.equal(refused.code, 1, refused.out);
-    assert.match(refused.out, /^verus trust couldn't run: verus .*githubnext\/pdd-kit.*GitHub sign-in.*gh auth login/);
+    assert.match(refused.out, /^verus trust couldn't run: verus .*curl couldn't download https:\/\/github\.com\/githubnext\/pdd-kit\/releases\/download\/tools-[\d.]+\/verus-\S+\.zip \(exit 7\)/);
     assert.deepEqual(await calls(), []);
     assert.doesNotMatch(refused.out, /cargo search|no such command/);
     assert.equal(await readFile(join(env.PDD_KIT_TOOLS_HOME!, "verus", verusRelease.version, ".verus", here, "verus"), "utf8").catch(() => undefined), undefined, "nothing installed");

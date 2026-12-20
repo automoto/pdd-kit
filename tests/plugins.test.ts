@@ -360,7 +360,7 @@ test("without Node in an absolute PATH folder, the MCP start script says how to 
   const project = plantedProject(record);
   const mcp = runStartScript(copyStartScript("pdd-kit-mcp", "pdd-kit-mcp.mjs", record), [".", "bin"].join(delimiter), project);
   assert.equal(mcp.status, 127);
-  assert.match(mcp.stderr, /Node\.js isn't in an absolute folder on PATH\. Install Node\.js 24\.20 or later and put its folder on PATH as an absolute path without quotes/);
+  assert.match(mcp.stderr, /Node\.js isn't in an absolute folder on PATH\. Install a current Node\.js LTS release and put its folder on PATH as an absolute path without quotes/);
   const hook = runStartScript(copyStartScript("session-env", "session-env.mjs", record), [".", "bin"].join(delimiter), project);
   assert.equal(hook.status, 0, hook.stderr);
   assert.equal(hook.stderr, "");

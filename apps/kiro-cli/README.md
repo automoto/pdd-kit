@@ -34,7 +34,7 @@ A power is Kiro's name for a plugin. Kiro activates it when you use a word such 
 ## Requirements
 
 - Kiro CLI, on macOS or Linux. Setup does not install the power on Windows.
-- Node.js 24.20 or later, in a `PATH` folder given as an absolute path, such as `/usr/local/bin`. To check, run `node --version`.
+- Node.js with built-in TypeScript support and `npm` on your `PATH`. Use a current LTS release.
 
 ## Install
 
@@ -43,8 +43,6 @@ A power is Kiro's name for a plugin. Kiro activates it when you use a word such 
    ```bash
    curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash
    ```
-
-   If the download fails with a `404` error, use the command in [Install with your GitHub sign-in](../../docs/getting-started/installation.md#install-with-your-github-sign-in). It takes the same options.
 
    On macOS or Linux, look for Kiro CLI in the installer summary. If it's missing, check that `kiro-cli` is on your `PATH`, then run `pdd-kit setup`.
 
@@ -161,7 +159,7 @@ To remove PDD Kit everywhere, run `pdd-kit uninstall`.
    ```
 
    On Windows, the installer adds `%LOCALAPPDATA%\pdd-kit\bin` to your `PATH`. Open a new terminal.
-2. Run `node --version`. You need 24.20 or later. Your `PATH` must name Node.js's folder from the root, such as `/usr/local/bin`. A relative entry such as `.` does not count. On Windows, write the entry without quotes.
+2. Run `node --version`. Use a current Node.js LTS release. Your `PATH` must name Node.js's folder from the root, such as `/usr/local/bin`. A relative entry such as `.` does not count. On Windows, write the entry without quotes.
 3. Start a new Kiro CLI chat, and run `/powers` again.
 4. If both commands work and the server still fails, open an issue with their output. See [Support](../../SUPPORT.md).
 

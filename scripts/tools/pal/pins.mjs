@@ -25,6 +25,7 @@ const lines = {
   // that installs them.
   MICROMAMBA_URL: palLlvmDarwinX64.micromamba.url,
   MICROMAMBA_SHA256: palLlvmDarwinX64.micromamba.sha256,
+  MICROMAMBA_EXECUTABLE_SHA256: palLlvmDarwinX64.micromamba.executableSha256,
   LLVM_CONDA: palLlvmDarwinX64.packages.map(({ url, sha256 }) => `${url} ${sha256}`).join("\n"),
   // The source of each LGPL library a PAL package bundles, which the release carries: every file, one "file url sha256"
   // a line, with the mirror it is fetched from when its server doesn't answer after it, and as JSON for the licenses each

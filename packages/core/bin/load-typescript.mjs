@@ -1,11 +1,8 @@
-import { readFileSync } from "node:fs";
+import * as nodeModule from "node:module";
 
-// pdd-kit runs on the Node.js its package.json's engines names, or older ones fail on a module they lack: say which.
-const required = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).engines.node.replace(/^>=/, "");
-const [running, needed] = [process.versions.node, required].map(version => version.split(".").map(Number));
-const older = running.findIndex((part, index) => part !== needed[index]);
-if (older !== -1 && running[older] < needed[older]) {
-  process.stderr.write(`pdd-kit needs Node.js ${required} or later, but runs on Node.js ${process.versions.node} (${process.execPath}). Install Node.js ${required} or later and put it first on the PATH.\n`);
+if (!process.features.typescript || typeof import.meta.main !== "boolean" ||
+    typeof nodeModule.registerHooks !== "function" || typeof nodeModule.stripTypeScriptTypes !== "function") {
+  process.stderr.write(`PDD Kit needs Node.js with built-in TypeScript support and module hooks. Check NODE_OPTIONS or install a current Node.js LTS. Running Node.js ${process.versions.node} (${process.execPath}).\n`);
   process.exit(1);
 }
 

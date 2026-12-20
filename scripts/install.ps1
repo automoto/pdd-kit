@@ -55,7 +55,6 @@ $Repo = 'githubnext/pdd-kit'
 $Platforms = 'darwin-x64, darwin-arm64, linux-x64, linux-arm64, linux-x64-musl, linux-arm64-musl, win32-x64 and win32-arm64'
 $ContributingUrl = "https://github.com/$Repo/blob/main/CONTRIBUTING.md"
 $PackageName = '@githubnext/pdd-kit'
-$NodeMin = [version]'24.20.0'
 $BinDir = Join-Path $env:LOCALAPPDATA 'pdd-kit\bin'
 $CommandPath = Join-Path $BinDir 'pdd-kit.cmd'
 $CommandMark = "@REM Installed by PDD Kit's installer."
@@ -121,29 +120,15 @@ function Find-AbsoluteCommand([string] $Name) {
   return $null
 }
 
-$Programs = @{ Node = $null; Gh = $null }
+$Programs = @{ Node = $null }
 
 function Assert-Node {
   $Programs.Node = Find-AbsoluteCommand 'node.exe'
-  if (-not $Programs.Node) { Fail "PDD Kit needs Node.js $NodeMin or later, and no node.exe is in an absolute PATH folder. Install it from https://nodejs.org, then run this again." }
-  $found = (& $Programs.Node -p 'process.versions.node' | Out-String).Trim()
-  if ($LASTEXITCODE -ne 0) { Fail "$($Programs.Node) didn't run: it printed $found." }
-  if ([version]$found -lt $NodeMin) { Fail "PDD Kit needs Node.js $NodeMin or later, but $($Programs.Node) is $found. Install a newer Node.js, then run this again." }
-  if (-not (Find-AbsoluteCommand 'npm')) { Fail "npm is not on PATH. It comes with Node.js; put Node.js's folder on PATH, then run this again." }
-}
-
-# Whether gh is signed in; it sets $Programs.Gh, the gh this installer signs in with: a signed-in gh looks up and
-# downloads releases with that sign-in. gh auth token looks the sign-in up where gh keeps it and asks GitHub nothing, so
-# a moment's trouble reaching GitHub never sends the installer down the path without it, where a private repository's
-# releases can't be found. A gh before 2.17 has no gh auth token, so gh auth status, which asks GitHub, decides for it.
-function Test-GhSignedIn {
+  if (-not $Programs.Node) { Fail "PDD Kit needs Node.js, and no node.exe is in an absolute PATH folder. Install it from https://nodejs.org, then run this again." }
   $ErrorActionPreference = 'Continue'
-  $Programs.Gh = Find-AbsoluteCommand 'gh'
-  if (-not $Programs.Gh) { return $false }
-  $null | & $Programs.Gh auth token --hostname github.com *> $null
-  if ($LASTEXITCODE -eq 0) { return $true }
-  $null | & $Programs.Gh auth status --hostname github.com *> $null
-  return $LASTEXITCODE -eq 0
+  $null | & $Programs.Node --input-type=module -e "import { registerHooks, stripTypeScriptTypes } from 'node:module'; if (import.meta.main !== true || !process.features.typescript || typeof registerHooks !== 'function' || typeof stripTypeScriptTypes !== 'function') process.exit(1)" *> $null
+  if ($LASTEXITCODE -ne 0) { Fail "PDD Kit needs Node.js with built-in TypeScript support, import.meta.main and module hooks. Check $($Programs.Node) and NODE_OPTIONS, or install a current Node.js LTS." }
+  if (-not (Find-AbsoluteCommand 'npm')) { Fail "npm is not on PATH. It comes with Node.js; put Node.js's folder on PATH, then run this again." }
 }
 
 # The checkout this script belongs to, when it runs from one.
@@ -215,51 +200,63 @@ function Get-PlatformName([string] $Arch) {
   return $null
 }
 
-# Asks GitHub for the latest stable release, which it calls the latest: Found and the tag it names, which may be empty or
-# no tag at all, on a 200 answer; not Found on a 404 answer, that there is none. Stops on any other answer, or none, so a
-# failed lookup never passes for a missing stable release.
+function Get-ReleaseMetadata([string] $Suffix) {
+  $request = @{
+    Uri = "https://api.github.com/repos/$Repo/releases$Suffix"
+    UseBasicParsing = $true
+    MaximumRedirection = 0
+    ErrorAction = 'Stop'
+    Verbose = $false
+    Debug = $false
+  }
+  $token = if ($ghToken) { $ghToken } else { $githubToken }
+  if ($token -and $token -notmatch '[\s\p{Cc}]') {
+    try {
+      return Invoke-RestMethod @request -Headers @{ Authorization = "Bearer $token" }
+    } catch {
+      Detail 'Retrying the release lookup anonymously.'
+    }
+  }
+  Invoke-RestMethod @request
+}
+
 function Get-LatestStable([string] $Lookup) {
-  $ErrorActionPreference = 'Continue'
-  if (Test-GhSignedIn) {
-    # --include puts the HTTP status line first, then the headers, a blank line, and what --jq prints of the body.
-    $lines = @(($null | & $Programs.Gh api --include "repos/$Repo/releases/latest" --jq .tag_name 2>$null) | ForEach-Object { "$_".TrimEnd("`r") })
-    $status = ''
-    if ($lines.Count -gt 0 -and $lines[0] -match '^HTTP/\S+ (\d{3})') { $status = $Matches[1] }
-    if ($status -eq '404') { return @{ Found = $false; Tag = '' } }
-    if ($status -ne '200') { Fail $Lookup }
-    $blank = [Array]::IndexOf($lines, '')
-    $tag = if ($blank -ge 0 -and $blank + 1 -lt $lines.Count) { $lines[$blank + 1] } else { '' }
-    return @{ Found = $true; Tag = $tag }
+  $releases = "https://github.com/$Repo/releases"
+  try {
+    $web = Invoke-WebRequest -UseBasicParsing -Method Head -Uri "$releases/latest" -ErrorAction Stop
+    $uri = if ($PSVersionTable.PSEdition -eq 'Core') { $web.BaseResponse.RequestMessage.RequestUri } else { $web.BaseResponse.ResponseUri }
+    $prefix = "$releases/tag/"
+    if ($web.StatusCode -eq 200 -and $uri.OriginalString.StartsWith($prefix, [StringComparison]::Ordinal)) {
+      return @{ Found = $true; Tag = $uri.OriginalString.Substring($prefix.Length) }
+    }
+  } catch {
+    Detail 'Could not reach the latest release page. Trying the GitHub API.'
   }
   try {
-    $response = Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/$Repo/releases/latest" -ErrorAction Stop
+    $response = Get-ReleaseMetadata '/latest'
   } catch {
     $failure = $_.Exception
     $status = 0
     try { $status = [int]$failure.Response.StatusCode } catch { $status = 0 }
     if ($status -eq 404) { return @{ Found = $false; Tag = '' } }
+    if ($status) { Warn "GitHub returned HTTP $status for the latest release." }
     Fail $Lookup
   }
   $property = if ($null -ne $response) { $response.PSObject.Properties['tag_name'] } else { $null }
-  return @{ Found = $true; Tag = $(if ($null -ne $property) { [string]$property.Value } else { '' }) }
+  return @{ Found = $true; Tag = $(if ($null -ne $property -and $property.Value -is [string]) { $property.Value } else { '' }) }
 }
 
 # The newest release, prereleases included, as its tag and whether it is a prerelease; nothing when there is none. Stops
 # when the releases can't be looked up.
 function Get-NewestRelease([string] $Lookup) {
-  $ErrorActionPreference = 'Continue'
   try {
-    if (Test-GhSignedIn) {
-      $output = ($null | & $Programs.Gh api "repos/$Repo/releases?per_page=100" 2>$null) | Out-String
-      if ($LASTEXITCODE -ne 0) { Fail $Lookup }
-      $releases = $output | ConvertFrom-Json -ErrorAction Stop
-    } else {
-      $releases = Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/$Repo/releases?per_page=100" -ErrorAction Stop
-    }
+    $releases = Get-ReleaseMetadata '?per_page=100'
+    if ($releases -isnot [array]) { Fail $Lookup }
     # The list is newest first. A draft is listed only to someone who can publish it, and is never installed.
-    $published = @($releases | Where-Object { $null -ne $_ -and -not $_.draft })
+    $published = @($releases | Where-Object { $null -ne $_ -and -not $_.draft -and $_.tag_name -cnotlike 'tools-*' })
     if ($published.Count -eq 0) { return $null }
-    return @{ Tag = [string]$published[0].tag_name; Prerelease = ($published[0].prerelease -eq $true) }
+    if ($published[0].tag_name -isnot [string]) { Fail $Lookup }
+    return @{ Tag = $published[0].tag_name; Prerelease = ($published[0].prerelease -eq $true) }
   } catch [InstallStop] {
     throw
   } catch {
@@ -270,9 +267,10 @@ function Get-NewestRelease([string] $Lookup) {
 # The release tag to install: the one -Version names; else the latest stable release, unless -Prerelease asks for the
 # newest; else the newest release, a prerelease. Says so when it is a prerelease no -Version named.
 function Get-ReleaseTag {
-  $lookup = "Could not look up the releases of $Repo. If GitHub needs your sign-in for it, sign in with gh auth login, then run this again."
+  $lookup = "Could not look up the releases of $Repo. Check your connection or choose a tag from https://github.com/$Repo/releases and run the installer with -Version TAG."
   $noTag = "The release of $Repo to install has no release tag, such as 0.0.1, so nothing was installed."
   if ($Version) { return $Version }
+  if (-not $ShowDetails) { $ProgressPreference = 'SilentlyContinue' }
   if (-not $Prerelease) {
     $latest = Get-LatestStable $lookup
     if ($latest.Found) {
@@ -325,72 +323,50 @@ function Assert-Sum([string] $Tag, [string] $Name, [string] $Into) {
   if ($expected -ne $actual) { Fail "$Name does not match its SHA-256 in release $Tag's SHA256SUMS. Nothing was installed." }
 }
 
-# Downloads release $Tag's SHA256SUMS and file $File into $Into, checks the file against its sum, and checks its build
-# provenance with gh 2.52 or later, pinned to the release workflow run at this release's own tag, so another release's
-# signed files never pass for this one: through GitHub's API when gh holds a
-# sign-in for github.com, and otherwise with the attestation bundle the release ships, which gh checks without one. When
-# it can't check, it says so, why, and how to check by hand. SHA256SUMS comes first: a release whose sums list no $File
-# has no build for this machine, $Platform, and nothing more is downloaded.
-function Get-Release([string] $Tag, [string] $File, [string] $Into, [string] $Platform) {
-  $ErrorActionPreference = 'Continue'
-  if (-not $ShowDetails) { $ProgressPreference = 'SilentlyContinue' }
-  $signedIn = Test-GhSignedIn
-  foreach ($name in @('SHA256SUMS', $File)) {
-    if ($signedIn) {
-      if (-not (Invoke-Check $Programs.Gh @('release', 'download', $Tag, '-R', $Repo, '-p', $name, '-D', $Into, '--clobber'))) {
-        Fail "Could not download $name from release $Tag of $Repo."
-      }
-    } else {
-      try {
-        Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/$Repo/releases/download/$Tag/$name" -OutFile (Join-Path $Into $name) -ErrorAction Stop
-      } catch {
-        Fail "Could not download $name from release $Tag of $Repo. If GitHub needs your sign-in for it, sign in with gh auth login, then run this again."
-      }
-    }
-    if ($name -eq 'SHA256SUMS' -and -not (Get-ListedSum $File $Into)) {
-      Fail "Release $Tag has no build for this machine ($Platform), so nothing was installed. To build PDD Kit from source here, see $ContributingUrl."
-    }
+function Get-ReleaseAsset([string] $Tag, [string] $name, [string] $Into, [string] $Failure = "Could not download $name from release $Tag of $Repo. Check your connection and the release tag.") {
+  Detail "Downloading https://github.com/$Repo/releases/download/$Tag/$name"
+  try {
+    Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/$Repo/releases/download/$Tag/$name" -OutFile (Join-Path $Into $name) -ErrorAction Stop
+  } catch {
+    Fail $Failure
   }
+}
+
+function Get-Release([string] $Tag, [string] $File, [string] $Into, [string] $Platform) {
+  if (-not $ShowDetails) { $ProgressPreference = 'SilentlyContinue' }
+  Get-ReleaseAsset $Tag 'SHA256SUMS' $Into
+  if (-not (Get-ListedSum $File $Into)) {
+    Fail "Release $Tag has no build for this machine ($Platform), so nothing was installed. To build PDD Kit from source here, see $ContributingUrl."
+  }
+  Get-ReleaseAsset $Tag $File $Into
   Assert-Sum $Tag $File $Into
+
+  $gh = Find-AbsoluteCommand 'gh'
   $bundle = "pdd-kit-$($Tag.TrimStart('v'))-provenance.sigstore.json"
   $identity = "https://github.com/$Repo/.github/workflows/release.yml@refs/tags/$Tag"
   $verify = @('attestation', 'verify', (Join-Path $Into $File), '-R', $Repo, '--cert-identity', $identity)
-  $why = $null
-  if (-not $Programs.Gh) {
+  $ErrorActionPreference = 'Continue'
+  if ($gh) { $help = (($null | & $gh attestation verify --help 2>$null) | Out-String) }
+  if (-not $gh) {
     $why = "gh, the GitHub CLI, isn't on PATH"
-  } else {
-    $help = (($null | & $Programs.Gh attestation verify --help 2>$null) | Out-String)
-    if ($help -notmatch '--cert-identity') {
-      $why = "this gh can't check it (gh attestation verify --cert-identity needs gh 2.52 or later)"
-    } else {
-      # gh auth token looks the sign-in up where gh keeps it, and asks GitHub nothing: a sign-in that gh auth status
-      # can't confirm now, as when GitHub can't be reached, still has the provenance checked, and a failed check
-      # refuses the file.
-      $null | & $Programs.Gh auth token --hostname github.com *> $null
-      if ($LASTEXITCODE -eq 0) {
-        if (-not (Invoke-Check $Programs.Gh $verify)) { Fail "$File has no build provenance from $Repo that gh can verify. Nothing was installed." }
-        return
-      }
-      # Without a sign-in, gh can't ask GitHub's API for the attestation, but it checks the release's own bundle: its
-      # signature, its certificate's identity, and that the file is one of its subjects. Only the bundle's root of trust
-      # comes from elsewhere, from Sigstore's own update channel, never from the release. A release whose SHA256SUMS
-      # lists a bundle has one, so a bundle that doesn't download is refused, never taken for a release that ships none.
-      if (Get-ListedSum $bundle $Into) {
-        try {
-          Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/$Repo/releases/download/$Tag/$bundle" -OutFile (Join-Path $Into $bundle) -ErrorAction Stop
-        } catch {
-          Fail "Could not download $bundle, the attestation bundle that release $Tag's SHA256SUMS lists. Nothing was installed."
-        }
-        Assert-Sum $Tag $bundle $Into
-        if (-not (Invoke-Check $Programs.Gh ($verify + @('--bundle', (Join-Path $Into $bundle))))) {
-          Fail "$File has no build provenance from $Repo that gh can verify with release $Tag's attestation bundle. Nothing was installed."
-        }
-        return
-      }
-      $why = "gh isn't signed in, and release $Tag has no attestation bundle"
+  } elseif ($LASTEXITCODE -ne 0 -or $help -notmatch '--cert-identity') {
+    $why = "this gh can't check it (gh attestation verify --cert-identity needs gh 2.52 or later)"
+  } elseif (Get-ListedSum $bundle $Into) {
+    Get-ReleaseAsset $Tag $bundle $Into "Could not download $bundle, the attestation bundle that release $Tag's SHA256SUMS lists. Nothing was installed."
+    Assert-Sum $Tag $bundle $Into
+    if (-not (Invoke-Check $gh ($verify + @('--bundle', (Join-Path $Into $bundle))))) {
+      Fail "$File has no build provenance from $Repo that gh can verify with release $Tag's attestation bundle. Nothing was installed."
     }
+    return
+  } else {
+    $null | & $gh auth token --hostname github.com *> $null
+    if ($LASTEXITCODE -eq 0) {
+      if (-not (Invoke-Check $gh $verify)) { Fail "$File has no build provenance from $Repo that gh can verify. Nothing was installed." }
+      return
+    }
+    $why = "gh isn't signed in, and release $Tag has no attestation bundle"
   }
-  Warn "$File's build provenance wasn't checked, because $why; it was checked only against its SHA-256 in release $Tag's SHA256SUMS. To check its build provenance with gh 2.52 or later, signed in to github.com, run: `$env:GH_HOST = 'github.com'; gh release download $Tag -R $Repo -p $File; gh attestation verify $File -R $Repo --cert-identity $identity"
+  Warn "$File's build provenance wasn't checked, because $why; it was checked only against its SHA-256 in release $Tag's SHA256SUMS. To check build provenance, see https://github.com/$Repo/blob/main/docs/reference/verifying-your-install.md#check-a-release-download"
 }
 
 # Runs installed-copy.ts of the PDD Kit in $From on the copy $Copy. `record` lists everything in a copy this installer
@@ -496,6 +472,9 @@ function Install-Release([string] $Tag, [string] $Platform) {
       if (-not (Invoke-Npm $ManagedApp @('run', '--loglevel=error', 'ensure', '--workspace', '@githubnext/pdd-kit-natives'))) {
         Fail "PDD Kit $Tag wasn't installed: its native module for $Platform doesn't load on this machine, as the message above says."
       }
+      if (-not (Invoke-Check $Programs.Node @((Join-Path $ManagedApp 'bin\pdd-kit.mjs'), '--version'))) {
+        Fail "PDD Kit $Tag could not start with this Node.js."
+      }
     }
   } finally {
     Remove-Staging $staging
@@ -537,12 +516,16 @@ function Write-OwnFile([string] $Path, [string] $Text) {
 # console's code page, so PDD Kit's path, which can hold any character, goes in the UTF-8 .mjs file. pdd-kit.cmd takes
 # node.exe only from an absolute PATH folder: a relative entry, or the folder pdd-kit starts in, could hold a node.exe
 # from the project an agent works in.
-function Install-Command([string] $App) {
+function Assert-CommandPaths {
   foreach ($own in @(@($CommandPath, $CommandMark), @($ScriptPath, $ScriptMark))) {
     if ((Test-Path -LiteralPath $own[0]) -and -not (Test-OwnFile $own[0] $own[1])) {
       Fail "$($own[0]) exists and this installer did not write it. Move it away, then run this again."
     }
   }
+}
+
+function Install-Command([string] $App) {
+  Assert-CommandPaths
   Detail "Installing the pdd-kit command in $CommandPath"
   if (-not $DryRun) {
     New-Item -ItemType Directory -Force -Path $BinDir -ErrorAction Stop | Out-Null
@@ -607,6 +590,7 @@ function Add-BinDirToPath {
 
 function Install-PddKit {
   Assert-Node
+  Assert-CommandPaths
   $checkout = Get-CheckoutRoot
   if ($checkout) {
     $app = $checkout
@@ -650,21 +634,28 @@ function Install-PddKit {
 
 $code = 0
 $message = $null
-# Every gh command this installer runs speaks to github.com, where $Repo is, whatever host GH_HOST or gh's own
-# configuration names: the sign-in it checks, the release it downloads and the provenance it verifies are one host's.
-# Run as a script block, the installer shares the person's session, so GH_HOST is put back as it was.
-$ghHostBefore = $env:GH_HOST
 try {
-  $env:GH_HOST = 'github.com'
   if ($Minimal -and $AgentList) { Fail '-Minimal sets up no agent, so it takes no -Agents.' 2 }
   if ($PSBoundParameters.ContainsKey('Version') -and $Version -cnotmatch $ReleaseTag) { Fail '-Version takes a release tag, such as 0.0.1.' 2 }
   if ($Version -and $Prerelease) { Fail '-Version names one release, so it takes no -Prerelease.' 2 }
-  $code = Install-PddKit | Select-Object -Last 1
+  $code = & {
+    $ghHostBefore = $env:GH_HOST
+    $ghToken = $env:GH_TOKEN
+    $githubToken = $env:GITHUB_TOKEN
+    try {
+      $env:GH_HOST = 'github.com'
+      $env:GH_TOKEN = $null
+      $env:GITHUB_TOKEN = $null
+      Install-PddKit
+    } finally {
+      $env:GH_HOST = $ghHostBefore
+      $env:GH_TOKEN = $ghToken
+      $env:GITHUB_TOKEN = $githubToken
+    }
+  } | Select-Object -Last 1
 } catch [InstallStop] {
   $message = "error: $($_.Exception.Message)"
   $code = $_.Exception.Code
-} finally {
-  $env:GH_HOST = $ghHostBefore
 }
 # Run as a file, the installer prints why it stopped and exits with its code.
 if ($PSCommandPath) {

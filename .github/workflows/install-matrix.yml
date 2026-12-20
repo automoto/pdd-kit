@@ -103,20 +103,9 @@ jobs:
           # No token, so the node-versions manifest lookup spends nothing of this repository's API budget.
           token: ''
 
-      # check-latest gets the newest release node-version names, not a runner's older cached one. This stops the job if
-      # the Node it got is still below package.json's engines floor.
       - name: Check Node.js against engines
         if: ${{ !matrix.leg.image }}
-        shell: bash
-        run: |
-          node -e '
-            const floor = require("./package.json").engines.node;
-            const want = /^>=(\d+)\.(\d+)\.(\d+)$/.exec(floor);
-            if (!want) throw new Error(`engines.node is "${floor}", not >=X.Y.Z`);
-            const have = process.versions.node.split(".").map(Number);
-            const order = [0, 1, 2].map(i => Math.sign(have[i] - Number(want[i + 1]))).find(sign => sign !== 0) ?? 0;
-            if (order < 0) { console.error(`Node.js ${process.versions.node} is below engines.node ${floor}`); process.exit(1); }
-            console.log(`Node.js ${process.versions.node} meets engines.node ${floor}`);'
+        run: node .github/scripts/check-node.mjs
 
       - name: Find the newest release, and whether it has a build for this platform
         id: release
@@ -145,7 +134,7 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           if [ -n "${IMAGE:-}" ]; then
-            exec docker exec -i -e HOME -e PDD_KIT_TOOLS_HOME -e INSTALL_MATRIX_PLATFORM -e GITHUB_STEP_SUMMARY -e GH_TOKEN \
+            exec docker exec -i -e HOME -e PDD_KIT_TOOLS_HOME -e INSTALL_MATRIX_PLATFORM -e GITHUB_STEP_SUMMARY \
               -e PATH="$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" -w "$PWD" leg "$@"
           fi
           if [ -n "${NO_RUNNER_RUST:-}" ]; then
@@ -158,8 +147,6 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then cygpath -w "$base/bin" >> "$GITHUB_PATH"; else echo "$base/bin" >> "$GITHUB_PATH"; fi
           echo "BASE=$base" >> "$GITHUB_ENV"
           if [ -n "$IMAGE" ]; then
-            # What a person installs first on Alpine: bash and curl for the installer, git, the GitHub CLI for a
-            # repository that needs their sign-in.
             packages=(bash curl git github-cli)
             docker run -d --name leg -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -v "$RUNNER_TEMP:$RUNNER_TEMP" "$IMAGE" tail -f /dev/null
             docker exec leg apk add --no-cache "${packages[@]}"
@@ -169,7 +156,6 @@ jobs:
         env:
           TAG: ${{ steps.release.outputs.tag }}
           BUILT: ${{ steps.release.outputs.built }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           home="$BASE/release-home"
           mkdir -p "$home"
@@ -200,11 +186,7 @@ jobs:
             echo "**pdd-kit ($INSTALL_MATRIX_PLATFORM)** $TAG: REFUSED, with the installer's message that it has no build for this machine" >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # The installer looks the releases up and downloads one with the GitHub CLI's sign-in, as the installation guide's
-      # "Install with your GitHub sign-in" says, when GitHub needs it.
       - name: Install with no options
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           home="$BASE/default-home"
           mkdir -p "$home"
@@ -267,20 +249,9 @@ jobs:
           # No token, so the node-versions manifest lookup spends nothing of this repository's API budget.
           token: ''
 
-      # check-latest gets the newest release node-version names, not a runner's older cached one. This stops the job if
-      # the Node it got is still below package.json's engines floor.
       - name: Check Node.js against engines
         if: ${{ !matrix.leg.image }}
-        shell: bash
-        run: |
-          node -e '
-            const floor = require("./package.json").engines.node;
-            const want = /^>=(\d+)\.(\d+)\.(\d+)$/.exec(floor);
-            if (!want) throw new Error(`engines.node is "${floor}", not >=X.Y.Z`);
-            const have = process.versions.node.split(".").map(Number);
-            const order = [0, 1, 2].map(i => Math.sign(have[i] - Number(want[i + 1]))).find(sign => sign !== 0) ?? 0;
-            if (order < 0) { console.error(`Node.js ${process.versions.node} is below engines.node ${floor}`); process.exit(1); }
-            console.log(`Node.js ${process.versions.node} meets engines.node ${floor}`);'
+        run: node .github/scripts/check-node.mjs
 
       # TLC needs Java, which a person installs: pdd-kit installs the TLA+ tools but not Java.
       - name: Setup Java
@@ -353,8 +324,6 @@ jobs:
           echo 'CC=C:/msys64/ucrt64/bin/gcc.exe' >> "$GITHUB_ENV"
 
       - name: install (${{ matrix.backend }})
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: in-leg node scripts/install-matrix.ts install "$BACKEND" --project "$PROJECT"
 
       - name: prove (${{ matrix.backend }})

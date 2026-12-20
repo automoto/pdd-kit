@@ -17,6 +17,7 @@ import { verus, verusBootstrap, verusRelease } from "../src/backends/verus/index
 import { repositoryRoot } from "../src/plans/plan-tests.ts";
 import { temporary } from "./support/hermetic.ts";
 import { fakeLscPackage } from "./support/lemmascript-project.ts";
+import { verifierCurl } from "./support/offline-tools.ts";
 import { zip } from "./support/zip.ts";
 
 const posixOnly = { skip: process.platform === "win32" && "plants POSIX shell scripts" };
@@ -94,7 +95,7 @@ async function programsEverywhere(t: TestContext, names: readonly string[]) {
   return { planted, standIns, ran, started, env: { NODE_OPTIONS: `--import=${pathToFileURL(marker).href}` } };
 }
 
-test("no pdd-kit command, run in a project that holds a program of every name pdd-kit starts with the project on PATH every way, runs one of them, even when a verifier needs a GitHub sign-in", { timeout: 900_000 }, async t => {
+test("no pdd-kit command, run in a project that holds a program of every name pdd-kit starts with the project on PATH every way, runs one of them, even when it downloads a public verifier archive", { timeout: 900_000 }, async t => {
   const { planted, standIns, ran, started, env: marking } = await programsEverywhere(t, startedNames);
   const home = await realpath(temporary("pdd-kit-planted-home-"));
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -118,7 +119,8 @@ test("no pdd-kit command, run in a project that holds a program of every name pd
   const temp = temporary("pdd-kit-planted-temp-");
   const windows = process.platform === "win32" ? { SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec, TEMP: temp, TMP: temp, USERPROFILE: home } : {};
   const env = {
-    ...windows, ...marking, HOME: home, PDD_KIT_TOOLS_HOME: join(home, "tools"), HTTPS_PROXY: dead, HTTP_PROXY: dead, npm_config_offline: "true",
+    ...windows, HOME: home, PDD_KIT_TOOLS_HOME: join(home, "tools"), HTTPS_PROXY: dead, HTTP_PROXY: dead, npm_config_offline: "true",
+    NODE_OPTIONS: [marking.NODE_OPTIONS, verifierCurl].filter(Boolean).join(" "),
     PATH: ["", ".", join("..", basename(planted)), standIns].join(delimiter),
   };
   const pddKit = join(repository, "packages", "core", "bin", "pdd-kit.mjs");
@@ -137,7 +139,7 @@ test("no pdd-kit command, run in a project that holds a program of every name pd
   ];
   for (const [args, reached, changed] of runs) {
     await rm(join(standIns, "started"), { force: true });
-    const run = spawnSync(process.execPath, args, { cwd: planted, env: { ...env, ...changed, NODE_OPTIONS: marking.NODE_OPTIONS }, encoding: "utf8", timeout: 120_000, windowsHide: true });
+    const run = spawnSync(process.execPath, args, { cwd: planted, env: { ...env, ...changed }, encoding: "utf8", timeout: 120_000, windowsHide: true });
     const what = `${relative(repository, args[0]!)} ${args.slice(1).join(" ")}${changed ? " with no pinned lsc installed" : ""}`;
     const output = `${run.stdout}${run.stderr}`;
     assert.equal(run.error, undefined, `${what}: ${run.error?.message}`);
@@ -146,11 +148,9 @@ test("no pdd-kit command, run in a project that holds a program of every name pd
     if (reached === "archive" || reached === "archive-with-progress") {
       const progressLookup = reached === "archive-with-progress" ? ["git"] : [];
       assert.equal(run.status, 1, `${what}: ${output}`);
-      if (/has no build of it for this platform|needs glibc [\d.]+ or later/.test(output)) {
-        assert.deepEqual([...started()], progressLookup, `${what}: ${output}`);
-      } else {
-        assert.match(output, /githubnext\/pdd-kit.*GitHub sign-in/, what);
-        assert.deepEqual([...started()], [...progressLookup, "gh"], `${what}: ${output}`);
+      assert.deepEqual([...started()], progressLookup, `${what}: ${output}`);
+      if (!/has no build of it for this platform|needs glibc [\d.]+ or later/.test(output)) {
+        assert.match(output, /curl couldn't download https:\/\/github\.com\/githubnext\/pdd-kit\/releases\/download\/tools-[\d.]+\/\S+\.zip \(exit 7\)/, what);
       }
     } else if (process.platform === "win32") assert.ok(started().size > 0 || named || /isn't in any absolute folder of PATH|is no program file PATH names/.test(output), `${what} looked no program up:\n${output}`);
     else if (reached instanceof RegExp) assert.match(output, reached, what);

@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { fakeLscPackage } from "./support/lemmascript-project.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
+import { verifierCurl } from "./support/offline-tools.ts";
 
 const bin = join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "bin", "pdd-kit.mjs");
 const posix = { skip: process.platform === "win32" ? "the programs are found on a POSIX PATH here" : false };
@@ -23,13 +24,13 @@ test("a tool whose program isn't installed exits 1 with the fix instead of a rep
   await writeFile(join(home, "a.cs"), "class A {}\n");
   await writeFile(join(home, "a.ts"), "export function f(x: number): number { return x; }\n");
   const run = (args: string[]) => new Promise<{ code: number; stdout: string; stderr: string }>(done => {
-    execFile(process.execPath, [bin, "tool", ...args], { cwd: home, env: { HOME: home, PATH: onlyNode, PDD_KIT_TOOLS_HOME: join(home, "tools") }, timeout: 120_000 }, (error, stdout, stderr) =>
+    execFile(process.execPath, [bin, "tool", ...args], { cwd: home, env: { HOME: home, PATH: onlyNode, PDD_KIT_TOOLS_HOME: join(home, "tools"), NODE_OPTIONS: verifierCurl, PDD_TEST_CURL_MISSING: "1" }, timeout: 120_000 }, (error, stdout, stderr) =>
       done({ code: error ? Number(error.code ?? 1) : 0, stdout, stderr }));
   });
   const cases: [string[], RegExp][] = [
     [["verus", "report", "--crate", home], /^verus report couldn't run: cargo isn't installed or isn't on PATH \(.+\)\. Install Rust with rustup; pdd-setup installs the toolchain Verus pins\.\n$/],
     [["verus", "build", "--crate", home], /^verus build couldn't run: cargo isn't installed or isn't on PATH /],
-    [["lemmascript", "report", "a.ts"], /^lemmascript report couldn't run: lemmascript \S+ isn't installed.*githubnext\/pdd-kit.*there is no gh on PATH.*gh auth login/],
+    [["lemmascript", "report", "a.ts"], /^lemmascript report couldn't run: lemmascript \S+ isn't installed.*githubnext\/pdd-kit.*there is no curl in the system's folders/],
     [["pulse-c", "survey", "a.c"], /^pulse-c survey couldn't run: PAL isn't built at \S+\. Run pdd-setup, which installs PAL at [0-9a-f]{40}\.\n$/],
     [["pulse-c", "report", "a.c"], /^pulse-c report couldn't run: PAL isn't built at \S+\. Run pdd-setup/],
     [["pulse-csharp", "report", "a.cs"], /^pulse-csharp report couldn't run: palcs isn't built at \S+\. Run pdd-kit tool pulse-csharp install to install the pinned palcs archive\.\n$/],

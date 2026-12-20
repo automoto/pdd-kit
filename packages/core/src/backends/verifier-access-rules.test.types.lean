@@ -6,14 +6,14 @@ import LemmaScript
 opaque installAction (usable : Bool) (offline : Bool) : String
 @[grind] axiom installAction_spec (usable : Bool) (offline : Bool) : (installAction usable offline = "reuse" ↔ usable) ∧ (installAction usable offline = "offline" ↔ ¬(usable) ∧ offline) ∧ (installAction usable offline = "install" ↔ ¬(usable) ∧ ¬(offline))
 
-opaque archiveRoute (requestedSignIn : Bool) (pinnedSource : Bool) : String
-@[grind] axiom archiveRoute_spec (requestedSignIn : Bool) (pinnedSource : Bool) : (archiveRoute requestedSignIn pinnedSource = "authenticated" ↔ requestedSignIn ∧ pinnedSource) ∧ (archiveRoute requestedSignIn pinnedSource = "independent" ↔ ¬(requestedSignIn) ∧ ¬(pinnedSource)) ∧ (archiveRoute requestedSignIn pinnedSource = "invalid" ↔ requestedSignIn ≠ pinnedSource)
+opaque archiveRoute (requestedTools : Bool) (pinnedSource : Bool) : String
+@[grind] axiom archiveRoute_spec (requestedTools : Bool) (pinnedSource : Bool) : (archiveRoute requestedTools pinnedSource = "pinned" ↔ requestedTools ∧ pinnedSource) ∧ (archiveRoute requestedTools pinnedSource = "independent" ↔ ¬(requestedTools) ∧ ¬(pinnedSource)) ∧ (archiveRoute requestedTools pinnedSource = "invalid" ↔ requestedTools ≠ pinnedSource)
 
-opaque verifierRequest (route : String) (canSignIn : Bool) : Bool
-@[grind] axiom verifierRequest_spec (route : String) (canSignIn : Bool) : (verifierRequest route canSignIn ↔ route = "authenticated" ∧ canSignIn)
+opaque verifierRequest (route : String) (curlAvailable : Bool) : Bool
+@[grind] axiom verifierRequest_spec (route : String) (curlAvailable : Bool) : (verifierRequest route curlAvailable ↔ route = "pinned" ∧ curlAvailable)
 
-opaque verifierTransfer (requested : Bool) (completed : Bool) (admitted : Bool) : Bool
-@[grind] axiom verifierTransfer_spec (requested : Bool) (completed : Bool) (admitted : Bool) : (verifierTransfer requested completed admitted ↔ requested ∧ completed ∧ admitted)
+opaque verifierTransfer (requested : Bool) (archiveWritten : Bool) (exitZero : Bool) : Bool
+@[grind] axiom verifierTransfer_spec (requested : Bool) (archiveWritten : Bool) (exitZero : Bool) : (verifierTransfer requested archiveWritten exitZero ↔ requested ∧ archiveWritten ∧ exitZero)
 
 opaque archiveAction (downloaded : Bool) (digestMatches : Bool) : String
 @[grind] axiom archiveAction_spec (downloaded : Bool) (digestMatches : Bool) : (archiveAction downloaded digestMatches = "unpack" ↔ downloaded ∧ digestMatches) ∧ (archiveAction downloaded digestMatches = "mismatch" ↔ downloaded ∧ ¬(digestMatches)) ∧ (archiveAction downloaded digestMatches = "stop" ↔ ¬(downloaded))
@@ -32,7 +32,7 @@ def spotOfflineMiss  : String :=
 def spotOnlineMiss  : String :=
   installAction false false
 
-def spotSignedSource  : String :=
+def spotPinnedSource  : String :=
   archiveRoute true true
 
 def spotIndependentSource  : String :=
@@ -44,25 +44,28 @@ def spotOtherSource  : String :=
 def spotMissingSelector  : String :=
   archiveRoute false true
 
-def spotMissingSignIn  : Bool :=
-  verifierRequest "authenticated" false
+def spotMissingCurl  : Bool :=
+  verifierRequest "pinned" false
 
-def spotAdmittedTransfer  : Bool :=
+def spotInvalidRequest  : Bool :=
+  verifierRequest (archiveRoute true false) true
+
+def spotPinnedTransfer  : Bool :=
   verifierTransfer (verifierRequest (archiveRoute true true) true) true true
 
 def spotIndependentTransfer  : Bool :=
   verifierTransfer (verifierRequest (archiveRoute false false) true) true true
 
-def spotDeniedTransfer  : Bool :=
+def spotCurlFailure  : Bool :=
   verifierTransfer true true false
 
-def spotInterruptedTransfer  : Bool :=
+def spotMissingOutput  : Bool :=
   verifierTransfer true false true
 
-def spotApprovedArchive  : String :=
+def spotMatchingArchive  : String :=
   archiveAction (verifierTransfer true true true) true
 
-def spotRefusedArchive  : String :=
+def spotFailedArchive  : String :=
   archiveAction (verifierTransfer true true false) true
 
 def spotWrongDigest  : String :=

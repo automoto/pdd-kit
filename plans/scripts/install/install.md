@@ -16,7 +16,7 @@ Status: draft
 
 [PDD Kit scope and limits](../../../research/verification-scope.md)
 
-**Conditions and security:** Verify the selected archive before replacing an existing copy. A changed checksum must leave the current installation usable. Check the release archive before replacing files.
+**Conditions and security:** Refuse a command path owned by someone else before downloading or replacing the app. Verify the selected archive before moving an existing copy. If a check fails before commit, keep the old copy. See the [release installation model and its limits](../../../research/scripts/install/install.md#release-installation-model).
 
 Related operations: [`install.ps1`](install-powershell.md), [`install.cmd`](install-cmd.md), [`pdd-kit uninstall`](../../packages/setup/uninstall/uninstall.md), [`release.yml`](../../.github/workflows/release.md).
 
@@ -465,12 +465,12 @@ Scenario: install.ps1 updates an older prerelease to 0.0.1
 </details>
 
 <details>
-<summary>Scenario: without a sign-in, install.sh takes the latest stable tag from GitHub's JSON</summary>
+<summary>Scenario: without a sign-in, install.sh takes the latest stable tag from GitHub's release page</summary>
 
 ```gherkin
 @integration @passed
-Scenario: without a sign-in, install.sh takes the latest stable tag from GitHub's JSON
-  Given the test response from releases/latest names 0.0.1
+Scenario: without a sign-in, install.sh takes the latest stable tag from GitHub's release page
+  Given the public releases/latest redirect names 0.0.1
   When  install.sh runs without a sign-in on Linux x64
   Then  it downloads releases/download/0.0.1/pdd-kit-0.0.1-linux-x64.tar.gz
 ```
@@ -698,17 +698,17 @@ sequenceDiagram
     participant I as install.sh
     R->>I: archive + SHA256SUMS + attestation bundle
     I->>I: SHA-256 matches? If not, refuse
-    alt gh 2.52 or later, signed in to github.com
-        I->>I: gh attestation verify through GitHub's API, refuse if it fails
-    else gh 2.52 or later, not signed in, SHA256SUMS lists the bundle
-        I->>I: check the bundle's SHA-256, then gh attestation verify --bundle, refuse if either fails
+    alt gh supports the check and SHA256SUMS lists the bundle
+        I->>I: check the bundle's SHA-256, then verify the archive with the bundle
+    else signed-in gh supports the check but the release lists no bundle
+        I->>I: verify the archive through GitHub's API
     else no gh, a gh older than 2.52, or no bundle without a sign-in
-        I->>I: warn now and again last: provenance not checked, and how to check it
+        I->>I: warn that only the checksum was checked
     end
     I-->>I: install, or refuse and keep the old copy
 ```
 
-**Caption:** The installer always checks the SHA-256 before it changes anything. A signed-in gh 2.52 or later verifies the provenance through GitHub's API. Without a sign-in, it verifies with the release's attestation bundle. With no gh, an older gh, or no bundle and no sign-in, the installer warns twice that it checked the SHA-256 only, and says how to check the provenance.
+**Caption:** The installer checks the archive's SHA-256 first. A compatible GitHub CLI verifies the signed bundle without a sign-in. If an older release lacks a bundle, a signed-in CLI can verify it online. An unavailable verifier produces a warning. A failed verification stops the install.
 
 **Tests**
 
@@ -739,12 +739,12 @@ Scenario: refuses a release file gh can't verify the build provenance of
 </details>
 
 <details>
-<summary>Scenario: a gh that holds a sign-in gh auth status can't confirm still checks build provenance, and refuses a file it can't verify</summary>
+<summary>Scenario: a signed-in gh checks a legacy release without a bundle and refuses a file it can't verify</summary>
 
 ```gherkin
 @integration @passed
-Scenario: a gh that holds a sign-in gh auth status can't confirm still checks build provenance, and refuses a file it can't verify
-  Given a gh signed in to github.com that gh auth status can't confirm, and a file gh can't verify
+Scenario: a signed-in gh checks a legacy release without a bundle and refuses a file it can't verify
+  Given a release without a bundle, a signed-in gh and a file it cannot verify
   When  install.sh runs
   Then  gh checks the provenance
   And   it refuses the file
@@ -767,15 +767,15 @@ Scenario: a gh that isn't signed in checks build provenance with the release's a
 </details>
 
 <details>
-<summary>Scenario: without a gh that can check build provenance it installs the release, and says at once and again last that the provenance wasn't checked, and how to check it</summary>
+<summary>Scenario: without a gh that can check build provenance it installs the release, and says once that the provenance wasn't checked, and how to check it</summary>
 
 ```gherkin
 @integration @passed
-Scenario: without a gh that can check build provenance it installs the release, and says at once and again last that the provenance wasn't checked, and how to check it
+Scenario: without a gh that can check build provenance it installs the release, and says once that the provenance wasn't checked, and how to check it
   Given no gh that can check build provenance
   When  install.sh runs
   Then  it installs the release
-  And   it warns at once and again last that the provenance wasn't checked, and how to check it
+  And   it warns once that the provenance wasn't checked and links to verification instructions
 ```
 
 </details>

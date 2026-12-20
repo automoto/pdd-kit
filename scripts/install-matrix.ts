@@ -94,9 +94,10 @@ export async function install(
   const pathFile = join(await mkdtemp(join(tmpdir(), "install-matrix-path-")), "github-path");
   await writeFile(pathFile, "");
   const path: string[] = [];
-  const run = async (line: string, download = false) => {
+  const run = async (line: string) => {
     const child: NodeJS.ProcessEnv = { ...withPath(env, path), GITHUB_PATH: pathFile };
-    if (!download) delete child.GH_TOKEN;
+    delete child.GH_TOKEN;
+    delete child.GITHUB_TOKEN;
     const ran = await sh(line, project, child);
     for (const folder of (await readFile(pathFile, "utf8")).split(/\r?\n/)) if (folder !== "" && !path.includes(folder)) path.push(folder);
     await writeFile(pathFile, "");
@@ -109,7 +110,7 @@ export async function install(
     // A refusal must come before anything is installed: a folder that any command of this install left counts.
     const had = await toolFolders(env);
     for (const [index, command] of backend.setup.install.entries()) {
-      const ran = await run(shellLine(command), true);
+      const ran = await run(shellLine(command));
       if (ran.code === 0) continue;
       const refused = ran.out.split(/\r?\n/).find(line => refusal.test(line));
       if (refused === undefined) return outcome("failed", `install command ${index + 1} of ${backend.setup.install.length} exited ${ran.code}: ${lastLine(ran.out)}`);

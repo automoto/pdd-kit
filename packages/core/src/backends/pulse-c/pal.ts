@@ -193,7 +193,12 @@ export async function survey(files: readonly string[], cwd: string, signal: Abor
  * have the pinned SHA-256 from either.
  */
 export const palLlvmDarwinX64 = {
-    micromamba: { version: "2.10.0-0", url: "https://github.com/mamba-org/micromamba-releases/releases/download/2.10.0-0/micromamba-osx-64", sha256: "8421462a1ef1df9f7acd114f9e2a24c1332ce4f4e29f44465b4acb44e2755172" },
+    micromamba: {
+        version: "2.10.0-0",
+        url: "https://conda.anaconda.org/conda-forge/osx-64/micromamba-2.10.0-0.tar.bz2",
+        sha256: "17b20c4271d65c030a5c86788f5ca86eb575187209f626edabdb8c6a875c6838",
+        executableSha256: "8421462a1ef1df9f7acd114f9e2a24c1332ce4f4e29f44465b4acb44e2755172",
+    },
     sources: [
         { package: "libiconv", file: "libiconv-1.18.tar.gz", url: "https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.18.tar.gz", mirror: "https://mirrors.kernel.org/gnu/libiconv/libiconv-1.18.tar.gz", sha256: "3b08f5f4f9b4eb82f151a7040bfd6fe6c6fb922efe4b1659c66ea933276965e8" },
         { package: "libiconv", file: "libiconv-feedstock-c7fdcb1b68d6579a08d0c5dc5f34cbbf38780538.tar.gz", url: "https://github.com/conda-forge/libiconv-feedstock/archive/c7fdcb1b68d6579a08d0c5dc5f34cbbf38780538.tar.gz", sha256: "2b622d73b331f3129445323170d2d0c9b8a4779ad0325916b19fde143f65cd22" },

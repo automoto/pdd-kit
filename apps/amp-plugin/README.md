@@ -42,7 +42,7 @@ The `pdd-kit` plugin gives the Amp CLI skills and tools for formal verification.
 ## Requirements
 
 - The Amp CLI, signed in.
-- Node.js 24.20 or later, for the installer. To check, run `node --version`.
+- Node.js with built-in TypeScript support and `npm` on your `PATH`. Use a current LTS release.
 
 ## Install
 
@@ -57,8 +57,6 @@ The `pdd-kit` plugin gives the Amp CLI skills and tools for formal verification.
    ```powershell
    irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1 | iex
    ```
-
-   If the download fails with a `404` error, use the command in [Install with your GitHub sign-in](../../docs/getting-started/installation.md#install-with-your-github-sign-in). It takes the same options.
 
    Look for Amp in the installer summary. If it's missing, check that `amp` is on your `PATH`, then run `pdd-kit setup`.
 

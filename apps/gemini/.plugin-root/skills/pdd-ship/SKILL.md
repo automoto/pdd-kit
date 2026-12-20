@@ -62,9 +62,9 @@ when you add the CI gate with `pdd-kit tool progress record <key> <step>`.
   say so as a blocker rather than presenting the release as ready.
 - **CI gate.** In the project's existing CI, add the backend's install steps (cached by the keys it names)
   and its check, failing the job on a non-zero exit, before any step that publishes or deploys. CI
-  needs `pdd-kit` on `PATH` for `pdd-kit tool <backend> install`. When the tools aren't cached, the
-  runner's `gh` must be able to read the pinned release. Report missing access as a blocker. Don't put
-  credentials in the workflow or give them to untrusted jobs. The proof steps run the installed tools
+  needs `pdd-kit` on `PATH` for `pdd-kit tool <backend> install`. For uncached tools, the runner needs
+  system `curl` and network access to the pinned public release. Don't add a token for this download.
+  The proof steps run the installed tools
   and the checks committed in the project: write each file the knowledge lists
   for CI with the command it names, beside the verified code, and include it in the change; write them
   again whenever pdd-kit or the backend's tools change. Put those steps in the workflow itself, their

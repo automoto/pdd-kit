@@ -13,22 +13,22 @@ method installAction (usable : Bool) (offline : Bool) returns (res : String)
   do
     return Pure.installAction usable offline
 
-method archiveRoute (requestedSignIn : Bool) (pinnedSource : Bool) returns (res : String)
-  ensures ensures_1: (res = "authenticated" ↔ requestedSignIn ∧ pinnedSource : Prop)
-  ensures ensures_2: (res = "independent" ↔ ¬(requestedSignIn) ∧ ¬(pinnedSource) : Prop)
-  ensures ensures_3: (res = "invalid" ↔ requestedSignIn ≠ pinnedSource : Prop)
+method archiveRoute (requestedTools : Bool) (pinnedSource : Bool) returns (res : String)
+  ensures ensures_1: (res = "pinned" ↔ requestedTools ∧ pinnedSource : Prop)
+  ensures ensures_2: (res = "independent" ↔ ¬(requestedTools) ∧ ¬(pinnedSource) : Prop)
+  ensures ensures_3: (res = "invalid" ↔ requestedTools ≠ pinnedSource : Prop)
   do
-    return Pure.archiveRoute requestedSignIn pinnedSource
+    return Pure.archiveRoute requestedTools pinnedSource
 
-method verifierRequest (route : String) (canSignIn : Bool) returns (res : Bool)
-  ensures ensures_1: (res ↔ route = "authenticated" ∧ canSignIn : Prop)
+method verifierRequest (route : String) (curlAvailable : Bool) returns (res : Bool)
+  ensures ensures_1: (res ↔ route = "pinned" ∧ curlAvailable : Prop)
   do
-    return Pure.verifierRequest route canSignIn
+    return Pure.verifierRequest route curlAvailable
 
-method verifierTransfer (requested : Bool) (completed : Bool) (admitted : Bool) returns (res : Bool)
-  ensures ensures_1: (res ↔ requested ∧ completed ∧ admitted : Prop)
+method verifierTransfer (requested : Bool) (archiveWritten : Bool) (exitZero : Bool) returns (res : Bool)
+  ensures ensures_1: (res ↔ requested ∧ archiveWritten ∧ exitZero : Prop)
   do
-    return Pure.verifierTransfer requested completed admitted
+    return Pure.verifierTransfer requested archiveWritten exitZero
 
 method archiveAction (downloaded : Bool) (digestMatches : Bool) returns (res : String)
   ensures ensures_1: (res = "unpack" ↔ downloaded ∧ digestMatches : Prop)

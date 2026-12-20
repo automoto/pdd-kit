@@ -8,13 +8,13 @@
 
 The shared installer checks include a passing Windows refusal case: the existing copy survives a checksum mismatch. [Shared cases](../../../plans/scripts/install/install.md#invariants).
 
-The Windows path uses the same release checksum policy as the shell installer.
+The Windows path uses the same release checksum policy as the shell installer. The [shared installation model](install.md#release-installation-model) checks the Windows-specific order of replacement and rollback. Unlike Bash, Windows must prepare dependencies at the final path. The model checks that the old copy remains recoverable until the new CLI starts and records its files.
 
 ## Proof strategy
 
 Compare the installed files before and after a failed checksum check, then retry with a known archive.
 
-This is a proposed test strategy. The boundary example is not a proof for other inputs.
+The local PowerShell 7 trace replay uses simulated Windows services. It complements the native Windows tests and is not a proof of the operating system or script interpreter.
 
 **Trust boundary:** The checksum list must come from the selected release.
 

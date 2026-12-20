@@ -66,7 +66,7 @@ export async function latestStableRelease(fetchRelease?: typeof fetch, env: Node
       headers: { accept: "application/vnd.github+json", "user-agent": "pdd-kit" },
       signal: AbortSignal.timeout(lookupTimeoutMs),
     });
-    if (response.status === 404) throw new Error("GitHub names no stable release of PDD Kit yet, or needs a sign-in with gh to show it");
+    if (response.status === 404) throw new Error("GitHub returned no stable release of PDD Kit");
     if (!response.ok) throw new Error(`GitHub answered ${response.status} for PDD Kit's latest release`);
     tag = ((await response.json()) as { tag_name?: unknown }).tag_name;
   }

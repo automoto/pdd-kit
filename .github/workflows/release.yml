@@ -25,6 +25,8 @@ on:
       - "!packages/natives/kernel/tests/**"
       - "!**/*.test.ts"
       - .github/workflows/release.yml
+      - .github/scripts/check-node.mjs
+      - packages/core/bin/load-typescript.mjs
       - scripts/release-*.mjs
       - scripts/install.*
       - tests/release-install.test.ts
@@ -149,7 +151,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # The newest Node.js 24, not a runner's cached one: PDD Kit needs 24.20 or later.
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -158,19 +159,8 @@ jobs:
           # No token, so the node-versions manifest lookup spends nothing of this repository's API budget.
           token: ''
 
-      # check-latest gets the newest release node-version names, not a runner's older cached one. This stops the job if
-      # the Node it got is still below package.json's engines floor.
       - name: Check Node.js against engines
-        shell: bash
-        run: |
-          node -e '
-            const floor = require("./package.json").engines.node;
-            const want = /^>=(\d+)\.(\d+)\.(\d+)$/.exec(floor);
-            if (!want) throw new Error(`engines.node is "${floor}", not >=X.Y.Z`);
-            const have = process.versions.node.split(".").map(Number);
-            const order = [0, 1, 2].map(i => Math.sign(have[i] - Number(want[i + 1]))).find(sign => sign !== 0) ?? 0;
-            if (order < 0) { console.error(`Node.js ${process.versions.node} is below engines.node ${floor}`); process.exit(1); }
-            console.log(`Node.js ${process.versions.node} meets engines.node ${floor}`);'
+        run: node .github/scripts/check-node.mjs
 
       # HEAD still carries 0.0.0. Save the stamped tree before npm or the native build can change it.
       - name: Stamp the checkout and save the tree to archive
@@ -425,15 +415,8 @@ jobs:
           retention-days: 14
           overwrite: true
 
-  # This commit's own installers install the archives just built, before anything is published: install.sh on Linux
-  # and macOS, and on Alpine Linux in its x64 and arm64 containers; install.ps1 on Windows x64 and arm64, run as a file
-  # and as a script block, in Windows PowerShell and in PowerShell 7. Each install runs in a home of its own, checks that
-  # the native module loads, and its pdd-kit --version must name the release. The test's gh stand-in
-  # serves the built archives to the installers as `gh release download` would; on a tag's run every other gh command,
-  # the attestation check included, goes to the real gh. Off a tag there is no attestation yet, so the stand-in answers
-  # as a gh too old to check one, and the installers check the SHA-256 alone.
   install-check:
-    name: install ${{ matrix.os }}${{ matrix.container && format(' Alpine {0}', matrix.container) || '' }}
+    name: install ${{ matrix.os }}${{ matrix.container && format(' Alpine {0}', matrix.container) || '' }}${{ matrix.node && format(' Node {0}', matrix.node) || '' }}
     needs: [version, checksums, attest]
     if: ${{ !cancelled() && needs.checksums.result == 'success' && (needs.attest.result == 'success' || (needs.attest.result == 'skipped' && github.ref_type != 'tag')) }}
     runs-on: ${{ matrix.os }}
@@ -448,6 +431,12 @@ jobs:
         # installs run in that platform's Alpine container of `image`, on a runner of the same architecture.
         include:
           - os: ubuntu-latest
+            installs: 1
+          - os: ubuntu-latest
+            node: '22.18.0'
+            installs: 1
+          - os: ubuntu-latest
+            node: '24.14.1'
             installs: 1
           - os: ubuntu-latest
             container: linux/amd64
@@ -474,24 +463,13 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: ${{ matrix.node || '24' }}
           check-latest: true
           # No token, so the node-versions manifest lookup spends nothing of this repository's API budget.
           token: ''
 
-      # check-latest gets the newest release node-version names, not a runner's older cached one. This stops the job if
-      # the Node it got is still below package.json's engines floor.
       - name: Check Node.js against engines
-        shell: bash
-        run: |
-          node -e '
-            const floor = require("./package.json").engines.node;
-            const want = /^>=(\d+)\.(\d+)\.(\d+)$/.exec(floor);
-            if (!want) throw new Error(`engines.node is "${floor}", not >=X.Y.Z`);
-            const have = process.versions.node.split(".").map(Number);
-            const order = [0, 1, 2].map(i => Math.sign(have[i] - Number(want[i + 1]))).find(sign => sign !== 0) ?? 0;
-            if (order < 0) { console.error(`Node.js ${process.versions.node} is below engines.node ${floor}`); process.exit(1); }
-            console.log(`Node.js ${process.versions.node} meets engines.node ${floor}`);'
+        run: node .github/scripts/check-node.mjs
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

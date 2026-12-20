@@ -18,7 +18,7 @@ Status: draft
 
 **Boundary case:** Given a Windows release with a listed SHA-256, one byte of the downloaded archive changes. The required outcome: the installer rejects the archive before installing it.
 
-**Formal coverage:** The scenarios specify observable behavior. No end-to-end proof is claimed.
+**Formal coverage:** The [shared installation model](../../../research/scripts/install/install.md#release-installation-model) checks release selection, verification, replacement and rollback for bounded inputs. The scenarios specify observable behavior. No end-to-end proof is claimed.
 
 Related operations: [`install.sh`](install.md).
 

@@ -58,15 +58,14 @@ export function releaseMarkdown(text: string): string {
   }).join("\n");
 }
 
-/** The root changelog supplies the summary. Each package contributes its entries for this exact version. */
+/** Use the root summary when available. Otherwise merge the entries for this exact version. */
 export function buildReleaseNotes(version: string, changelogs: readonly string[]): string {
-  let summary = "";
   const sections = new Map<string, Map<string, string>>();
   for (const [index, changelog] of changelogs.entries()) {
     const release = changelog.replaceAll("\r\n", "\n").split(/^## /m).slice(1).find(block => block.startsWith(`[${version}]`));
     if (!release) continue;
     const [intro = "", ...blocks] = release.split("\n").slice(1).join("\n").split(/^### /m);
-    if (index === 0) summary = intro.trim();
+    if (index === 0 && intro.trim()) return releaseMarkdown(intro.trim());
     for (const block of blocks) {
       const [heading = "", ...lines] = block.split("\n");
       const title = heading.trim();
@@ -85,6 +84,5 @@ export function buildReleaseNotes(version: string, changelogs: readonly string[]
     const entries = sections.get(title);
     return entries ? [`### ${title}\n\n${[...entries.values()].join("\n")}`] : [];
   }).join("\n\n");
-  if (!summary || !details) return releaseMarkdown(summary || details);
-  return releaseMarkdown(`${summary}\n\n<details>\n<summary>Full changelog</summary>\n\n${details}\n\n</details>`);
+  return releaseMarkdown(details);
 }

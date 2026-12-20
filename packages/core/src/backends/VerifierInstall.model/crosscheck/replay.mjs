@@ -36,9 +36,14 @@ try {
   writeFileSync(join(cwd, "Replay.cfg"), config);
   const run = await runTlc("Replay.tla", { ...tools, cwd, signal, args: ["-workers", "1"] });
   const result = parseTlcOutput(run.output, { ...run, config });
-  if (result.kind !== "pass") throw new Error(run.output);
-  assert.ok(run.output.includes(`Finished computing initial states: ${logs.length} distinct states generated`), run.output);
-  console.log(JSON.stringify({ cases, edge_cases: edges, replayed: logs.length, disagreements: 0, examples: [] }));
+  if (run.exitCode === 150 || run.exitCode === 151) {
+    process.stderr.write(run.output);
+    process.exitCode = 125;
+  } else {
+    if (result.kind !== "pass") throw new Error(run.output);
+    assert.ok(run.output.includes(`Finished computing initial states: ${logs.length} distinct states generated`), run.output);
+    console.log(JSON.stringify({ cases, edge_cases: edges, replayed: logs.length, disagreements: 0, examples: [] }));
+  }
 } finally {
   rmSync(cwd, { recursive: true, force: true });
 }

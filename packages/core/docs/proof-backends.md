@@ -147,7 +147,7 @@ To add the proof to CI, ask your agent: "Ship the proof, and add it to CI." Its 
 2. Run `pdd-kit tool BACKEND knowledge`. Its CI section lists the install steps for the pinned tools, then the steps that check the proof.
 3. Add each of those steps to your CI job, in order. Each step must fail the job on a non-zero exit.
 
-Install PDD Kit on the runner first and put `pdd-kit` on `PATH`. The install step runs `pdd-kit tool BACKEND install`. For downloads, GitHub CLI (`gh`) must be signed in to github.com with read access to `githubnext/pdd-kit`. A token for a different repository may not have that access. Never expose credentials to untrusted code.
+Install PDD Kit on the runner first and put `pdd-kit` on `PATH`. The install step runs `pdd-kit tool BACKEND install`. The system `curl` needs network access to GitHub release downloads. No token or GitHub sign-in is required.
 
 The proof steps run the pinned tools and the committed gate. A broken proof fails the build. For example, on a runner with PDD Kit installed, a Verus job starts with:
 
@@ -308,7 +308,7 @@ Several plans can prove one crate in parallel, each on its own branch. First, wh
 
 ## Where the proof tools install
 
-PDD Kit reuses installed tools and installs missing verifiers on demand. To prepare a backend in advance, run `pdd-kit tool BACKEND install` in your project, then `pdd-kit tool BACKEND ready`. Downloads use GitHub CLI (`gh`) signed in to github.com with read access to `githubnext/pdd-kit`. Each archive comes from the release pinned by PDD Kit and must match its SHA-256 before it is unpacked. If a download or a platform check fails, PDD Kit stops rather than choosing another build.
+PDD Kit reuses installed tools and installs missing verifiers on demand. To prepare a backend in advance, run `pdd-kit tool BACKEND install` in your project, then `pdd-kit tool BACKEND ready`. PDD Kit downloads public archives with the system `curl`, without signing in. Each archive comes from the release pinned by PDD Kit and must match its SHA-256 before it is unpacked. If a download or a platform check fails, PDD Kit stops rather than choosing another build.
 
 - **Tools folder:** `~/.pdd-kit/tools/<tool>/<version>/`. To use another folder, set `PDD_KIT_TOOLS_HOME`.
 - **LemmaScript's `lsc`:** PDD Kit runs only the copy in its tools folder, and so does the committed trust gate. An `lsc` on your `PATH` is ignored, even one at the pinned version. On Windows, `pdd-kit tool lemmascript report` skips claimcheck, because its own `lsc extract` cannot be pinned to that copy.

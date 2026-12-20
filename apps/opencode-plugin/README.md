@@ -45,7 +45,7 @@ The plugin supports OpenCode 1 (`opencode-ai`) and OpenCode 2 (`@opencode/cli`).
 ## Requirements
 
 - OpenCode 1 or 2.
-- Node.js 24.20 or later, for the installer. To check, run `node --version`.
+- Node.js with built-in TypeScript support and `npm` on your `PATH`. Use a current LTS release.
 
 ## Install
 
@@ -60,8 +60,6 @@ The plugin supports OpenCode 1 (`opencode-ai`) and OpenCode 2 (`@opencode/cli`).
    ```powershell
    irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1 | iex
    ```
-
-   If the download fails with a `404` error, use the command in [Install with your GitHub sign-in](../../docs/getting-started/installation.md#install-with-your-github-sign-in). It takes the same options.
 
    Look for OpenCode in the installer summary. If it's missing, check that `opencode` is on your `PATH`, then run `pdd-kit setup`. Setup keeps your other settings and does not edit `opencode.jsonc`.
 

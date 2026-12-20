@@ -75,6 +75,10 @@ const jobs: Record<string, { backend: string; changes: Change[] }> = {
       before: "Install the pinned TLA+ tools",
       add: { run: 'echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"' },
       why: "the checkout's bootstrap uses the runner's Java 21 for TLC",
+    }, {
+      before: "Run TLC on every model configuration, failing on a violation, an error or a result TLC left unchecked",
+      add: { run: "npm ci --ignore-scripts --no-audit --no-fund\nnode scripts/ReleaseInstall.model/crosscheck/replay.mjs" },
+      why: "the installer replay checks real Bash operations and outcomes against TLC before exploring all model inputs",
     }],
   },
 };

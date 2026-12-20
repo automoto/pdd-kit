@@ -13,7 +13,7 @@ import { verifierPins, verifierRelease } from "./verifier-pins.ts";
 import { completeVerifierParts, matchingVerifierBuilds, selectVerifierPins, verifierFiles, type ArchiveBuild, type ArchivePin } from "./verifier-selection-rules.ts";
 
 export const verifierHost = "github.com";
-const verifierHosts = [verifierHost, "api.github.com", "release-assets.githubusercontent.com"];
+const verifierHosts = [verifierHost, "release-assets.githubusercontent.com"];
 const platforms: readonly Platform[] = [...new Set(verifierPins.flatMap(pin => pin.platform === null ? [] : [pin.platform]))];
 
 function partNumber(value: unknown): number {
@@ -42,7 +42,7 @@ export function verifierArtifacts(tool: string, version: string): ArtifactTable 
     files[platform] = archives.length === 1 ? archives[0]! : archives;
   }
   if (!Object.keys(files).length) throw new ToolInstallStop(tool, version, `${verifierRelease.tag} on ${verifierHost} has no archive for ${tool} ${version}.`);
-  return { base: `https://${verifierHost}/githubnext/pdd-kit/releases/download/${verifierRelease.tag}/`, signIn: "github", files };
+  return { base: `https://${verifierHost}/githubnext/pdd-kit/releases/download/${verifierRelease.tag}/`, source: "github", files };
 }
 
 /** The SHA-256 of a file, or undefined when it can't be read. */
@@ -138,7 +138,7 @@ export function verifierInstall(id: string, install: (cwd: string, signal: Abort
     help: {
       summary, usage: command,
       details: [
-        "PDD Kit reuses installed tools. To download archives from githubnext/pdd-kit, sign in to github.com with gh auth login.",
+        "PDD Kit reuses installed tools. It downloads missing archives from public GitHub releases and checks each pinned SHA-256 before unpacking.",
         `Run pdd-kit tool ${id} ready to check the installation.`,
       ],
       options: [],

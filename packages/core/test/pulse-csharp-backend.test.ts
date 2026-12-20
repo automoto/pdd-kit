@@ -136,7 +136,7 @@ test("a palcs that isn't built at the pinned commit is installed with pdd-setup'
     await rm(join(home, "src"), { recursive: true });
     await assert.rejects(pulseCsharp.supports(unit("Inc", clean), signal()), notInstalled);
     await assert.rejects(pulseCsharp.ensureTool(project, signal()), notInstalled);
-    assert.equal(palcsTool.artifacts?.().signIn, "github");
+    assert.equal(palcsTool.artifacts?.().source, "github");
     assert.deepEqual(palcsTool.install("x"), []);
 });
 

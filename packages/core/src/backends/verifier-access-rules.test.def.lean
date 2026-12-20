@@ -21,10 +21,10 @@ method spotOnlineMiss  returns (res : String)
   do
     return Pure.spotOnlineMiss
 
-method spotSignedSource  returns (res : String)
-  ensures ensures_1: (res = "authenticated" : Prop)
+method spotPinnedSource  returns (res : String)
+  ensures ensures_1: (res = "pinned" : Prop)
   do
-    return Pure.spotSignedSource
+    return Pure.spotPinnedSource
 
 method spotIndependentSource  returns (res : String)
   ensures ensures_1: (res = "independent" : Prop)
@@ -41,40 +41,45 @@ method spotMissingSelector  returns (res : String)
   do
     return Pure.spotMissingSelector
 
-method spotMissingSignIn  returns (res : Bool)
+method spotMissingCurl  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotMissingSignIn
+    return Pure.spotMissingCurl
 
-method spotAdmittedTransfer  returns (res : Bool)
+method spotInvalidRequest  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotInvalidRequest
+
+method spotPinnedTransfer  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotAdmittedTransfer
+    return Pure.spotPinnedTransfer
 
 method spotIndependentTransfer  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
     return Pure.spotIndependentTransfer
 
-method spotDeniedTransfer  returns (res : Bool)
+method spotCurlFailure  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotDeniedTransfer
+    return Pure.spotCurlFailure
 
-method spotInterruptedTransfer  returns (res : Bool)
+method spotMissingOutput  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotInterruptedTransfer
+    return Pure.spotMissingOutput
 
-method spotApprovedArchive  returns (res : String)
+method spotMatchingArchive  returns (res : String)
   ensures ensures_1: (res = "unpack" : Prop)
   do
-    return Pure.spotApprovedArchive
+    return Pure.spotMatchingArchive
 
-method spotRefusedArchive  returns (res : String)
+method spotFailedArchive  returns (res : String)
   ensures ensures_1: (res = "stop" : Prop)
   do
-    return Pure.spotRefusedArchive
+    return Pure.spotFailedArchive
 
 method spotWrongDigest  returns (res : String)
   ensures ensures_1: (res = "mismatch" : Prop)

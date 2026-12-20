@@ -1,0 +1,17 @@
+{
+  "replay": ["node", "replay.mjs"],
+  "files": [
+    "scripts/install.sh",
+    "scripts/install.ps1",
+    "packages/setup/src/installed-copy.ts",
+    "packages/setup/src/copy-plan.ts",
+    "tests/support/install-world.ts",
+    "scripts/ReleaseInstall.model/ReleaseInstall.tla",
+    "scripts/ReleaseInstall.model/ReleaseInstallSpec.tla",
+    "scripts/ReleaseInstall.model/MCReleaseInstall.tla",
+    "scripts/ReleaseInstall.model/crosscheck/TraceReleaseInstall.tla",
+    "scripts/ReleaseInstall.model/crosscheck/TraceReleaseInstall.cfg",
+    "scripts/ReleaseInstall.model/crosscheck/record.mjs",
+    "scripts/ReleaseInstall.model/crosscheck/replay.mjs"
+  ]
+}

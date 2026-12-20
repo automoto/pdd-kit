@@ -41,6 +41,15 @@ fetch_pinned() { # <file> <url> <sha256> [<mirror>]: from <url>, or from <mirror
   [ "$found" = "$3" ] || { rm -f "$1.part"; fail "$2 has SHA-256 $found, not the pinned $3"; }
   mv "$1.part" "$1"
 }
+fetch_micromamba() {
+  local archive="$1/micromamba.tar.bz2" executable="$1/micromamba" found
+  fetch_pinned "$archive" "$MICROMAMBA_URL" "$MICROMAMBA_SHA256"
+  tar -xOjf "$archive" bin/micromamba > "$executable.part"
+  found="$(shasum -a 256 "$executable.part" | cut -d' ' -f1)"
+  [ "$found" = "$MICROMAMBA_EXECUTABLE_SHA256" ] || { rm -f "$executable.part"; fail "bin/micromamba has SHA-256 $found, not the pinned $MICROMAMBA_EXECUTABLE_SHA256"; }
+  chmod +x "$executable.part"
+  mv "$executable.part" "$executable"
+}
 # The runner marked "any" stages what isn't one platform's: the exact source of each LGPL library a PAL package bundles
 # (palLlvmDarwinX64.sources, palWindowsSources), which the release carries unchanged beside the tool set.
 if [ "$PLATFORM" = any ]; then
@@ -85,8 +94,7 @@ fetch() {
       done
       if [ "$PLATFORM" = darwin-x64 ]; then
         mkdir -p "$work/conda/pkgs"
-        fetch_pinned "$work/conda/micromamba" "$MICROMAMBA_URL" "$MICROMAMBA_SHA256"
-        chmod +x "$work/conda/micromamba"
+        fetch_micromamba "$work/conda"
         echo @EXPLICIT > "$work/conda/explicit.txt"
         while read -r url sha256; do
           fetch_pinned "$work/conda/pkgs/${url##*/}" "$url" "$sha256"

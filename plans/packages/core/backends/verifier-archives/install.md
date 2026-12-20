@@ -16,7 +16,7 @@ Status: draft
 
 [PDD Kit scope and limits](../../../../../research/verification-scope.md) · [VerifierInstall correspondence](../../../../../research/packages/core/backends/verifier-archives/tool-publication-model.md)
 
-**Conditions and security:** New verifier archives use the configured release source and pinned digests. Installation alone does not establish that the backend's ready check passes.
+**Conditions and security:** New verifier archives use the pinned public release and verified digests. They require no GitHub sign-in. Offline misses, failed transfers and digest mismatches stop installation. Installation alone does not establish that the backend's ready check passes.
 
 **Boundary case:** Given ATOMIC_OFFLINE=1 on a supported Linux host and PDD_KIT_TOOLS_HOME points to an empty folder, I run pdd-kit tool tla install. The required outcome: the command reports an offline session, exits 1 and downloads no Java or TLC archive.
 

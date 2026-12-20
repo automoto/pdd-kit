@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { shQuote } from "../../../shell-words.ts";
 import { pinnedToolHome, platformOf, ToolInstallStop } from "../../install.ts";
 import { tlaToolsTool } from "../../tla/pins.ts";
 import { verifierPins, verifierRelease } from "../../verifier-pins.ts";
@@ -14,8 +13,8 @@ const { tool, version } = checker;
 const scratch = process.cwd();
 assert.equal(process.env.HOME, scratch);
 assert.equal(process.env.PATH, scratch);
-const fixture = join(import.meta.dirname, "gh.mjs");
-writeFileSync(join(scratch, "gh"), `#!/bin/sh\nexec ${shQuote(process.execPath)} ${shQuote(fixture)} "$@"\n`, { mode: 0o755 });
+const fixture = new URL("../../../../test/fixtures/verifier-curl.mjs", import.meta.url);
+const repository = "github.com/githubnext/pdd-kit";
 verifierRelease.tag = "tools-2000.01.01";
 
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -24,7 +23,7 @@ const parts = dir => readdirSync(dir).filter(name => name.startsWith("part-")).s
 
 async function record(world) {
   const { row, count, cache, mode, fault, at } = world;
-  const log = { world, before: [], requests: [], replies: [], inspected: false, parts: [], accepted: false, published: [] };
+  const log = { world, preflight: false, before: [], requests: [], replies: [], inspected: false, parts: [], accepted: false, published: [] };
   const home = process.env.PDD_KIT_TOOLS_HOME = mkdtempSync(join(scratch, "home-"));
   const target = join(home, tool, version);
   process.env.ATOMIC_OFFLINE = mode === "offline" ? "1" : "0";
@@ -33,6 +32,7 @@ async function record(world) {
     const part = index + 1;
     const pin = { tool, version, platform, part, parts: count, file: `${tool}.${row}.${part}.zip` };
     if (row === "alias") pin.alias = "win32-x64";
+    if (row === "badFile" && part === count) pin.file = `${tool}%2Ezip`;
     if (row === "floor" && part === count) pin.glibc = { [platform]: "999.0" };
     const build = { ...pin, platform: pin.alias ?? platform };
     if (fault === "metadata" && part === count) build.version = "wrong";
@@ -41,7 +41,9 @@ async function record(world) {
     if (part === count) files.push({ name: "tla2tools.jar", content: fault === "readiness" ? "wrong" : jar });
     const bytes = fault === "unpack" && part === at ? Buffer.from("not a zip") : zip(files);
     pin.sha256 = sha(bytes);
-    return { pin, files, bytes: fault === "digest" && part === at ? zip([...files, { name: "extra" }]) : bytes };
+    const url = `https://${repository}/releases/download/${verifierRelease.tag}/${pin.file}`;
+    const reply = part === at && ["noCurl", "denied", "noFile", "failed"].includes(fault) ? fault : "downloaded";
+    return { pin, files, url, reply, bytes: fault === "digest" && part === at ? zip([...files, { name: "extra" }]) : bytes };
   });
   const pins = archives.map(a => a.pin);
   const decoys = [{ ...pins[0], tool: "other" }, { ...pins[0], version: "other" }, { ...pins[0], platform: "other" }];
@@ -63,14 +65,30 @@ async function record(world) {
   const initial = snapshot();
   const stillPrivate = () => assert.deepEqual(snapshot(), initial);
   for (const { pin, bytes } of archives) writeFileSync(join(home, pin.file), bytes);
-  writeFileSync(join(home, "fixture.json"), JSON.stringify({ world, tag: verifierRelease.tag, files: archives.map(a => a.pin.file) }));
+  const requests = join(home, "requests");
   const observed = {
     ...checker,
+    artifacts() {
+      log.preflight = true;
+      const table = checker.artifacts();
+      if (row === "noSelector") return { ...table, source: undefined };
+      if (row === "wrongRelease") return { ...table, base: `https://${repository}/releases/download/other/` };
+      return table;
+    },
     env(dir) {
       stillPrivate();
       assert.ok(dir.startsWith(`${target}.installing-`));
+      const { pin, reply } = archives[log.before.length];
       log.before.push(parts(dir));
-      return checker.env?.(dir) ?? {};
+      return {
+        ...checker.env?.(dir),
+        NODE_OPTIONS: `--import=${fixture.href}`,
+        ...mode === "tokens" ? { GH_TOKEN: "unused", GITHUB_TOKEN: "unused" } : {},
+        PDD_TEST_CURL_LOG: requests,
+        PDD_TEST_CURL_MISSING: reply === "noCurl" ? "1" : "0",
+        PDD_TEST_CURL_FILE: reply === "downloaded" || reply === "denied" ? join(home, pin.file) : "",
+        PDD_TEST_CURL_STATUS: reply === "denied" ? "22" : reply === "failed" ? "7" : "0",
+      };
     },
     async installed(dir, signal) {
       if (dir === target) return checker.installed(dir, signal);
@@ -97,25 +115,25 @@ async function record(world) {
     stillPrivate();
     log.visible = cache;
   }
-  const requests = join(home, "requests");
   if (existsSync(requests)) {
-    for (const line of readFileSync(requests, "utf8").trim().split("\n")) {
-      const { repository, part, reply } = JSON.parse(line);
-      log.requests.push([repository, "release", "verifier", "pin", row, part]);
-      log.replies.push(reply);
+    for (const url of readFileSync(requests, "utf8").trimEnd().split("\n")) {
+      const archive = archives.find(a => a.url === url);
+      assert.ok(archive, `unexpected verifier URL: ${url}`);
+      log.requests.push([repository, "release", "verifier", "pin", row, archive.pin.part]);
+      log.replies.push(archive.reply);
     }
   }
   rmSync(home, { recursive: true, force: true });
   return log;
 }
 
-const world = (fault = "ok", at = 0, row = "native", count = 2, cache = "empty", mode = "signed") => ({ row, count, cache, mode, fault, at });
-const failures = ["denied", "noFile", "failed", "digest", "unpack"];
-const edges = [world(), world("metadata"), world("readiness"), world("ok", 0, "alias", 3, "stale"),
+const world = (fault = "ok", at = 0, row = "native", count = 2, cache = "empty", mode = "online") => ({ row, count, cache, mode, fault, at });
+const failures = ["noCurl", "denied", "noFile", "failed", "digest", "unpack"];
+const edges = [world(), world("metadata"), world("readiness"), world("ok", 0, "alias", 3, "stale", "tokens"),
   ...failures.flatMap(f => [world(f, 1), world(f, 2)]),
-  ...["short", "missing", "repeated", "reversed", "floor"].map(r => world("ok", 0, r)),
+  ...["short", "missing", "repeated", "reversed", "floor", "badFile", "noSelector", "wrongRelease"].map(r => world("ok", 0, r)),
   ...["cached", "local", "stale", "empty"].map(c => world("ok", 0, "portable", 1, c, "offline")),
-  world("ok", 0, "native", 1, "empty", "none"), world("denied", 1, "native", 1), world("metadata", 0, "native", 1)];
+  world("ok", 0, "native", 1), world("denied", 1, "native", 1), world("metadata", 0, "native", 1)];
 const generated = Array.from({ length: Number(process.env.PDD_CASES) }, (_, i) => {
   const draw = createHash("sha256").update(`${process.env.PDD_SEED}:${i}`).digest();
   const count = 1 + draw[0] % 3;

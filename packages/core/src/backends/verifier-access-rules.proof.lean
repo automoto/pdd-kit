@@ -20,8 +20,8 @@ prove_correct archiveAction by
 prove_correct publishInstall by
   velvet_vcgen [publishInstall] with finish [Pure.publishInstall]
 
-theorem verifierUnpack_iff (selected pinned canSignIn completed admitted digestMatches : Bool) :
-    Pure.archiveAction (Pure.verifierTransfer (Pure.verifierRequest (Pure.archiveRoute selected pinned)
-      canSignIn) completed admitted) digestMatches = "unpack" ↔
-    selected ∧ pinned ∧ canSignIn ∧ completed ∧ admitted ∧ digestMatches := by
+theorem verifierUnpack_iff (requestedTools pinnedSource curlAvailable archiveWritten exitZero digestMatches : Bool) :
+    Pure.archiveAction (Pure.verifierTransfer (Pure.verifierRequest (Pure.archiveRoute requestedTools pinnedSource)
+      curlAvailable) archiveWritten exitZero) digestMatches = "unpack" ↔
+    requestedTools ∧ pinnedSource ∧ curlAvailable ∧ archiveWritten ∧ exitZero ∧ digestMatches := by
   grind [Pure.archiveRoute, Pure.verifierRequest, Pure.verifierTransfer, Pure.archiveAction]

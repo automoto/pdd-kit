@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { load } from "js-yaml";
@@ -21,10 +21,12 @@ test("the release job publishes the reviewed notes file without appending GitHub
 
 function checkout() {
   const root = temporary();
-  for (const path of ["scripts/release-notes.mjs", "scripts/build-release-notes.ts", "packages/core/src/release-rules.ts"]) {
-    mkdirSync(dirname(join(root, path)), { recursive: true });
+  mkdirSync(join(root, "scripts"));
+  for (const path of ["scripts/release-notes.mjs", "scripts/build-release-notes.ts"]) {
     copyFileSync(join(import.meta.dirname, "..", path), join(root, path));
   }
+  mkdirSync(join(root, "packages/core"), { recursive: true });
+  symlinkSync(join(import.meta.dirname, "../packages/core/src"), join(root, "packages/core/src"), process.platform === "win32" ? "junction" : "dir");
   return root;
 }
 
@@ -35,41 +37,12 @@ function preview(root: string, ...args: string[]) {
   return { code: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
-test("without a changelog the tag's install commands are followed only by a link to its commits", () => {
+test("without a changelog the release links to commits, with no installation instructions", () => {
   const { code, stdout, stderr } = preview(withoutChangelogs, "0.2.0-rc.1", "true");
   assert.equal(code, 0, stderr);
-  assert.equal(stdout, `## Install
-
-PDD Kit 0.2.0-rc.1 is a prerelease. The installer prefers a stable release unless you name this version, as these commands do. With the [GitHub CLI](https://cli.github.com) signed in, on macOS and Linux:
-
-\`\`\`bash
-gh api "repos/githubnext/pdd-kit/contents/scripts/install.sh?ref=0.2.0-rc.1" -H "Accept: application/vnd.github.raw" | bash -s -- --version 0.2.0-rc.1
-\`\`\`
-
-On Windows, with the GitHub CLI signed in, in PowerShell:
-
-\`\`\`powershell
-& ([scriptblock]::Create((gh api "repos/githubnext/pdd-kit/contents/scripts/install.ps1?ref=0.2.0-rc.1" -H "Accept: application/vnd.github.raw" | Out-String))) -Version 0.2.0-rc.1
-\`\`\`
-
-When the repository is readable without a sign-in, you can download the installer directly instead. On macOS and Linux:
-
-\`\`\`bash
-curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/0.2.0-rc.1/scripts/install.sh | bash -s -- --version 0.2.0-rc.1
-\`\`\`
-
-On Windows, in PowerShell:
-
-\`\`\`powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/githubnext/pdd-kit/0.2.0-rc.1/scripts/install.ps1))) -Version 0.2.0-rc.1
-\`\`\`
-
-The installer checks the archive for your machine against this release's \`SHA256SUMS\`, and its build provenance when the GitHub CLI is signed in. To check an archive yourself, see [Check a release download](https://github.com/githubnext/pdd-kit/blob/main/docs/reference/verifying-your-install.md#check-a-release-download). For the installer's other options, see [Install](https://github.com/githubnext/pdd-kit#install).
-
-## What's changed
+  assert.equal(stdout.trimEnd(), `## What's Changed
 
 [View commits through 0.2.0-rc.1](https://github.com/githubnext/pdd-kit/commits/0.2.0-rc.1/)`);
-  assert.doesNotMatch(stdout, /\/main\/scripts\/|contents\/scripts\/install\.(sh|ps1) /, "no command fetches the installer from the default branch");
 });
 
 test("a linked changelog and a directory named CHANGELOG.md supply no release notes", { skip: needsLinks }, () => {
@@ -81,47 +54,72 @@ test("a linked changelog and a directory named CHANGELOG.md supply no release no
   assert.deepEqual(preview(root, "0.0.1", "false"), preview(withoutChangelogs, "0.0.1", "false"));
 });
 
-test("tells a stable release's readers to install it by its version", () => {
-  const { code, stdout, stderr } = preview(withoutChangelogs, "0.0.1", "false");
-  assert.equal(code, 0, stderr);
-  assert.match(stdout, /^## Install\n\nTo install PDD Kit 0\.0\.1, run the installer with its version\. With the \[GitHub CLI\]\(https:\/\/cli\.github\.com\) signed in, on macOS and Linux:\n/);
-  assert.equal(stdout.split("bash -s -- --version 0.0.1\n").length - 1, 2, "the gh and curl lines for macOS and Linux");
-  assert.equal(stdout.split("install.ps1))) -Version 0.0.1\n").length - 1, 1, "the irm line for Windows");
-  assert.equal(stdout.split("| Out-String))) -Version 0.0.1\n").length - 1, 1, "the gh line for Windows");
-  assert.doesNotMatch(stdout, /prerelease/);
-});
-
-test("appends exactly the requested version's summary and complete entries after Install when available", () => {
+test("the first stable release links to commits through its tag, not the release candidate", () => {
   const root = checkout();
-  writeFileSync(join(root, "CHANGELOG.md"), "## [Unreleased]\n\n## [0.0.1] - 2026-12-11\n\nThe first stable release.\n\n## [0.0.1-rc.1]\n\nCandidate.");
-  writeFileSync(join(root, "packages/core/CHANGELOG.md"), "## [0.0.1]\n\n### Fixed\n\n- Fixed a check.\n");
-  mkdirSync(join(root, "apps/skills"), { recursive: true });
-  writeFileSync(join(root, "apps/skills/CHANGELOG.md"), "## [0.0.1]\n\n### Added\n\n- Added a skill.\n");
-  const result = preview(root, "0.0.1", "false");
-  assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stdout, /^## Install\n\nTo install PDD Kit 0\.0\.1,/);
-  assert.equal(result.stdout.slice(result.stdout.indexOf("\n## What's changed")), `
-## What's changed
+  writeFileSync(join(root, "CHANGELOG.md"), "## [0.0.1]\n\nThe first stable release.\n\n## [0.0.1-rc.1]\n\nCandidate.");
+  const { code, stdout, stderr } = preview(root, "0.0.1", "false");
+  assert.equal(code, 0, stderr);
+  assert.equal(stdout.trimEnd(), `## What's Changed
 
 The first stable release.
 
-<details>
-<summary>Full changelog</summary>
+[View commits through 0.0.1](https://github.com/githubnext/pdd-kit/commits/0.0.1/)`);
+  assert.doesNotMatch(stdout, /## Install|curl|\birm\b|install\.(sh|ps1)|prerelease/i);
+});
 
-### Added
+test("without Git history, a stable release shows only the summary and compares against the previous stable release", () => {
+  const root = checkout();
+  writeFileSync(join(root, "CHANGELOG.md"), `## [Unreleased]
 
-- Added a skill.
+## [0.0.11]
+
+A later version.
+
+## [0.0.10] - 2026-12-11
+
+- **Faster checks.** Reuse the cache. ([#1](https://github.com/githubnext/pdd-kit/pull/1) by [@alex](https://github.com/alex))
+
+## [0.0.10-rc.1]
+
+Candidate.
+
+## [0.0.9] - 2026-12-10
+
+An earlier version.
+`.replaceAll("\n", "\r\n"));
+  writeFileSync(join(root, "packages/core/CHANGELOG.md"), "## [0.0.10]\n\n### Fixed\n\n- Fixed a check.\n");
+  const { code, stdout, stderr } = preview(root, "0.0.10", "false");
+  assert.equal(code, 0, stderr);
+  assert.equal(stdout.trimEnd(), `## What's Changed
+
+- **Faster checks.** Reuse the cache. ([#1](https://github.com/githubnext/pdd-kit/pull/1) by [alex](https://github.com/alex))
+
+**Full Changelog**: https://github.com/githubnext/pdd-kit/compare/0.0.9...0.0.10`);
+});
+
+test("a prerelease preview without a summary compares to the previous candidate and lists each change once", () => {
+  const root = checkout();
+  writeFileSync(join(root, "CHANGELOG.md"), "## [Unreleased]\n\n## [0.2.0-rc.9]\n\nEarlier candidate.\n\n## [0.1.0]\n");
+  const change = "## [0.2.0-rc.10]\n\n### Fixed\n\n- Fixed a check.\n";
+  writeFileSync(join(root, "packages/core/CHANGELOG.md"), change);
+  mkdirSync(join(root, "apps/skills"), { recursive: true });
+  writeFileSync(join(root, "apps/skills/CHANGELOG.md"), change);
+  const { code, stdout, stderr } = preview(root, "0.2.0-rc.10", "true");
+  assert.equal(code, 0, stderr);
+  assert.equal(stdout.trimEnd(), `## What's Changed
 
 ### Fixed
 
 - Fixed a check.
 
-</details>`);
-  assert.equal(preview(root, "0.0.2", "false").stdout, preview(withoutChangelogs, "0.0.2", "false").stdout);
+**Full Changelog**: https://github.com/githubnext/pdd-kit/compare/0.2.0-rc.9...0.2.0-rc.10`);
 });
 
-test("refuses a prefixed tag, the checkout's placeholder, and a prerelease flag that isn't true or false", () => {
-  for (const args of [["v0.0.1", "false"], ["v0.1.0-alpha.3", "true"], ["0.0.0", "false"], ["0.0.1", "yes"], ["0.0.1"]]) {
+test("refuses invalid tags and missing, invalid or contradictory prerelease flags", () => {
+  for (const args of [
+    ["v0.0.1", "false"], ["v0.1.0-alpha.3", "true"], ["0.0.0", "false"], ["0.0.1", "yes"], ["0.0.1"],
+    ["0.0.1", "true"], ["0.2.0-rc.1", "false"],
+  ]) {
     const { code, stdout, stderr } = preview(withoutChangelogs, ...args);
     assert.equal(code, 2, `${JSON.stringify(args)}: ${stdout}${stderr}`);
     assert.equal(stdout, "", JSON.stringify(args));

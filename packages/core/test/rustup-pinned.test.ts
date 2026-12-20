@@ -330,5 +330,5 @@ test("under Git for Windows, Verus's channel step puts the folder of the rustup'
 test("Verus setup, CI and automatic installs never run a rustup download", () => {
   const commands = [...verus.setup.install, ...verus.ci.install.map(step => step.run), ...verusTool.install("")];
   assert.doesNotMatch(JSON.stringify(commands), /rustup|static\.rust-lang\.org|github\.com/);
-  assert.deepEqual(verusTool.hosts, ["github.com", "api.github.com", "release-assets.githubusercontent.com"]);
+  assert.deepEqual(verusTool.hosts, ["github.com", "release-assets.githubusercontent.com"]);
 });

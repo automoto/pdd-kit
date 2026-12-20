@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -50,6 +51,41 @@ test("PAL's darwin-x64 build installs LLVM only from the pinned conda-forge file
   const pins = execFileSync(process.execPath, [join(repo, "scripts/tools/pal/pins.mjs"), repo], { encoding: "utf8" });
   const printed = /^LLVM_CONDA='([^']*)'$/m.exec(pins)?.[1];
   assert.equal(printed, palLlvmDarwinX64.packages.map(({ url, sha256 }) => `${url} ${sha256}`).join("\n"));
+});
+
+test("PAL checks the conda-forge archive and the extracted micromamba before making it executable", { skip: process.platform === "win32" }, async () => {
+  const pin = palLlvmDarwinX64.micromamba;
+  assert.equal(pin.url, `https://conda.anaconda.org/conda-forge/osx-64/micromamba-${pin.version}.tar.bz2`);
+  const pins = execFileSync(process.execPath, [join(repo, "scripts/tools/pal/pins.mjs"), repo], { encoding: "utf8" });
+  assert.ok(pins.includes(`MICROMAMBA_SHA256='${pin.sha256}'`));
+  assert.ok(pins.includes(`MICROMAMBA_EXECUTABLE_SHA256='${pin.executableSha256}'`));
+  const build = readFileSync(join(repo, "scripts/tools/pal/build.sh"), "utf8");
+  const fetch = /\nfetch_pinned\(\)[\s\S]*?\nfetch_micromamba\(\)[\s\S]*?\n\}/.exec(build)?.[0];
+  assert.ok(fetch);
+  const root = temporary("pal-micromamba-");
+  mkdirSync(join(root, "bin"));
+  const binary = "test executable\n";
+  writeFileSync(join(root, "bin/micromamba"), binary);
+  const packed = await shell("tar -cjf package.tar.bz2 bin/micromamba", { cwd: root });
+  assert.equal(packed.code, 0, packed.stderr);
+  const archiveHash = createHash("sha256").update(readFileSync(join(root, "package.tar.bz2"))).digest("hex");
+  const binaryHash = createHash("sha256").update(binary).digest("hex");
+  const run = (archive: string, executable: string) => shell(`
+    set -euo pipefail
+    fail() { echo "$*" >&2; exit 1; }
+    curl() { while [ "$1" != -o ]; do shift; done; cp package.tar.bz2 "$2"; }
+    eval "$FETCH"
+    fetch_micromamba .
+    test -x micromamba
+  `, { cwd: root, vars: { FETCH: fetch, MICROMAMBA_URL: pin.url, MICROMAMBA_SHA256: archive, MICROMAMBA_EXECUTABLE_SHA256: executable } });
+  for (const refused of [await run(binaryHash, binaryHash), await run(archiveHash, archiveHash)]) {
+    assert.notEqual(refused.code, 0);
+    assert.match(refused.stderr, /not the pinned/);
+    assert.ok(!existsSync(join(root, "micromamba")));
+  }
+  const accepted = await run(archiveHash, binaryHash);
+  assert.equal(accepted.code, 0, accepted.stderr);
+  assert.equal(readFileSync(join(root, "micromamba"), "utf8"), binary);
 });
 
 test("the darwin-x64 build copies the license files of each conda package it bundles a file of, and stops on a file no package installed", () => {

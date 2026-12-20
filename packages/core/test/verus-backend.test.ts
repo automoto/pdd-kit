@@ -36,7 +36,7 @@ import { ownTargetDir } from "./support/cargo-target.ts";
 import { packageId, verusLog, verusRunOutput } from "./support/verus-run.ts";
 import { personal, setVariables, temporary, withVariables } from "./support/hermetic.ts";
 import { shellQuote } from "../src/workflows/lib/processes.ts";
-import { offlineWithNoTools } from "./support/offline-tools.ts";
+import { offlineWithNoTools, verifierCurl } from "./support/offline-tools.ts";
 import { skillsRoot } from "./support/repo.ts";
 import { otherSpellings } from "./support/spellings.ts";
 import { pathFrom } from "../src/workflows/lib/repository-paths.ts";
@@ -573,7 +573,7 @@ test("a Verus that is missing or another build than the pin is installed at the 
             const platform = platformOf();
             const file = `${tool.tool}-${version}-${platform}.zip`;
             const table = tool.artifacts!();
-            assert.equal(table.signIn, "github");
+            assert.equal(table.source, "github");
             assert.equal(new URL(table.base).hostname, "github.com");
             assert.equal((table.files[platform as keyof typeof table.files] as { file: string }).file, file);
             const bytes = zip([{ name: "pdd-kit-build.json", content: JSON.stringify({ tool: tool.tool, version, platform }) }, ...entries]);
@@ -643,14 +643,14 @@ test("a Verus that is missing or another build than the pin is installed at the 
         await rm(join(bundle, programFile("z3")));
         await assert.rejects(ask(), /verus .* isn't installed.*offline/);
     });
-    await t.test("a fresh install needs GitHub sign-in even when an upstream release is available", async t => {
+    await t.test("a failed public archive download stops a fresh install even when an upstream release is available", async t => {
         const { tools } = await fakeVerus(t, { onPath: { commit: "0123456789abcdef0123456789abcdef01234567" }, serveRelease: true, online: true, unzip: false });
-        setVariables(t, { GITHUB_TOKEN: undefined, PATH: process.env.PATH!.split(delimiter)[0], USERPROFILE: join(tools, "not-home") });
+        setVariables(t, { NODE_OPTIONS: verifierCurl, PATH: process.env.PATH!.split(delimiter)[0], USERPROFILE: join(tools, "not-home") });
         await assert.rejects(ask(), (error: unknown) => {
             assert.ok(error instanceof ToolInstallStop, String(error));
             assert.equal(error.tool, "verus");
             assert.equal(error.version, verusRelease.version);
-            assert.match(error.message, /githubnext\/pdd-kit.*GitHub sign-in/);
+            assert.match(error.message, /curl couldn't download https:\/\/github\.com\/githubnext\/pdd-kit\/releases\/download\/tools-[\d.]+\/verus-\S+\.zip \(exit 7\)/);
             return true;
         });
         assert.ok(!existsSync(installed(tools)));

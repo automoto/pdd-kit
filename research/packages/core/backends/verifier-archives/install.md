@@ -6,7 +6,9 @@
 
 ## Evidence
 
-verifierInstall waits for the backend installer before printing success. pinnedToolHome checks usability before the offline stop and before starting a download.
+`verifierInstall` waits for the backend installer before printing success. `pinnedToolHome` reuses a working copy before checking for offline mode. An offline miss does not start a download.
+
+A fresh install uses the system `curl` to download the selected public GitHub assets. It does not look up the latest release, use a GitHub account, or send a token. The [access rules](../../../../../packages/core/src/backends/verifier-access-rules.ts) require the tool selector and the pinned source to agree. The installer checks the exact repository, tag and filename, and requires HTTPS for the request and its redirects. A transfer must write the file and exit successfully. Even then, unpacking requires a matching pinned digest.
 
 ## Proof strategy
 

@@ -6,7 +6,9 @@ const root = resolve(import.meta.dirname, "../../../../../..", "packages/core");
 const measured = {
   "src/backends/install.ts": ["function artifactInstall(", "export async function pinnedToolHome(", "async function moveInto("],
   "src/backends/verifier-archives.ts": ["function archiveParts(", "export function verifierArtifacts(", "export async function verifierBuild(", "export function verifierTool("],
-  "scripts/artifact-install.mjs": ["function downloadSignedIn(", "function destinationOf(", "function moveInto(", "const work = mkdtempSync("],
+  "src/backends/artifact-source.ts": ["export function artifactSource("],
+  "src/backends/verifier-access-rules.ts": ["export function archiveRoute(", "export function verifierRequest(", "export function verifierTransfer(", "export function archiveAction(", "export function publishInstall("],
+  "scripts/artifact-install.mjs": ["function downloadWithCurl(", "function destinationOf(", "function moveInto(", "const work = mkdtempSync("],
 };
 const run = makeRunFolder();
 try {

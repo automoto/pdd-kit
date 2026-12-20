@@ -30,12 +30,12 @@ export function refuteOfflineDownload(): string {
   return installAction(false, true);
 }
 
-// pdd_spot: Both the source and selector must match to send a signed request.
-//@ ensures \result === "authenticated"
-export function spotSignedSource(): string {
+// pdd_spot: The tools selector and the pinned source together select the verifier route.
+//@ ensures \result === "pinned"
+export function spotPinnedSource(): string {
   return archiveRoute(true, true);
 }
-test("spotSignedSource", () => assert.equal(spotSignedSource(), "authenticated"));
+test("spotPinnedSource", () => assert.equal(spotPinnedSource(), "pinned"));
 
 // pdd_spot: An independent installer with neither a tool set URL nor a selector still works.
 //@ ensures \result === "independent"
@@ -44,7 +44,7 @@ export function spotIndependentSource(): string {
 }
 test("spotIndependentSource", () => assert.equal(spotIndependentSource(), "independent"));
 
-// pdd_spot: A sign-in cannot select another source.
+// pdd_spot: The tools selector cannot select another source.
 //@ ensures \result === "invalid"
 export function spotOtherSource(): string {
   return archiveRoute(true, false);
@@ -58,70 +58,84 @@ export function spotMissingSelector(): string {
 }
 test("spotMissingSelector", () => assert.equal(spotMissingSelector(), "invalid"));
 
-// pdd_refute: unsigned_fallback
+// pdd_refute: independent_fallback
 //@ skip
 //@ ensures \result === "independent"
-export function refuteUnsignedFallback(): string {
+export function refuteIndependentFallback(): string {
   return archiveRoute(false, true);
 }
 
-// pdd_spot: Without a sign-in the installer does not request the archive.
+// pdd_spot: No verifier request can start without system curl.
 //@ ensures \result === false
-export function spotMissingSignIn(): boolean {
-  return verifierRequest("authenticated", false);
+export function spotMissingCurl(): boolean {
+  return verifierRequest("pinned", false);
 }
-test("spotMissingSignIn", () => assert.equal(spotMissingSignIn(), false));
+test("spotMissingCurl", () => assert.equal(spotMissingCurl(), false));
 
-// pdd_spot: A successful signed transfer with the server's approval counts.
+// pdd_spot: Having curl cannot make a mismatched source valid.
+//@ ensures \result === false
+export function spotInvalidRequest(): boolean {
+  return verifierRequest(archiveRoute(true, false), true);
+}
+test("spotInvalidRequest", () => assert.equal(spotInvalidRequest(), false));
+
+// pdd_refute: pinned_source_needs_no_curl
+//@ skip
 //@ ensures \result === true
-export function spotAdmittedTransfer(): boolean {
+export function refuteMissingCurl(): boolean {
+  return verifierRequest("pinned", false);
+}
+
+// pdd_spot: A pinned request succeeds when curl writes the archive and exits with status zero.
+//@ ensures \result === true
+export function spotPinnedTransfer(): boolean {
   return verifierTransfer(verifierRequest(archiveRoute(true, true), true), true, true);
 }
-test("spotAdmittedTransfer", () => assert.equal(spotAdmittedTransfer(), true));
+test("spotPinnedTransfer", () => assert.equal(spotPinnedTransfer(), true));
 
-// pdd_spot: An independent download is not an authorized verifier transfer.
+// pdd_spot: An independent download cannot count as a verifier transfer.
 //@ ensures \result === false
 export function spotIndependentTransfer(): boolean {
   return verifierTransfer(verifierRequest(archiveRoute(false, false), true), true, true);
 }
 test("spotIndependentTransfer", () => assert.equal(spotIndependentTransfer(), false));
 
-// pdd_spot: The server refused an authenticated request despite a successful transfer.
+// pdd_spot: A file left behind after curl fails does not count as a download.
 //@ ensures \result === false
-export function spotDeniedTransfer(): boolean {
+export function spotCurlFailure(): boolean {
   return verifierTransfer(true, true, false);
 }
-test("spotDeniedTransfer", () => assert.equal(spotDeniedTransfer(), false));
+test("spotCurlFailure", () => assert.equal(spotCurlFailure(), false));
 
-// pdd_spot: An interrupted transfer cannot count even with approval.
+// pdd_spot: A zero exit status without an output file is not a download.
 //@ ensures \result === false
-export function spotInterruptedTransfer(): boolean {
+export function spotMissingOutput(): boolean {
   return verifierTransfer(true, false, true);
 }
-test("spotInterruptedTransfer", () => assert.equal(spotInterruptedTransfer(), false));
+test("spotMissingOutput", () => assert.equal(spotMissingOutput(), false));
 
-// pdd_refute: sign_in_alone_is_access
+// pdd_refute: file_alone_proves_success
 //@ skip
 //@ ensures \result === true
-export function refuteDeniedTransfer(): boolean {
+export function refuteCurlFailure(): boolean {
   return verifierTransfer(true, true, false);
 }
 
-// pdd_spot: The installer unpacks the approved archive with the matching digest.
+// pdd_spot: The installer unpacks a successful download with the matching digest.
 //@ ensures \result === "unpack"
-export function spotApprovedArchive(): string {
+export function spotMatchingArchive(): string {
   return archiveAction(verifierTransfer(true, true, true), true);
 }
-test("spotApprovedArchive", () => assert.equal(spotApprovedArchive(), "unpack"));
+test("spotMatchingArchive", () => assert.equal(spotMatchingArchive(), "unpack"));
 
-// pdd_spot: The pinned bytes alone do not suffice after a refusal.
+// pdd_spot: The pinned bytes alone do not suffice after curl fails.
 //@ ensures \result === "stop"
-export function spotRefusedArchive(): string {
+export function spotFailedArchive(): string {
   return archiveAction(verifierTransfer(true, true, false), true);
 }
-test("spotRefusedArchive", () => assert.equal(spotRefusedArchive(), "stop"));
+test("spotFailedArchive", () => assert.equal(spotFailedArchive(), "stop"));
 
-// pdd_spot: Approval cannot compensate for a wrong digest.
+// pdd_spot: A successful download cannot compensate for a wrong digest.
 //@ ensures \result === "mismatch"
 export function spotWrongDigest(): string {
   return archiveAction(verifierTransfer(true, true, true), false);

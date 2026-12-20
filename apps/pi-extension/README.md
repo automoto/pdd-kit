@@ -41,7 +41,7 @@ The PDD Kit extension gives Pi skills and tools for formal verification. You des
 ## Requirements
 
 - [Pi](https://pi.dev) 1.8.0 or later. To check, run `pi --version`. To update Pi, run `pi update`.
-- Node.js 24.20 or later. To check, run `node --version`.
+- Node.js with built-in TypeScript support and `npm` on your `PATH`. Use a current LTS release.
 
 ## Install
 
@@ -56,8 +56,6 @@ The PDD Kit extension gives Pi skills and tools for formal verification. You des
    ```powershell
    irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1 | iex
    ```
-
-   If the download fails with a `404` error, use the command in [Install with your GitHub sign-in](../../docs/getting-started/installation.md#install-with-your-github-sign-in). It takes the same options.
 
    Look for Pi in the installer summary. If it's missing, check that `pi` is on your `PATH`, then run `pdd-kit setup`.
 

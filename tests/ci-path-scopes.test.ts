@@ -73,7 +73,7 @@ function startsRelease(path: string): boolean {
 }
 
 test("a pull request builds the release archives when it changes what they are built from, the installers or the release test, never for a test the archives leave out", () => {
-  for (const path of ["packages/setup/src/agents.ts", "packages/natives/src/lib.rs", "packages/natives/kernel/src/scope.rs", "packages/natives/Cargo.lock", "scripts/install.sh", "scripts/release-version.mjs", ".github/workflows/release.yml", "tests/release-install.test.ts", "tests/support/gh-release-shim.mjs", "package-lock.json"]) {
+  for (const path of ["packages/setup/src/agents.ts", "packages/natives/src/lib.rs", "packages/natives/kernel/src/scope.rs", "packages/natives/Cargo.lock", "scripts/install.sh", "scripts/release-version.mjs", ".github/workflows/release.yml", ".github/scripts/check-node.mjs", "packages/core/bin/load-typescript.mjs", "tests/release-install.test.ts", "tests/support/gh-release-shim.mjs", "package-lock.json"]) {
     assert.equal(startsRelease(path), true, path);
   }
   for (const path of ["packages/setup/test/uninstall.test.ts", "packages/natives/test/addon.test.ts", "packages/natives/kernel/tests/scope.rs", "packages/setup/src/paths.test.ts", "packages/core/src/cli.ts", "docs/guide.md"]) {

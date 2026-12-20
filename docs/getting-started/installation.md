@@ -19,7 +19,7 @@ The integration gives your agent **skills** (written instructions for planning, 
 
 ### What happens on first use
 
-**On your machine**, proof tools install separately from PDD Kit. Your agent checks for the required version and downloads it if missing. Downloads need network access. By default, projects share downloaded tools in `~/.pdd-kit/tools`. Native Lean uses Elan's toolchain folder. See [where proof tools install](../../packages/core/docs/proof-backends.md#where-the-proof-tools-install).
+**On your machine**, proof tools install separately from PDD Kit. Your agent checks for the required version and downloads it if missing. Downloads need network access and the system `curl`, not a GitHub sign-in. PDD Kit checks each archive against its pinned SHA-256 before unpacking it. By default, projects share downloaded tools in `~/.pdd-kit/tools`. Native Lean uses Elan's toolchain folder. See [where proof tools install](../../packages/core/docs/proof-backends.md#where-the-proof-tools-install).
 
 **In your project**, a verification request can add `plans/` and `research/` pages, contracts on your code, tests, proofs, and build or continuous integration checks. Installing PDD Kit alone doesn't add those files.
 
@@ -30,12 +30,11 @@ To review a proposed plan without changing source code or installing proof tools
 You need the following:
 
 - macOS, Linux, or Windows on an x64 or arm64 processor. The release archives include the native module, so you need no compiler.
-- [Node.js](https://nodejs.org) 24.20 or later, with `npm` on your `PATH`. To check, run `node --version` and `npm --version`.
+- [Node.js](https://nodejs.org) with built-in TypeScript support and `npm` on your `PATH`. Use a current LTS release. PDD Kit runs its own Node.js process. Your coding agent may have additional requirements.
 - One or more supported agents: Atomic, Pi, Claude Code, Codex, Copilot CLI, Droid, Gemini CLI, Kiro CLI, OpenCode or Amp.
 - To prove Rust code on Linux: glibc 2.38 or later, for example Ubuntu 24.04 or later, or Debian 13 or later. This is a requirement of Verus, the Rust proof tool. Its Z3 solver does not run on Ubuntu 22.04 or Debian 12.
 - On Linux with musl, the C library of Alpine Linux, PDD Kit runs, and so do the TLA+ tools and `lsc`, LemmaScript's translator. The proof tools for Rust, C and C#, and Lean, which proves TypeScript, have no builds for musl. Their installs stop before they download anything, and name the platforms that each tool supports.
-- For verifier downloads that require GitHub access, sign in with `gh auth login` using the [GitHub CLI](https://cli.github.com). Your account needs read access to `githubnext/pdd-kit`.
-- For the PDD Kit installer itself, the GitHub CLI (2.52 or later) is optional. The installer uses it to verify build provenance: a signed record that this repository's release workflow built the archive at the release tag. If you sign in with `gh auth login`, the installer also downloads with your sign-in. Without a sign-in, it uses the release's attestation bundle if available. If the installer can't check provenance, it checks only SHA-256 and prints a warning with instructions to check provenance yourself.
+- You don't need a GitHub account to install PDD Kit. If you have [GitHub CLI](https://cli.github.com) 2.52 or later, the installer uses it to verify the release's signed build record without signing in.
 
 ## Run the installer
 
@@ -63,6 +62,14 @@ Then ask your agent: “Verify my codebase.”
 ```
 
 If your agent isn't listed, make sure its command is on your `PATH`, then run `pdd-kit setup`. To see what the installer checked, use `--verbose` (`-Verbose` on Windows). Warnings and failures appear even without that option. For checks you can run yourself, see [Verify your install](../reference/verifying-your-install.md). For example proofs, see [Demos](demos.md).
+
+### Optional GitHub token
+
+A normal install follows the public latest-release link. An exact version skips release lookup. Neither needs a token.
+
+The installer uses the GitHub API to list prereleases or if the latest-release link is unavailable. If you hit an API rate limit, you can set `GH_TOKEN` or `GITHUB_TOKEN` in the installer's environment. `GH_TOKEN` takes precedence, as in the [GitHub CLI](https://cli.github.com/manual/gh_help_environment). No write access is needed. Keep the token out of command arguments and URLs.
+
+Only metadata requests to `api.github.com` receive the token. If the request fails, the installer retries without it. Downloads and setup don't receive the token.
 
 ### Choose options
 
@@ -94,22 +101,6 @@ $url = 'https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/instal
 
 To install, remove `--dry-run` or `-DryRun`. Run `pdd-kit --version` to confirm the version.
 
-### Install with your GitHub sign-in
-
-If GitHub asks for your sign-in to download, get the installer with the GitHub CLI. The installer then uses the same sign-in.
-
-On macOS or Linux, run:
-
-```bash
-gh api repos/githubnext/pdd-kit/contents/scripts/install.sh -H "Accept: application/vnd.github.raw" | bash
-```
-
-On Windows, run this command in PowerShell, with any options after it:
-
-```powershell
-& ([scriptblock]::Create((gh api repos/githubnext/pdd-kit/contents/scripts/install.ps1 -H "Accept: application/vnd.github.raw" | Out-String)))
-```
-
 ### Install from a checkout
 
 Running the installer from a checkout uses the source files in place instead of downloading a release. A checkout of `main` reports `pdd-kit 0.0.0`. To install it, run:
@@ -128,8 +119,8 @@ For an install from GitHub Releases, the installer takes these steps:
 
 1. It uses the exact tag you name or selects a release as described in [Choose options](#choose-options). If it selects a prerelease, it tells you.
 1. It downloads `SHA256SUMS` and the build for your machine, and checks the SHA-256 of the build. The build is the one for the processor that your Node.js runs on, because the native module loads into Node.js.
-1. When possible, it verifies build provenance with `gh attestation verify` through GitHub or the release's attestation bundle. A failed check stops the install. If it can't check provenance, it warns you and prints the commands to check it yourself.
-1. It unpacks the build next to `~/.pdd-kit/app`, installs the dependencies and checks that the native module loads. The build includes this compiled part of PDD Kit, which `ast_grep` needs.
+1. When possible, it checks the release's attestation bundle against `SHA256SUMS` and verifies the archive with `gh attestation verify`. Older releases without a bundle can use a signed-in GitHub CLI. A failed check stops the install. If verification is unavailable, the installer warns you and links to [manual verification](../reference/verifying-your-install.md#check-a-release-download).
+1. It unpacks the build next to `~/.pdd-kit/app`, installs the dependencies and checks that the native module loads and the CLI starts. The build includes this compiled part of PDD Kit, which `ast_grep` needs.
 1. It records each file that it installs. A later update or uninstall removes only those files.
 1. It replaces `~/.pdd-kit/app`. If an earlier step fails, your earlier install stays.
 1. It writes the `pdd-kit` command to `~/.local/bin`. On Windows, it uses `%LOCALAPPDATA%\pdd-kit\bin` and adds it to your user `PATH`.
@@ -239,7 +230,7 @@ To update to the latest stable release, run:
 pdd-kit update
 ```
 
-`pdd-kit update` asks GitHub for the latest stable release. If your version is as new or newer, it says so and changes nothing. It never installs a prerelease or downgrades your copy. If GitHub requires a sign-in, run `gh auth login` first. `PDD_KIT_OFFLINE=1` stops the command before it contacts GitHub. `PDD_KIT_NO_UPDATE_CHECK=1` doesn't block a manual update.
+`pdd-kit update` asks GitHub for the latest stable release. If your version is as new or newer, it says so and changes nothing. It never installs a prerelease or downgrades your copy. `PDD_KIT_OFFLINE=1` stops the command before it contacts GitHub. `PDD_KIT_NO_UPDATE_CHECK=1` doesn't block a manual update.
 
 For a newer release, the installer that came with your copy checks the download's SHA-256 and, when possible, its [build provenance](../reference/verifying-your-install.md#check-a-release-download). If it can't check provenance, it warns you. A failed check stops the update.
 

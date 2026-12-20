@@ -20,5 +20,5 @@ for %%D in ("%PDD_KIT_PATH:;=" "%") do (
 )
 
 :no_node
->&2 echo PDD Kit's MCP server can't start: Node.js isn't in an absolute folder on PATH. Install Node.js 24.20 or later and put its folder on PATH as an absolute path without quotes, then start a new session.
+>&2 echo PDD Kit's MCP server can't start: Node.js isn't in an absolute folder on PATH. Install a current Node.js LTS release and put its folder on PATH as an absolute path without quotes, then start a new session.
 exit 127

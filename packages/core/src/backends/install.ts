@@ -92,14 +92,11 @@ export interface Artifact {
 
 /**
  * Where a tool's archives are downloaded from, `base` (a URL that ends in `/`), and its archive for each platform pdd-kit
- * installs it on. The rows never name the host, so a mirror changes `base` alone. With `signIn: "github"`, `base` is a
- * githubnext/pdd-kit tools release: its files are downloaded with
- * the signed-in gh, as pdd-kit's installer downloads pdd-kit, since a private release's download URL answers 404 even
- * to a signed-in request.
+ * installs it on. With `source: "github"`, only a canonical githubnext/pdd-kit tools release URL is accepted.
  */
 export interface ArtifactTable {
   readonly base: string;
-  readonly signIn?: "github";
+  readonly source?: "github";
   /** Each platform's archive, or its parts, every one of them installed into the tool's one folder. */
   readonly files: Readonly<Partial<Record<Platform, Artifact | readonly Artifact[]>>>;
 }
@@ -173,14 +170,14 @@ function hostGlibc(): string | undefined {
  */
 function artifactInstall(tool: PinnedTool, table: ArtifactTable): Command[] {
   const here = platformOf();
-  const build = table.signIn ? here : buildHere(Object.keys(table.files), here);
+  const build = table.source === "github" ? here : buildHere(Object.keys(table.files), here);
   const row = build === undefined ? undefined : table.files[build as Platform];
   if (row === undefined) {
     const there = Object.keys(table.files);
     throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and pdd-kit has no build of it for this platform, ${here}: it installs it on ${platformsText(there)}. Check this unit on ${there.length === 1 ? "that platform" : "one of those platforms"}.`);
   }
   const parts: readonly Artifact[] = Array.isArray(row) ? row : [row as Artifact];
-  if (!parts.length || parts.some(part => !artifactSource(table.base + part.file, table.signIn))) {
+  if (!parts.length || parts.some(part => !artifactSource(table.base + part.file, table.source))) {
     throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} has no valid archive source for ${here}. Nothing was installed.`);
   }
   const floors = parts.flatMap(part => part.glibc === undefined ? [] : [part.glibc]);
@@ -192,7 +189,7 @@ function artifactInstall(tool: PinnedTool, table: ArtifactTable): Command[] {
       throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and its build for ${here} needs glibc ${floor} or later, and this machine has ${host === undefined ? "no glibc pdd-kit can find" : `glibc ${host}`}: check this unit on a Linux with glibc ${floor} or later.`);
     }
   }
-  return parts.map(part => ({ argv: [process.execPath, artifactInstaller, `${table.base}${part.file}`, part.sha256, part.into, ".", ...table.signIn === undefined ? [] : [table.signIn]] }));
+  return parts.map(part => ({ argv: [process.execPath, artifactInstaller, `${table.base}${part.file}`, part.sha256, part.into, ".", ...table.source === undefined ? [] : [table.source]] }));
 }
 
 /**

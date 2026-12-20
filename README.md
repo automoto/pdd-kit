@@ -135,14 +135,14 @@ Install PDD Kit once, then ask your coding agent to verify your code.
 ### Requirements
 
 - macOS, Linux, or Windows on an x64 or arm64 processor.
-- [Node.js](https://nodejs.org) 24.20 or later with `npm` on your `PATH`.
+- [Node.js](https://nodejs.org) with built-in TypeScript support and `npm` on your `PATH`. Use a current LTS release.
 - At least one [supported coding agent](#supported-agents).
 
 For the full list, see [Install PDD Kit](docs/getting-started/installation.md#before-you-begin).
 
 ### Install
 
-The installer downloads PDD Kit from [GitHub Releases](https://github.com/githubnext/pdd-kit/releases) for your user account only. You don't need administrator rights. To choose specific agents or preview the changes, see [installer options](docs/getting-started/installation.md#choose-options).
+The installer downloads a public [GitHub release](https://github.com/githubnext/pdd-kit/releases) for your user account. You don't need a GitHub sign-in or administrator rights. To choose specific agents or preview the changes, see [installer options](docs/getting-started/installation.md#choose-options).
 
 On macOS and Linux, run:
 
@@ -159,7 +159,9 @@ irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps
 Restart your agent if the installer asks. Prebuilt releases include the native module for macOS, Linux and Windows on x64 and arm64, so you need no compiler.
 
 <details>
-<summary>Installer options, GitHub sign-in, update and uninstall</summary>
+<summary>Installer options, update and uninstall</summary>
+
+The installer needs no GitHub account. If you encounter GitHub API rate limits, you can use an [optional token](docs/getting-started/installation.md#optional-github-token).
 
 The installer takes these options:
 
@@ -181,18 +183,6 @@ On Windows, put them after the script block:
 
 ```powershell
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1))) -Agents claude,codex
-```
-
-When a download needs your GitHub sign-in, run the installer through the signed-in [GitHub CLI](https://cli.github.com). On macOS and Linux, run:
-
-```bash
-gh api repos/githubnext/pdd-kit/contents/scripts/install.sh -H "Accept: application/vnd.github.raw" | bash
-```
-
-On Windows, run in PowerShell:
-
-```powershell
-& ([scriptblock]::Create((gh api repos/githubnext/pdd-kit/contents/scripts/install.ps1 -H "Accept: application/vnd.github.raw" | Out-String)))
 ```
 
 - **Update:** run `pdd-kit update`. If your version doesn't have that command, rerun the [installer](#install) without a version. See [update notices and source checkouts](docs/getting-started/installation.md#update).

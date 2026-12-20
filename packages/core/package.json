@@ -32,7 +32,7 @@
     "register-typescript.mjs"
   ],
   "engines": {
-    "node": ">=24.20.0"
+    "node": "^22.18.0 || >=24.3.0"
   },
   "dependencies": {
     "@githubnext/pdd-kit-natives": "0.0.0",

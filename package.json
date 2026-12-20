@@ -17,7 +17,7 @@
     "packages/*"
   ],
   "engines": {
-    "node": ">=24.20.0"
+    "node": "^22.18.0 || >=24.3.0"
   },
   "scripts": {
     "build:native": "npm run build -w @githubnext/pdd-kit-natives",

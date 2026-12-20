@@ -14,6 +14,7 @@ Agreement ==
     /\ input \in Worlds
     /\ Log.catalog = [i \in DOMAIN Catalog |-> LET p == Catalog[i] IN <<p.tool = "verifier", p.version = "pin", p.platform, p.part, p.parts>>]
     /\ Done =>
+        /\ Log.preflight = history.preflight
         /\ history.sent = Log.requests /\ history.replies = Log.replies
         /\ Log.before = [i \in DOMAIN history.attempts |-> Numbers(history.attempts[i])]
         /\ Log.inspected = (Len(history.staged) = input.count)

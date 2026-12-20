@@ -11,8 +11,8 @@ prove_correct spotOfflineMiss by
 prove_correct spotOnlineMiss by
   velvet_vcgen [spotOnlineMiss] with finish [Pure.spotOnlineMiss]
 
-prove_correct spotSignedSource by
-  velvet_vcgen [spotSignedSource] with finish [Pure.spotSignedSource]
+prove_correct spotPinnedSource by
+  velvet_vcgen [spotPinnedSource] with finish [Pure.spotPinnedSource]
 
 prove_correct spotIndependentSource by
   velvet_vcgen [spotIndependentSource] with finish [Pure.spotIndependentSource]
@@ -23,26 +23,29 @@ prove_correct spotOtherSource by
 prove_correct spotMissingSelector by
   velvet_vcgen [spotMissingSelector] with finish [Pure.spotMissingSelector]
 
-prove_correct spotMissingSignIn by
-  velvet_vcgen [spotMissingSignIn] with finish [Pure.spotMissingSignIn]
+prove_correct spotMissingCurl by
+  velvet_vcgen [spotMissingCurl] with finish [Pure.spotMissingCurl]
 
-prove_correct spotAdmittedTransfer by
-  velvet_vcgen [spotAdmittedTransfer] with finish [Pure.spotAdmittedTransfer]
+prove_correct spotInvalidRequest by
+  velvet_vcgen [spotInvalidRequest] with finish [Pure.spotInvalidRequest]
+
+prove_correct spotPinnedTransfer by
+  velvet_vcgen [spotPinnedTransfer] with finish [Pure.spotPinnedTransfer]
 
 prove_correct spotIndependentTransfer by
   velvet_vcgen [spotIndependentTransfer] with finish [Pure.spotIndependentTransfer]
 
-prove_correct spotDeniedTransfer by
-  velvet_vcgen [spotDeniedTransfer] with finish [Pure.spotDeniedTransfer]
+prove_correct spotCurlFailure by
+  velvet_vcgen [spotCurlFailure] with finish [Pure.spotCurlFailure]
 
-prove_correct spotInterruptedTransfer by
-  velvet_vcgen [spotInterruptedTransfer] with finish [Pure.spotInterruptedTransfer]
+prove_correct spotMissingOutput by
+  velvet_vcgen [spotMissingOutput] with finish [Pure.spotMissingOutput]
 
-prove_correct spotApprovedArchive by
-  velvet_vcgen [spotApprovedArchive] with finish [Pure.spotApprovedArchive]
+prove_correct spotMatchingArchive by
+  velvet_vcgen [spotMatchingArchive] with finish [Pure.spotMatchingArchive]
 
-prove_correct spotRefusedArchive by
-  velvet_vcgen [spotRefusedArchive] with finish [Pure.spotRefusedArchive]
+prove_correct spotFailedArchive by
+  velvet_vcgen [spotFailedArchive] with finish [Pure.spotFailedArchive]
 
 prove_correct spotWrongDigest by
   velvet_vcgen [spotWrongDigest] with finish [Pure.spotWrongDigest]

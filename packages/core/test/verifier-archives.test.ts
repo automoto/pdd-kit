@@ -9,7 +9,8 @@ import { verifierArtifacts, verifierBuild, verifierTool } from "../src/backends/
 import { verifierPins, verifierRelease } from "../src/backends/verifier-pins.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { registry } from "../src/backends/registry.ts";
-import { temporary } from "./support/hermetic.ts";
+import { setVariables, temporary } from "./support/hermetic.ts";
+import { verifierCurl } from "./support/offline-tools.ts";
 
 const release = `https://github.com/githubnext/pdd-kit/releases/download/${verifierRelease.tag}/`;
 
@@ -32,7 +33,7 @@ test("the installer covers its exact tool versions and every published platform,
     assert.ok(pins.length, `${tool} ${version} ${platform}`);
     const table = verifierArtifacts(tool, version);
     assert.equal(table.base, release);
-    assert.equal(table.signIn, "github");
+    assert.equal(table.source, "github");
     const targets = platform === null ? [...supported] : [platform];
     assert.ok(targets.length);
     for (const target of targets) {
@@ -96,19 +97,12 @@ test("a cache cannot supply an incomplete release, even if each available build 
   assert.throws(() => verifierArtifacts(pin.tool, pin.version), ToolInstallStop);
 });
 
-test("offline reuse does not need a sign-in and a miss never starts a different installer", async t => {
+test("offline reuse needs no download and a miss never starts a different installer", async t => {
   const pin = verifierPins.find(row => row.platform === null && row.parts === undefined)!;
   const tool = verifierTool(pin.tool, pin.version, async () => true, async folder => (await readFile(join(folder, "old-tool"), "utf8").catch(() => "")) === "legacy");
-  const previous = { PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME, ATOMIC_OFFLINE: process.env.ATOMIC_OFFLINE };
-  t.after(() => {
-    for (const [key, value] of Object.entries(previous)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  });
   const home = temporary("verifier-home-");
-  process.env.PDD_KIT_TOOLS_HOME = home;
-  process.env.ATOMIC_OFFLINE = "1";
+  const requests = join(home, "requests");
+  setVariables(t, { PDD_KIT_TOOLS_HOME: home, ATOMIC_OFFLINE: "1", NODE_OPTIONS: verifierCurl, PDD_TEST_CURL_LOG: requests });
   const dir = join(home, pin.tool, pin.version);
   await mkdir(dir, { recursive: true });
   await assert.rejects(pinnedToolHome(tool, t.signal), ToolInstallStop);
@@ -126,9 +120,11 @@ test("offline reuse does not need a sign-in and a miss never starts a different 
   await writeFile(record, JSON.stringify({ ...pin, platform: "" }));
   assert.equal(await verifierBuild(dir, pin.tool, pin.version), false);
   await writeFile(record, JSON.stringify(pin));
-  if (platformOf().endsWith("-musl")) return;
-  assert.ok(await verifierBuild(dir, pin.tool, pin.version));
-  assert.equal(await pinnedToolHome(tool, t.signal), dir);
+  if (!platformOf().endsWith("-musl")) {
+    assert.ok(await verifierBuild(dir, pin.tool, pin.version));
+    assert.equal(await pinnedToolHome(tool, t.signal), dir);
+  }
+  await assert.rejects(readFile(requests), { code: "ENOENT" });
 });
 
 test("each install command reports usage errors before touching tools", async () => {

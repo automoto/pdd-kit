@@ -8,13 +8,15 @@
 #
 # Run from a checkout, it installs that checkout in place instead.
 set -euo pipefail
+set +ax
+unset release_token
+release_token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
+unset GH_TOKEN GITHUB_TOKEN
+case "$release_token" in *[[:space:][:cntrl:]]*) release_token="" ;; esac
 
 readonly REPO="githubnext/pdd-kit"
-# Every gh command this installer runs speaks to github.com, where $REPO is, whatever host GH_HOST or gh's own
-# configuration names: the sign-in it checks, the release it downloads and the provenance it verifies are one host's.
 export GH_HOST=github.com
 readonly PACKAGE_NAME="@githubnext/pdd-kit"
-readonly NODE_MIN="24.20.0"
 readonly BIN_DIR="$HOME/.local/bin"
 readonly COMMAND_PATH="$BIN_DIR/pdd-kit"
 readonly COMMAND_MARK="# Installed by PDD Kit's installer."
@@ -120,24 +122,14 @@ run() {
   fi
 }
 
-version_ge() {
-  local -a have need
-  local index
-  IFS=. read -r -a have <<<"$1"
-  IFS=. read -r -a need <<<"$2"
-  for index in 0 1 2; do
-    if ((${have[index]:-0} > ${need[index]:-0})); then return 0; fi
-    if ((${have[index]:-0} < ${need[index]:-0})); then return 1; fi
-  done
-  return 0
-}
-
 check_node() {
-  command -v node >/dev/null 2>&1 || die "PDD Kit needs Node.js $NODE_MIN or later, and no node is on PATH. Install it from https://nodejs.org, then run this again."
-  local found
-  found="$(node -p process.versions.node)"
-  version_ge "$found" "$NODE_MIN" || die "PDD Kit needs Node.js $NODE_MIN or later, but node on PATH is $found ($(command -v node)). Install a newer Node.js, then run this again."
-  command -v npm >/dev/null 2>&1 || die "npm is not on PATH. It comes with Node.js; put Node.js's bin folder on PATH, then run this again."
+  local node
+  node="$(absolute_command node)" || die "PDD Kit needs Node.js and npm on PATH. Install a current Node.js LTS from https://nodejs.org, then run this again."
+  "$node" --input-type=module -e '
+    import { registerHooks, stripTypeScriptTypes } from "node:module";
+    if (!process.features.typescript || !import.meta.main || typeof registerHooks !== "function" || typeof stripTypeScriptTypes !== "function") process.exit(1);
+  ' </dev/null 2>/dev/null || die "PDD Kit needs Node.js with built-in TypeScript support and module hooks. Check $node and NODE_OPTIONS, or install a current Node.js LTS."
+  absolute_command npm >/dev/null || die "npm is not on PATH. It comes with Node.js; put Node.js's bin folder on PATH, then run this again."
 }
 
 # $1 as one shell word that sh reads back unchanged, whatever quotes, dollars or spaces it holds.
@@ -161,18 +153,6 @@ absolute_command() {
   done
   set +f
   return 1
-}
-
-# The gh this installer signs in with, set by gh_signed_in: a signed-in gh looks up and downloads releases with that
-# sign-in. gh auth token looks the sign-in up where gh keeps it and asks GitHub nothing, so a moment's trouble reaching
-# GitHub never sends the installer down the path without it, where a private repository's releases can't be found. A gh
-# before 2.17 has no gh auth token, so gh auth status, which asks GitHub, decides for it.
-GH=""
-gh_signed_in() {
-  GH="$(absolute_command gh)" && {
-    "$GH" auth token --hostname github.com >/dev/null 2>&1 </dev/null ||
-      "$GH" auth status --hostname github.com >/dev/null 2>&1 </dev/null
-  }
 }
 
 # The checkout this script belongs to, when it runs from one.
@@ -229,65 +209,71 @@ sha256_of() {
 }
 
 download() {
-  curl -fsSL --retry 3 -o "$2" "$1" </dev/null
+  detail "Downloading $1"
+  curl -q -fsSL --proto '=https' --retry 3 -o "$2" "$1" </dev/null
 }
 
-# Asks GitHub for the latest stable release, which it calls the latest. On a 200 answer, sets latest_found to 1 and latest
-# to the tag it names, which may be empty or no tag at all; on a 404 answer, that there is none, sets latest_found to 0.
-# Fails on any other answer, or none, so a failed lookup never passes for a missing stable release.
+release_metadata() {
+  local url="https://api.github.com/repos/$REPO/releases$1" status
+  if [ -n "$release_token" ]; then
+    status="$(printf 'Authorization: Bearer %s\n' "$release_token" |
+      curl -q -s --header @- -o "$2" -w '%{http_code}' "$url")" || status=""
+    if [ "$status" = 200 ]; then
+      printf '%s' "$status"
+      return
+    fi
+  fi
+  curl -q -sS --retry 3 -o "$2" -w '%{http_code}' "$url" </dev/null
+}
+
 latest_found=0
 latest=""
 latest_stable() {
-  local answer status body
-  latest_found=0
-  latest=""
-  if gh_signed_in; then
-    # --include puts the HTTP status line first, then the headers, a blank line, and what --jq prints of the body.
-    answer="$("$GH" api --include "repos/$REPO/releases/latest" --jq .tag_name 2>/dev/null </dev/null |
-      tr -d '\r' | awk 'NR == 1 { status = $2 } body && !done { tag = $0; done = 1 } /^$/ { body = 1 } END { print status " " tag }')"
-    status="${answer%% *}"
-    latest="${answer#* }"
-  else
-    body="$(mktemp)"
-    status="$(curl -sS -o "$body" -w '%{http_code}' "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null </dev/null)" || status=""
-    if [ "$status" = 200 ]; then
-      latest="$(node -e '
-        const tag = JSON.parse(require("node:fs").readFileSync(0, "utf8")).tag_name;
-        if (typeof tag === "string" && !tag.includes("\n")) process.stdout.write(tag);' < "$body" 2>/dev/null)" || latest=""
-    fi
-    rm -f "$body"
+  local releases="https://github.com/$REPO/releases" location status body
+  if location="$(curl -q -fsSI --retry 3 -o /dev/null -w '%{redirect_url}' "$releases/latest" </dev/null 2>/dev/null)"; then
+    case "$location" in
+      "$releases/tag/"*)
+        latest="${location#"$releases/tag/"}"
+        latest_found=1
+        return ;;
+    esac
   fi
+  body="$(mktemp)" || return 1
+  status="$(release_metadata /latest "$body")" || status=""
+  if [ "$status" = 200 ]; then
+    latest="$(node -e '
+      const tag = JSON.parse(require("node:fs").readFileSync(0, "utf8")).tag_name;
+      if (typeof tag === "string" && !tag.includes("\n")) process.stdout.write(tag);' < "$body" 2>/dev/null)" || latest=""
+  fi
+  rm -f "$body"
   case "$status" in
     200) latest_found=1 ;;
-    404) latest="" ;;
-    *) return 1 ;;
+    404) latest_found=0 ;;
+    *) [ -z "$status" ] || warn "GitHub returned HTTP $status for the latest release."
+       return 1 ;;
   esac
 }
 
-# The newest release, prereleases included, as its tag and then "prerelease" or "stable"; nothing when there is none.
-# Fails when the releases can't be looked up.
 newest_release() {
-  local list
-  if gh_signed_in; then
-    list="$("$GH" api "repos/$REPO/releases?per_page=100" 2>/dev/null </dev/null)" || return 1
-  else
-    list="$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=100" 2>/dev/null </dev/null)" || return 1
-  fi
-  # The list is newest first. A draft is listed only to someone who can publish it, and is never installed.
-  printf '%s' "$list" | node -e '
-    let text = "";
-    process.stdin.setEncoding("utf8").on("data", chunk => (text += chunk)).on("end", () => {
-      const releases = JSON.parse(text);
-      if (!Array.isArray(releases)) process.exit(1);
-      const release = releases.find(release => release && !release.draft);
+  local body status newest
+  body="$(mktemp)" || return 1
+  status="$(release_metadata '?per_page=100' "$body")" || status=""
+  if [ "$status" = 200 ]; then
+    newest="$(node -e '
+      const releases = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+      const release = releases.find(release => release && !release.draft && !release.tag_name?.startsWith("tools-"));
       if (release) console.log(release.tag_name + " " + (release.prerelease === true ? "prerelease" : "stable"));
-    });' 2>/dev/null
+    ' < "$body" 2>/dev/null)" || status=""
+  fi
+  rm -f "$body"
+  [ "$status" = 200 ] || return 1
+  printf '%s' "$newest"
 }
 
 # Sets tag to the release to install: the one --version names; else the latest stable release, unless --prerelease asks
 # for the newest; else the newest release, a prerelease. Says so when it is a prerelease no --version named.
 release_tag() {
-  local lookup="Could not look up the releases of $REPO. If GitHub needs your sign-in for it, sign in with gh auth login, then run this again."
+  local lookup="Could not look up the releases of $REPO. Check your connection or choose a tag from https://github.com/$REPO/releases and run the installer with --version TAG."
   local notag="The release of $REPO to install has no release tag, such as 0.0.1, so nothing was installed."
   if [ -n "$version" ]; then
     tag="$version"
@@ -329,23 +315,12 @@ check_sum() {
   [ "$expected" = "$actual" ] || die "$file does not match its SHA-256 in release $tag's SHA256SUMS. Nothing was installed."
 }
 
-# Downloads release $1's SHA256SUMS and file $2 into folder $3, checks the file against its sum, and checks its build
-# provenance with gh 2.52 or later, pinned to the release workflow run at this release's own tag, so another release's
-# signed files never pass for this one: through GitHub's API when gh holds a
-# sign-in for github.com, and otherwise with the attestation bundle the release ships, which gh checks without one. When
-# it can't check, it says so, why, and how to check by hand. SHA256SUMS comes first: a release whose sums list no $2 has
-# no build for this machine, $4, and nothing more is downloaded.
 download_release() {
-  local tag="$1" file="$2" into="$3" platform="$4" name signed=0
-  if gh_signed_in; then signed=1; fi
+  local tag="$1" file="$2" into="$3" platform="$4" name gh
+  local base="https://github.com/$REPO/releases/download/$tag"
   for name in SHA256SUMS "$file"; do
-    if [ "$signed" = 1 ]; then
-      run "$GH" release download "$tag" -R "$REPO" -p "$name" -D "$into" --clobber ||
-        die "Could not download $name from release $tag of $REPO."
-    else
-      download "https://github.com/$REPO/releases/download/$tag/$name" "$into/$name" ||
-        die "Could not download $name from release $tag of $REPO. If GitHub needs your sign-in for it, sign in with gh auth login, then run this again."
-    fi
+    download "$base/$name" "$into/$name" ||
+      die "Could not download $name from release $tag of $REPO. Check your connection and the release tag."
     if [ "$name" = SHA256SUMS ] && [ -z "$(listed_sum "$file" "$into")" ]; then
       die "Release $tag has no build for this machine ($platform), so nothing was installed. To build PDD Kit from source here, see $CONTRIBUTING_URL."
     fi
@@ -354,33 +329,27 @@ download_release() {
   local why help bundle="pdd-kit-${tag#v}-provenance.sigstore.json"
   local identity="https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$tag"
   local -a verify=(attestation verify "$into/$file" -R "$REPO" --cert-identity "$identity")
-  # Read whole, never piped to grep, which could stop gh early and fail the pipeline.
-  [ -z "$GH" ] || help="$("$GH" attestation verify --help 2>/dev/null </dev/null)" || help=""
-  if [ -z "$GH" ]; then
+  gh="$(absolute_command gh)" || gh=""
+  [ -z "$gh" ] || help="$("$gh" attestation verify --help 2>/dev/null </dev/null)" || help=""
+  if [ -z "$gh" ]; then
     why="gh, the GitHub CLI, isn't on PATH"
   elif case "$help" in *--cert-identity*) false ;; *) true ;; esac; then
     why="this gh can't check it (gh attestation verify --cert-identity needs gh 2.52 or later)"
-  elif "$GH" auth token --hostname github.com >/dev/null 2>&1 </dev/null; then
-    # gh auth token looks the sign-in up where gh keeps it, and asks GitHub nothing: a sign-in that gh auth status can't
-    # confirm now, as when GitHub can't be reached, still has the provenance checked, and a failed check refuses the file.
-    run "$GH" "${verify[@]}" ||
-      die "$file has no build provenance from $REPO that gh can verify. Nothing was installed."
-    return
   elif [ -n "$(listed_sum "$bundle" "$into")" ]; then
-    # Without a sign-in, gh can't ask GitHub's API for the attestation, but it checks the release's own bundle: its
-    # signature, its certificate's identity, and that the file is one of its subjects. Only the bundle's root of trust
-    # comes from elsewhere, from Sigstore's own update channel, never from the release. A release whose SHA256SUMS lists
-    # a bundle has one, so a bundle that doesn't download is refused, never taken for a release that ships none.
-    download "https://github.com/$REPO/releases/download/$tag/$bundle" "$into/$bundle" ||
+    download "$base/$bundle" "$into/$bundle" ||
       die "Could not download $bundle, the attestation bundle that release $tag's SHA256SUMS lists. Nothing was installed."
     check_sum "$tag" "$bundle" "$into"
-    run "$GH" "${verify[@]}" --bundle "$into/$bundle" ||
+    run "$gh" "${verify[@]}" --bundle "$into/$bundle" ||
       die "$file has no build provenance from $REPO that gh can verify with release $tag's attestation bundle. Nothing was installed."
+    return
+  elif "$gh" auth token --hostname github.com >/dev/null 2>&1 </dev/null; then
+    run "$gh" "${verify[@]}" ||
+      die "$file has no build provenance from $REPO that gh can verify. Nothing was installed."
     return
   else
     why="gh isn't signed in, and release $tag has no attestation bundle"
   fi
-  warn "$file's build provenance wasn't checked, because $why; it was checked only against its SHA-256 in release $tag's SHA256SUMS. To check its build provenance with gh 2.52 or later, signed in to github.com, run: GH_HOST=github.com gh release download $tag -R $REPO -p $file && GH_HOST=github.com gh attestation verify $file -R $REPO --cert-identity $identity"
+  warn "$file's build provenance wasn't checked, because $why; it was checked only against its SHA-256 in release $tag's SHA256SUMS. To check build provenance, see https://github.com/$REPO/blob/main/docs/reference/verifying-your-install.md#check-a-release-download"
 }
 
 # Stops unless ~/.pdd-kit, which holds the installer's copy, is a folder or not there yet: never a link to a folder
@@ -445,6 +414,8 @@ install_release() {
   # The release carries its native module, built for this platform; ensure only checks that it loads, and says why not.
   run npm --prefix "$unpacked" run --loglevel=error ensure --workspace @githubnext/pdd-kit-natives ||
     die "PDD Kit $tag wasn't installed: its native module for $platform doesn't load on this machine, as the message above says. Nothing was replaced."
+  run node "$unpacked/bin/pdd-kit.mjs" --version ||
+    die "PDD Kit $tag could not start with this Node.js. Nothing was replaced."
   record_copy "$unpacked"
   replace_app "$unpacked"
   rm -rf "$STAGING"
@@ -470,11 +441,15 @@ own_command() {
   [ -f "$COMMAND_PATH" ] && [ ! -L "$COMMAND_PATH" ] && grep -qF "$COMMAND_MARK" "$COMMAND_PATH"
 }
 
-install_command() {
-  local app="$1"
+check_command() {
   if { [ -e "$COMMAND_PATH" ] || [ -L "$COMMAND_PATH" ]; } && ! own_command; then
     die "$COMMAND_PATH exists and this installer did not write it. Move it away, then run this again."
   fi
+}
+
+install_command() {
+  local app="$1"
+  check_command
   detail "Installing the pdd-kit command in $COMMAND_PATH"
   [ "$dry_run" = 1 ] && return
   mkdir -p "$BIN_DIR"
@@ -526,6 +501,7 @@ path_advice() {
 
 main() {
   check_node
+  check_command
   local app checkout platform processor tag
   if checkout="$(checkout_root)"; then
     app="$checkout"
@@ -539,6 +515,7 @@ main() {
     [ -n "$platform" ] ||
       die "No release of PDD Kit is built for this machine ($(uname -s), with a node for $processor), so nothing was installed. Releases are built for $PLATFORMS. To build PDD Kit from source here, see $CONTRIBUTING_URL."
     release_tag
+    unset release_token
     install_release "$tag" "$platform"
   fi
   install_command "$app"

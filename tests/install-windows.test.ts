@@ -16,41 +16,69 @@ const repo = fileURLToPath(new URL("..", import.meta.url));
 const scratch = realpathSync.native(temporary("pdd-kit-install-ps1-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
-/**
- * gh and npm for the tests, run through .cmd files: each records its call in calls.log. gh is signed in, though with
- * $GH_STATUS_FAILS gh auth status can't confirm it, as when GitHub can't be reached, and with $GH_NO_AUTH_TOKEN it has
- * no gh auth token, as a gh before 2.17. The latest stable release is $LATEST, answered with its status line as `gh api
- * --include` prints it, or none, a 404, when $LATEST is empty; $LATEST_NO_TAG answers 200 with no tag, and with
- * $LOOKUP_FAILS no lookup reaches GitHub.
- * The list of releases, newest first, is $RELEASE_LIST, and release files come from $RELEASES\<tag>; npm leaves the
- * marker `npm ci` leaves.
- */
+const web = "https://github.com/githubnext/pdd-kit/releases";
+const api = "https://api.github.com/repos/githubnext/pdd-kit/releases";
+const fakeHttp = String.raw`
+function Invoke-WebRequest {
+  [CmdletBinding()]
+  param([switch] $UseBasicParsing, [string] $Uri, [string] $Method = 'Get', [string] $OutFile)
+  [IO.File]::AppendAllText($env:CALLS, $Method.ToUpperInvariant() + " $Uri" + [Environment]::NewLine)
+  if (-not $UseBasicParsing) { throw 'Expected -UseBasicParsing' }
+  if ($Method -eq 'Head' -and $Uri -ceq '${web}/latest') {
+    if ($env:HEAD_FAILS -or -not $env:LATEST) { throw 'HEAD failed' }
+    $url = if ($env:REDIRECT) { [uri]$env:REDIRECT } else { [uri]"${web}/tag/$env:LATEST" }
+    $base = if ($PSVersionTable.PSEdition -eq 'Core') { @{ RequestMessage = @{ RequestUri = $url } } } else { @{ ResponseUri = $url } }
+    return @{ StatusCode = 200; BaseResponse = $base }
+  }
+  if ($Method -ne 'Get' -or $Uri -cnotmatch '^https://github\.com/githubnext/pdd-kit/releases/download/([^/]+)/([^/]+)$') { throw "Unexpected request: $Uri" }
+  [IO.File]::Copy((Join-Path (Join-Path $env:RELEASES $Matches[1]) $Matches[2]), $OutFile)
+}
+class ApiFailure : System.Exception {
+  [object] $Response
+  ApiFailure([int] $status) { $this.Response = @{ StatusCode = $status } }
+}
+function Invoke-RestMethod {
+  [CmdletBinding()]
+  param([switch] $UseBasicParsing, [string] $Uri, [hashtable] $Headers, [int] $MaximumRedirection = -1)
+  $auth = ''
+  if ($Headers) {
+    Write-Verbose 'Unexpected header logging'
+    $auth = switch -CaseSensitive ($Headers.Authorization) {
+      'Bearer example-primary' { ' primary' }
+      'Bearer example-secondary' { ' secondary' }
+      default { ' unexpected' }
+    }
+  }
+  [IO.File]::AppendAllText($env:CALLS, "GET $Uri$auth" + [Environment]::NewLine)
+  if (-not $UseBasicParsing -or $MaximumRedirection -ne 0 -or $env:LOOKUP_FAILS) { throw 'API request failed' }
+  if ($Headers -and $env:AUTH_STATUS) { throw [ApiFailure]::new($env:AUTH_STATUS) }
+  if ($Uri -ceq '${api}/latest') {
+    if ($env:LATEST_STATUS) { throw [ApiFailure]::new($env:LATEST_STATUS) }
+    if ($env:LATEST_NO_TAG) { return [pscustomobject]@{} }
+    if (-not $env:LATEST) { throw [ApiFailure]::new(404) }
+    return [pscustomobject]@{ tag_name = $env:LATEST }
+  }
+  if ($Uri -ceq '${api}?per_page=100') {
+    $body = ('{"releases":' + $env:RELEASE_LIST + '}') | ConvertFrom-Json -ErrorAction Stop
+    return ,$body.releases
+  }
+  throw "Unexpected request: $Uri"
+}
+`;
+
 const fakeScript = `
 import { spawn } from "node:child_process";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const [name, ...args] = process.argv.slice(2);
 appendFileSync(process.env.CALLS, [name, ...args].join(" ") + "\\n");
-if (name === "gh" && args[0] === "auth" && args[1] === "status" && process.env.GH_STATUS_FAILS) process.exit(1);
-if (name === "gh" && args[0] === "auth" && args[1] === "token" && process.env.GH_NO_AUTH_TOKEN) { console.error('unknown command "token" for "gh auth"'); process.exit(1); }
-if (name === "gh" && args[0] === "api" && process.env.LOOKUP_FAILS) { console.error("error connecting to api.github.com"); process.exit(1); }
-if (name === "gh" && args.join(" ") === "api --include repos/githubnext/pdd-kit/releases/latest --jq .tag_name") {
-  if (process.env.LATEST_NO_TAG) process.stdout.write("HTTP/2.0 200 OK\\nContent-Type: application/json\\r\\n\\r\\n\\n");
-  else if (process.env.LATEST) process.stdout.write("HTTP/2.0 200 OK\\nContent-Type: application/json\\r\\n\\r\\n" + process.env.LATEST + "\\n");
-  else { process.stdout.write('HTTP/2.0 404 Not Found\\nContent-Type: application/json\\r\\n\\r\\n{"message":"Not Found","status":"404"}'); console.error("gh: Not Found (HTTP 404)"); process.exit(1); }
-}
-if (name === "gh" && args[0] === "api" && args[1] === "repos/githubnext/pdd-kit/releases?per_page=100") console.log(process.env.RELEASE_LIST);
-// gh runs only for github.com, whatever GH_HOST the installer was started with.
-if (name === "gh" && process.env.GH_HOST !== "github.com") { appendFileSync(process.env.CALLS, "gh ran for GH_HOST=" + process.env.GH_HOST + "\\n"); process.exit(3); }
-// With GH_OLD set, gh has no attestation command, as a gh before 2.49; otherwise its gh attestation verify has --bundle
-// and --cert-identity, as gh 2.52 and later.
-if (name === "gh" && args[0] === "attestation" && process.env.GH_OLD) process.exit(1);
-if (name === "gh" && args[0] === "attestation" && args.includes("--help")) console.log("      --bundle string\\n      --cert-identity string");
-if (name === "gh" && args[0] === "attestation" && !args.includes("--help")) console.error("Loaded digest");
-if (name === "gh" && args[0] === "release" && args[1] === "download") {
-  console.log("Downloaded release asset");
-  const into = args[args.indexOf("-D") + 1];
-  args.forEach((arg, at) => { if (arg === "-p") copyFileSync(join(process.env.RELEASES, args[2], args[at + 1]), join(into, args[at + 1])); });
+if (name === "gh") {
+  if (process.env.GH_HOST !== "github.com") { appendFileSync(process.env.CALLS, "gh ran for GH_HOST=" + process.env.GH_HOST + "\\n"); process.exit(3); }
+  if (args.join(" ") === "auth token --hostname github.com") process.exit(process.env.GH_SIGNED_OUT ? 1 : 0);
+  if (args[0] !== "attestation" || args[1] !== "verify" || process.env.GH_OLD) process.exit(1);
+  if (args.includes("--help")) console.log("      --bundle string\\n      --cert-identity string");
+  else if (process.env.ATTESTATION_FAILS) { console.error("No matching certificate"); process.exit(1); }
+  else console.error("Loaded digest");
 }
 // With HOLD_AND_FAIL set, npm ci leaves a process whose current folder is the copy it readies, and fails. Windows removes
 // no folder a process is in, so the installer can't remove the copy. A denying ACL wouldn't do: a process with the restore
@@ -93,6 +121,7 @@ function fakePddKit(dir: string, version: string) {
     `import { appendFileSync, existsSync } from "node:fs";
 if (existsSync(new URL("../node_modules", import.meta.url)) && !existsSync(new URL("../node_modules/@githubnext/pdd-kit-core/package.json", import.meta.url))) { console.error("Cannot find package '@githubnext/pdd-kit-core'"); process.exit(1); }
 appendFileSync(process.env.CALLS, ["pdd-kit ${version}", ...process.argv.slice(2)].join(" ") + "\\n");
+if (process.argv[2] === "--version" && process.env.CLI_FAILS) { console.error("Unsupported Node.js runtime"); process.exit(1); }
 console.log("pdd-kit ${version}", ...process.argv.slice(2));
 if (process.argv[2] === "setup") {
   if (process.env.SETUP_FAILS) { console.error("Could not set up Claude Code."); process.exit(2); }
@@ -125,7 +154,7 @@ function releaseList(...releases: [string, boolean][]) {
 }
 
 let worlds = 0;
-function world({ checkoutName = "pdd-kit", latest = "v0.3.0", previous = "0.2.0" } = {}) {
+function world({ checkoutName = "pdd-kit", latest = "v0.3.0", previous = "0.2.0", gh = true, bundle = true } = {}) {
   const root = join(scratch, `world-${worlds++}`);
   // A home whose path has a space and letters outside ASCII, as many Windows profiles do.
   const home = join(root, "home Ñ é");
@@ -143,14 +172,25 @@ function world({ checkoutName = "pdd-kit", latest = "v0.3.0", previous = "0.2.0"
     mkdirSync(folder);
     const names = ["win32-x64", "win32-arm64"].map(platform => `pdd-kit-${version}-${platform}.zip`);
     for (const name of names) powershell(`Compress-Archive -Path '${unpacked}' -DestinationPath '${join(folder, name)}'`);
-    writeFileSync(join(folder, "SHA256SUMS"), names.map(name => `${createHash("sha256").update(readFileSync(join(folder, name))).digest("hex")}  ${name}\n`).join(""));
+    if (bundle) {
+      const name = `pdd-kit-${version}-provenance.sigstore.json`;
+      writeFileSync(join(folder, name), JSON.stringify({ tag }));
+      names.push(name);
+    }
+    writeFileSync(join(folder, "SHA256SUMS"), names.map(name => `${fileDigest(join(folder, name))}  ${name}\n`).join(""));
   }
   const fake = join(root, "fake.mjs");
   writeFileSync(fake, fakeScript);
   // A node.exe that says it runs on another processor, as one on Windows on ARM64 does: the installer picks the build by it.
   const archPreload = join(root, "node-arch.cjs");
-  writeFileSync(archPreload, 'if (process.env.FAKE_NODE_ARCH === "fail") {\n  // A probe that prints an answer and then fails.\n  if (process.execArgv.includes("process.arch")) { process.stdout.write("arm64\\n"); process.exit(3); }\n} else if (process.env.FAKE_NODE_ARCH) Object.defineProperty(process, "arch", { value: process.env.FAKE_NODE_ARCH });\n');
-  for (const name of ["gh", "npm"]) writeFileSync(join(bin, `${name}.cmd`), `@node "${fake}" ${name} %*\r\n`);
+  writeFileSync(archPreload, `
+if (process.env.GH_TOKEN || process.env.GITHUB_TOKEN) process.exit(42);
+if (process.env.FAKE_NODE_ARCH === "fail") {
+  if (process.execArgv.includes("process.arch")) { process.stdout.write("arm64\\n"); process.exit(3); }
+} else if (process.env.FAKE_NODE_ARCH) Object.defineProperty(process, "arch", { value: process.env.FAKE_NODE_ARCH });
+if (process.env.FAKE_NODE_VERSION) Object.defineProperty(process.versions, "node", { value: process.env.FAKE_NODE_VERSION });
+`);
+  for (const name of gh ? ["gh", "npm"] : ["npm"]) writeFileSync(join(bin, `${name}.cmd`), `@node "${fake}" ${name} %*\r\n`);
   const calls = join(root, "calls.log");
   const system = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
   const env = (extra: Record<string, string> = {}) => ({
@@ -177,8 +217,11 @@ function world({ checkoutName = "pdd-kit", latest = "v0.3.0", previous = "0.2.0"
   const result = (spawned: ReturnType<typeof spawnSync>) => ({ status: spawned.status, out: `${spawned.stdout}${spawned.stderr}` });
   const command = join(localAppData, "pdd-kit", "bin", "pdd-kit.cmd");
   const script = join(root, "install.ps1");
-  cpSync(join(repo, "scripts", "install.ps1"), script);
-  // The signed-in one-line install runs the installer as a script block, here from a script, as a CI step does.
+  const source = readFileSync(join(repo, "scripts", "install.ps1"), "utf8");
+  const start = source.indexOf("Set-StrictMode");
+  assert.notEqual(start, -1);
+  writeFileSync(script, source.slice(0, start) + fakeHttp + source.slice(start));
+  cpSync(script, join(checkout, "scripts", "install.ps1"));
   const block = join(root, "install-as-block.ps1");
   writeFileSync(block, `$env:PDD_KIT_INSTALL = 'old'\r\n& ([scriptblock]::Create((Get-Content -Raw -LiteralPath '${script}'))) -Agents claude\r\n[Console]::Out.WriteLine("mode after: $env:PDD_KIT_INSTALL")\r\nexit $LASTEXITCODE\r\n`);
   return {
@@ -233,8 +276,13 @@ test("installs the latest release, puts the command first on the user's PATH, an
   assert.ok(w.calls().includes("pdd-kit 0.3.0 setup"), w.calls().join("\n"));
   assert.ok(w.calls().some(call => call.includes(" ensure --workspace @githubnext/pdd-kit-natives")), w.calls().join("\n"));
   assert.match(out, /^Open a new terminal to use pdd-kit\.\r?\npdd-kit 0\.3\.0 setup\r?\nsetup mode: 1\r?\n$/);
-  const downloads = w.calls().filter(call => call.startsWith("gh release download"));
-  assert.deepEqual(downloads.map(call => call.split(" -D ")[0]), ["gh release download v0.3.0 -R githubnext/pdd-kit -p SHA256SUMS", "gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-x64.zip"]);
+  const downloads = w.calls().filter(call => call.startsWith("GET "));
+  assert.deepEqual(downloads, [
+    `GET ${web}/download/v0.3.0/SHA256SUMS`,
+    `GET ${web}/download/v0.3.0/pdd-kit-0.3.0-win32-x64.zip`,
+    `GET ${web}/download/v0.3.0/pdd-kit-0.3.0-provenance.sigstore.json`,
+  ]);
+  assert.ok(!w.calls().some(call => /^gh (auth|api|release) /.test(call)), w.calls().join("\n"));
 });
 
 test("installs the win32-arm64 release on an ARM64 machine", { skip }, () => {
@@ -242,22 +290,22 @@ test("installs the win32-arm64 release on an ARM64 machine", { skip }, () => {
   const { status, out } = w.ps1(["-Verbose"], w.nodeArch("arm64"));
   assert.equal(status, 0, out);
   assert.match(out, /Installing PDD Kit v0\.3\.0 \(win32-arm64\)/);
-  assert.match(out, /Downloaded release asset/);
+  assert.match(out, /Downloading .*pdd-kit-0\.3\.0-win32-arm64\.zip/);
   assert.match(out, /Loaded digest/);
   assert.match(out, /added 12 packages/);
   assert.match(out, /PDD Kit's native module loads\./);
   assert.match(out, /setup mode: verbose/);
   assert.doesNotMatch(out, /uninstall/);
-  assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-arm64.zip ")), w.calls().join("\n"));
+  assert.ok(w.calls().includes(`GET ${web}/download/v0.3.0/pdd-kit-0.3.0-win32-arm64.zip`), w.calls().join("\n"));
   assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
 });
 
 for (const shell of ["powershell.exe", "pwsh.exe"]) {
-  test(`run as a script block in ${shell}, it downloads with the signed-in gh and runs setup with node`, { skip }, () => {
+  test(`run as a script block in ${shell}, it downloads publicly and runs setup with node`, { skip }, () => {
     const w = world();
     const { status, out } = w.asBlock(shell);
     assert.equal(status, 0, out);
-    assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit")), w.calls().join("\n"));
+    assert.deepEqual(w.calls().slice(0, 2), [`HEAD ${web}/latest`, `GET ${web}/download/v0.3.0/SHA256SUMS`]);
     assert.ok(w.calls().includes("pdd-kit 0.3.0 setup --agents claude"), w.calls().join("\n"));
     assert.match(out, /setup mode: 1\r?\nmode after: old/);
   });
@@ -267,7 +315,10 @@ for (const shell of ["powershell.exe", "pwsh.exe"]) {
   test(`in ${shell}, a failed install exits non-zero in every form, and with iex leaves the session running`, { skip }, () => {
     const w = world();
     // No Node.js on PATH: the installer stops at once.
-    const noNode = { PATH: [join(process.env.SystemRoot ?? "C:\\Windows", "System32"), join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0")].join(";") };
+    const noNode = {
+      PATH: [join(process.env.SystemRoot ?? "C:\\Windows", "System32"), join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0")].join(";"),
+      GH_TOKEN: "example-primary", GITHUB_TOKEN: "example-secondary",
+    };
     const script = join(w.root, "install.ps1");
     const run = (command: string) => spawnSync(onPath(shell), ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command], { cwd: w.root, env: w.env(noNode), encoding: "utf8", timeout: 300_000 });
     const asFile = spawnSync(onPath(shell), ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Minimal"], { cwd: w.root, env: w.env(noNode), encoding: "utf8", timeout: 300_000 });
@@ -277,7 +328,7 @@ for (const shell of ["powershell.exe", "pwsh.exe"]) {
       assert.notEqual(ran.status, 0, `${form}: ${ran.stdout}${ran.stderr}`);
       assert.match(`${ran.stdout}${ran.stderr}`, /PDD Kit needs Node\.js/, form);
     }
-    const stays = run(`try { Get-Content -Raw -LiteralPath '${script}' | Invoke-Expression } catch { }; 'still here'`);
+    const stays = run(`try { Get-Content -Raw -LiteralPath '${script}' | Invoke-Expression } catch { }; if ($env:GH_TOKEN -ceq 'example-primary' -and $env:GITHUB_TOKEN -ceq 'example-secondary') { 'still here' }`);
     assert.match(stays.stdout, /still here/, `${stays.stdout}${stays.stderr}`);
   });
 }
@@ -306,40 +357,76 @@ test("with a gh too old to check build provenance it explains how to check it be
   assert.equal(status, 0, out);
   // PowerShell may wrap a warning at the console's width, so whitespace doesn't count.
   const squeezed = (text: string) => text.replace(/\s+/g, "");
-  const warning = squeezed("pdd-kit-0.3.0-win32-x64.zip's build provenance wasn't checked, because this gh can't check it (gh attestation verify --cert-identity needs gh 2.52 or later); it was checked only against its SHA-256 in release v0.3.0's SHA256SUMS. To check its build provenance with gh 2.52 or later, signed in to github.com, run: $env:GH_HOST = 'github.com'; gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-x64.zip; gh attestation verify pdd-kit-0.3.0-win32-x64.zip -R githubnext/pdd-kit --cert-identity https://github.com/githubnext/pdd-kit/.github/workflows/release.yml@refs/tags/v0.3.0");
+  const warning = squeezed("pdd-kit-0.3.0-win32-x64.zip's build provenance wasn't checked, because this gh can't check it (gh attestation verify --cert-identity needs gh 2.52 or later); it was checked only against its SHA-256 in release v0.3.0's SHA256SUMS. To check build provenance, see https://github.com/githubnext/pdd-kit/blob/main/docs/reference/verifying-your-install.md#check-a-release-download");
   assert.equal(squeezed(out).split(warning).length - 1, 1, out);
   assert.match(out, /setup mode: 1\r?\n$/);
   assert.ok(!w.calls().some(call => /^gh attestation verify .*\.zip /.test(call)), w.calls().join("\n"));
   assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
 });
 
-test("a gh that holds a sign-in gh auth status can't confirm looks up and downloads the release with it", { skip }, () => {
-  // Without the sign-in, a private repository's releases answer 404.
+test("iex installs a public release without gh or the API and leaves the session running", { skip }, () => {
+  const w = world({ gh: false });
+  const run = spawnSync(onPath("powershell.exe"), ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "Get-Content -Raw -LiteralPath ./install.ps1 | iex; 'still here'"], {
+    cwd: w.root, env: w.env({ LOOKUP_FAILS: "1" }), encoding: "utf8", timeout: 300_000,
+  });
+  const out = `${run.stdout}${run.stderr}`;
+  assert.equal(run.status, 0, out);
+  assert.match(out, /still here/);
+  assert.match(out.replace(/\s+/g, ""), /buildprovenancewasn'tchecked.*verifying-your-install\.md#check-a-release-download/);
+  assert.doesNotMatch(out, /gh auth|sign in/);
+  assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
+  assert.ok(!w.calls().some(call => call.startsWith(`GET ${api}`) || call.startsWith("gh ")), w.calls().join("\n"));
+});
+
+test("a listed attestation bundle must download, match its SHA-256 and verify, even with cached credentials", { skip }, () => {
   const w = world();
-  const { status, out } = w.ps1(["-Minimal"], { GH_STATUS_FAILS: "1" });
-  assert.equal(status, 0, out);
-  assert.ok(w.calls().some(call => call.startsWith("gh api --include repos/githubnext/pdd-kit/releases/latest ")), w.calls().join("\n"));
-  assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-x64.zip ")), w.calls().join("\n"));
+  const bundle = join(w.releases, "v0.3.0", "pdd-kit-0.3.0-provenance.sigstore.json");
+  const failed = w.ps1(["-Minimal"], { ATTESTATION_FAILS: "1" });
+  assert.equal(failed.status, 1, failed.out);
+  assert.match(failed.out, /No matching certificate/);
+  assert.match(failed.out, /has no build provenance .*attestation bundle/);
+  writeFileSync(bundle, "changed");
+  const changed = w.ps1(["-Minimal"]);
+  assert.equal(changed.status, 1, changed.out);
+  assert.match(changed.out, /provenance\.sigstore\.json does not match its SHA-256/);
+  rmSync(bundle);
+  const missing = w.ps1(["-Minimal"]);
+  assert.equal(missing.status, 1, missing.out);
+  assert.match(missing.out, /Could not download pdd-kit-0\.3\.0-provenance\.sigstore\.json/);
+  assert.ok(!w.calls().some(call => /^(gh auth|npm) /.test(call)), w.calls().join("\n"));
+  assert.ok(!existsSync(w.app));
+});
+
+test("a legacy release without a bundle requires verification when gh holds a login, otherwise it warns", { skip }, () => {
+  const w = world({ bundle: false });
+  const failed = w.ps1(["-Minimal"], { ATTESTATION_FAILS: "1" });
+  assert.equal(failed.status, 1, failed.out);
+  assert.match(failed.out, /has no build provenance/);
+  assert.ok(w.calls().some(call => call.startsWith("gh attestation verify ") && call.endsWith("release.yml@refs/tags/v0.3.0")), w.calls().join("\n"));
+  assert.ok(!existsSync(w.app));
+  const signedOut = w.ps1(["-Minimal"], { GH_SIGNED_OUT: "1" });
+  assert.equal(signedOut.status, 0, signedOut.out);
+  assert.match(signedOut.out.replace(/\s+/g, ""), /noattestationbundle.*verifying-your-install\.md#check-a-release-download/);
+  assert.doesNotMatch(signedOut.out, /gh auth login/);
   assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
 });
 
-test("a signed-in gh before 2.17, which has no gh auth token, looks up and downloads the release with its sign-in", { skip }, () => {
-  const w = world();
-  const { status, out } = w.ps1(["-Minimal"], { GH_NO_AUTH_TOKEN: "1", GH_OLD: "1" });
-  assert.equal(status, 0, out);
-  assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-x64.zip ")), w.calls().join("\n"));
-  assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
-});
-
-test("run as a script block, the installer runs gh for github.com, and puts the session's GH_HOST back", { skip }, () => {
+test("a script block isolates children from tokens and restores the session's GitHub environment", { skip }, () => {
   const w = world();
   const block = join(w.root, "gh-host-block.ps1");
-  writeFileSync(block, `$env:GH_HOST = 'elsewhere.example'\r\n& ([scriptblock]::Create((Get-Content -Raw -LiteralPath '${join(w.root, "install.ps1")}'))) -Minimal\r\n[Console]::Out.WriteLine("GH_HOST after: $env:GH_HOST")\r\nexit $LASTEXITCODE\r\n`);
-  const ran = spawnSync(onPath("powershell.exe"), ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", block], { cwd: w.root, env: w.env(), encoding: "utf8", timeout: 300_000 });
+  writeFileSync(block, `& ([scriptblock]::Create((Get-Content -Raw -LiteralPath ./install.ps1))) -Verbose
+if ($env:GH_TOKEN -cne 'example-primary' -or $env:GITHUB_TOKEN -cne 'example-secondary') { throw 'Tokens not restored' }
+[Console]::Out.WriteLine("GH_HOST after: $env:GH_HOST")
+exit $LASTEXITCODE
+`);
+  const env = w.env({ GH_HOST: "elsewhere.example", GH_TOKEN: "example-primary", GITHUB_TOKEN: "example-secondary" });
+  const ran = spawnSync(onPath("powershell.exe"), ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", block], { cwd: w.root, env, encoding: "utf8", timeout: 300_000 });
   assert.equal(ran.status, 0, `${ran.stdout}${ran.stderr}`);
   assert.match(ran.stdout, /GH_HOST after: elsewhere\.example/);
+  assert.doesNotMatch(`${ran.stdout}${ran.stderr}`, /example-(primary|secondary)/);
+  assert.ok(w.calls().includes("pdd-kit 0.3.0 setup"), w.calls().join("\n"));
   assert.ok(!w.calls().some(call => call.startsWith("gh ran for GH_HOST=")), w.calls().join("\n"));
-  assert.ok(w.calls().some(call => /^gh attestation verify .*pdd-kit-0\.3\.0-win32-x64\.zip -R githubnext\/pdd-kit --cert-identity https:\/\/github\.com\/githubnext\/pdd-kit\/\.github\/workflows\/release\.yml@refs\/tags\/v0\.3\.0$/.test(call)), w.calls().join("\n"));
+  assert.ok(w.calls().some(call => /^gh attestation verify .*pdd-kit-0\.3\.0-win32-x64\.zip -R githubnext\/pdd-kit --cert-identity https:\/\/github\.com\/githubnext\/pdd-kit\/\.github\/workflows\/release\.yml@refs\/tags\/v0\.3\.0 --bundle .*pdd-kit-0\.3\.0-provenance\.sigstore\.json$/.test(call)), w.calls().join("\n"));
 });
 
 test("refuses a release file whose SHA-256 doesn't match SHA256SUMS, and keeps the installed PDD Kit", { skip }, () => {
@@ -364,13 +451,20 @@ test("on both Windows processors a release is built for, install.ps1 and install
       const { status, out } = via === "install.ps1" ? w.ps1(["-Minimal"], w.nodeArch(arch)) : (ran => ({ status: ran.status, out: `${ran.stdout}${ran.stderr}` }))(cmd());
       assert.equal(status, 1, `${via} ${arch}: ${out}`);
       assert.ok(out.replace(/\r?\n/g, " ").includes(`${file} does not match its SHA-256 in release v0.3.0's SHA256SUMS. Nothing was installed.`), `${via} ${arch}: ${out}`);
-      const downloads = w.calls().filter(call => call.startsWith("gh release download")).map(call => call.split(" -D ")[0]);
-      assert.deepEqual(downloads, ["gh release download v0.3.0 -R githubnext/pdd-kit -p SHA256SUMS", `gh release download v0.3.0 -R githubnext/pdd-kit -p ${file}`], `${via} ${arch}`);
-      // npm ci runs on the unpacked copy, so a release that was never unpacked has no npm call.
-      assert.ok(!w.calls().some(call => call.startsWith("npm ")), `${via} ${arch}: ${w.calls().join("\n")}`);
+      assert.deepEqual(w.calls(), [`HEAD ${web}/latest`, `GET ${web}/download/v0.3.0/SHA256SUMS`, `GET ${web}/download/v0.3.0/${file}`], `${via} ${arch}`);
       assert.ok(!existsSync(w.app), `${via} ${arch}`);
     }
   }
+});
+
+test("a release whose command cannot start with this Node.js leaves the previous command working", { skip }, () => {
+  const w = world();
+  assert.equal(w.ps1(["-Minimal", "-Version", "0.2.0"]).status, 0);
+  const { status, out } = w.ps1(["-Minimal"], { CLI_FAILS: "1" });
+  assert.equal(status, 1, out);
+  assert.match(out, /Unsupported Node\.js runtime/);
+  assert.match(out, /PDD Kit v0\.3\.0 could not start with this Node\.js\. PDD Kit is as it was before this run\./);
+  assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.2.0 --version");
 });
 
 test("an update removes only the files the installer put in the copy it replaces, and names the ones it keeps", { skip }, () => {
@@ -511,19 +605,20 @@ test("installs the newest prerelease while there is no stable release, and says 
   assert.match(out, /githubnext\/pdd-kit has no stable release yet, so this installs its newest prerelease, v0\.3\.0\./);
   assert.doesNotMatch(out, /Not Found/);
   assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
-  assert.ok(!w.calls().some(call => / clone /.test(call)), w.calls().join("\n"));
+  assert.deepEqual(w.calls().slice(0, 3), [`HEAD ${web}/latest`, `GET ${api}/latest`, `GET ${api}?per_page=100`]);
 });
 
 test("-Version keeps a legacy tag; the next install gets GitHub's latest stable release, even at a lower version", { skip }, () => {
   const w = world({ previous: "v0.1.0-alpha.3", latest: "0.0.1" });
-  const legacy = w.ps1(["-Minimal", "-Version", "v0.1.0-alpha.3"], { LOOKUP_FAILS: "1" });
+  const legacy = w.ps1(["-Minimal", "-Version", "v0.1.0-alpha.3"], { LOOKUP_FAILS: "1", GH_SIGNED_OUT: "1" });
   assert.equal(legacy.status, 0, legacy.out);
+  assert.ok(!w.calls().some(call => call.startsWith("HEAD ") || call.startsWith(`GET ${api}`)), w.calls().join("\n"));
   assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.1.0-alpha.3 --version");
   const stable = w.ps1(["-Minimal"], { RELEASE_LIST: releaseList(["v0.1.0-alpha.3", true]) });
   assert.equal(stable.status, 0, stable.out);
   assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.0.1 --version");
   const verified = w.calls().filter(call => call.startsWith("gh attestation verify ") && !call.includes("--help"));
-  assert.deepEqual(verified.map(call => call.split(" --cert-identity ")[1]), [
+  assert.deepEqual(verified.map(call => call.split(" --cert-identity ")[1]?.split(" --bundle ")[0]), [
     "https://github.com/githubnext/pdd-kit/.github/workflows/release.yml@refs/tags/v0.1.0-alpha.3",
     "https://github.com/githubnext/pdd-kit/.github/workflows/release.yml@refs/tags/0.0.1",
   ]);
@@ -531,18 +626,70 @@ test("-Version keeps a legacy tag; the next install gets GitHub's latest stable 
 
 test("-Prerelease installs the newest release, and never with -Version", { skip }, () => {
   const w = world({ previous: "0.0.1", latest: "0.0.2-rc.1" });
-  const { status, out } = w.ps1(["-Minimal", "-Prerelease"], { LATEST: "0.0.1", RELEASE_LIST: releaseList(["0.0.2-rc.1", true]) });
+  const { status, out } = w.ps1(["-Minimal", "-Prerelease"], { LATEST: "0.0.1", RELEASE_LIST: releaseList(["tools-lean", true], ["0.0.2-rc.1", true]) });
   assert.equal(status, 0, out);
   assert.match(out, /0\.0\.2-rc\.1, the newest release of githubnext\/pdd-kit, is a prerelease\./);
   assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.0.2-rc.1 --version");
+  assert.equal(w.calls()[0], `GET ${api}?per_page=100`);
   const both = w.ps1(["-Prerelease", "-Version", "0.0.1"]);
   assert.equal(both.status, 2);
   assert.match(both.out, /-Version names one release, so it takes no -Prerelease/);
 });
 
+test("only the project's latest release redirect can replace a public API lookup", { skip }, () => {
+  const w = world();
+  for (const extra of [{ HEAD_FAILS: "1" }, { REDIRECT: "https://example.org/githubnext/pdd-kit/releases/tag/0.2.0" }, { REDIRECT: "https://github.com/another/pdd-kit/releases/tag/0.2.0" }] as Record<string, string>[]) {
+    const { status, out } = w.ps1(["-DryRun"], extra);
+    assert.equal(status, 0, out);
+    assert.match(out, /from release v0\.3\.0/);
+    assert.deepEqual(w.calls().slice(-2), [`HEAD ${web}/latest`, `GET ${api}/latest`]);
+  }
+});
+
+test("only API metadata gets a token, preferring GH_TOKEN over GITHUB_TOKEN and rejecting control characters", { skip }, () => {
+  const w = world();
+  const tokens = { GH_TOKEN: "example-primary", GITHUB_TOKEN: "example-secondary" };
+  const cases: [string[], Record<string, string>, string[]][] = [
+    [[], tokens, [`HEAD ${web}/latest`]],
+    [["-Version", "0.2.0"], tokens, []],
+    [["-Prerelease"], tokens, [`GET ${api}?per_page=100 primary`]],
+    [[], { GITHUB_TOKEN: "example-secondary", HEAD_FAILS: "1" }, [`HEAD ${web}/latest`, `GET ${api}/latest secondary`]],
+    [["-Prerelease"], { GH_TOKEN: "example-primary\r\ninvalid" }, [`GET ${api}?per_page=100`]],
+  ];
+  for (const [args, env, expected] of cases) {
+    const before = w.calls().length;
+    const { status, out } = w.ps1(["-DryRun", "-Verbose", ...args], env);
+    assert.equal(status, 0, out);
+    assert.deepEqual(w.calls().slice(before), expected);
+    assert.doesNotMatch(out, /example-(primary|secondary)|Unexpected header logging/);
+  }
+});
+
+test("a failed token retries anonymously before deciding whether a stable release exists", { skip }, () => {
+  const w = world();
+  for (const code of ["401", "403", "404", "429", "302"]) {
+    const before = w.calls().length;
+    const { status, out } = w.ps1(["-DryRun"], { GH_TOKEN: "example-primary", HEAD_FAILS: "1", AUTH_STATUS: code });
+    assert.equal(status, 0, out);
+    assert.match(out, /from release v0\.3\.0/);
+    assert.deepEqual(w.calls().slice(before), [`HEAD ${web}/latest`, `GET ${api}/latest primary`, `GET ${api}/latest`]);
+    assert.doesNotMatch(out, /example-primary|sign in|prerelease/);
+  }
+});
+
+test("a rate limit is not a missing stable release or a reason to sign in", { skip }, () => {
+  const w = world();
+  const { status, out } = w.ps1([], { HEAD_FAILS: "1", LATEST_STATUS: "429" });
+  assert.equal(status, 1, out);
+  assert.match(out, /HTTP 429/);
+  assert.match(out, /-Version TAG/);
+  assert.doesNotMatch(out, /gh auth|sign in|prerelease/);
+  assert.deepEqual(w.calls(), [`HEAD ${web}/latest`, `GET ${api}/latest`]);
+});
+
 test("stops when the releases can't be looked up, never taking that for no stable release", { skip }, () => {
   const w = world();
-  for (const extra of [{ LATEST: "", RELEASE_LIST: "<html>" }, { LATEST: "", RELEASE_LIST: '{"message":"Bad credentials"}' }, { LOOKUP_FAILS: "1" }] as Record<string, string>[]) {
+  for (const extra of [{ LATEST: "", RELEASE_LIST: "<html>" }, { LATEST: "", RELEASE_LIST: '{"message":"Bad credentials"}' }, { HEAD_FAILS: "1", LOOKUP_FAILS: "1" }] as Record<string, string>[]) {
     const { status, out } = w.ps1(["-Minimal"], extra);
     assert.equal(status, 1, out);
     assert.match(out, /Could not look up the releases of githubnext\/pdd-kit\./);
@@ -551,12 +698,12 @@ test("stops when the releases can't be looked up, never taking that for no stabl
   const empty = w.ps1(["-Minimal"], { LATEST: "", RELEASE_LIST: "[]" });
   assert.equal(empty.status, 1, empty.out);
   assert.match(empty.out, /githubnext\/pdd-kit has no release to install yet\./);
-  assert.ok(!w.calls().some(call => call.startsWith("gh release download")), w.calls().join("\n"));
+  assert.ok(!w.calls().some(call => call.includes("/download/") || call.startsWith("gh ")), w.calls().join("\n"));
 });
 
 test("a 200 answer with no release tag, or an odd one, stops the install, never taking it for no stable release", { skip }, () => {
   const w = world();
-  for (const extra of [{ LATEST: "", LATEST_NO_TAG: "1" }, { LATEST: "v0.3.0/../x" }, { LATEST: "0.0.0" }, { LATEST: "0.0.1-rc..1" }] as Record<string, string>[]) {
+  for (const extra of [{ LATEST: "", LATEST_NO_TAG: "1" }, { LATEST: "v0.3.0/../x" }, { LATEST: "0.0.0" }, { LATEST: "0.0.1-rc..1" }, { REDIRECT: `${web}/tag/v0.3.0?other=1` }] as Record<string, string>[]) {
     const { status, out } = w.ps1(["-Minimal"], { ...extra, RELEASE_LIST: releaseList(["v0.4.0", true]) });
     assert.equal(status, 1, out);
     assert.match(out, /The release of githubnext\/pdd-kit to install has no release tag, such as 0\.0\.1, so nothing was installed\./);
@@ -569,7 +716,7 @@ test("stops before any release request when node.exe can't say which processor i
   const { status, out } = w.ps1(["-Minimal"], w.nodeArch("fail"));
   assert.equal(status, 1, out);
   assert.match(out.replace(/\r?\n/g, " "), /Could not ask .*node\.exe which processor it runs on \(node -p process\.arch failed\), so nothing was installed\./);
-  assert.ok(!w.calls().some(call => call.startsWith("gh api") || call.startsWith("gh release")), w.calls().join("\n"));
+  assert.deepEqual(w.calls(), []);
   assert.ok(!existsSync(w.app));
 });
 
@@ -581,7 +728,7 @@ test("refuses a machine no release is built for before it downloads anything, an
     out.replace(/\r?\n/g, " ").includes("No release of PDD Kit is built for this machine (Windows, with a node.exe for ia32), so nothing was installed. Releases are built for darwin-x64, darwin-arm64, linux-x64, linux-arm64, linux-x64-musl, linux-arm64-musl, win32-x64 and win32-arm64. To build PDD Kit from source here, see https://github.com/githubnext/pdd-kit/blob/main/CONTRIBUTING.md."),
     out,
   );
-  assert.ok(!w.calls().some(call => call.startsWith("gh ")), w.calls().join("\n"));
+  assert.deepEqual(w.calls(), []);
   assert.ok(!existsSync(dirname(w.app)), out);
 });
 
@@ -592,7 +739,17 @@ test("says a release that has no build for this machine has none, and installs n
   const { status, out } = w.ps1(["-Minimal"], w.nodeArch("arm64"));
   assert.equal(status, 1, out);
   assert.match(out, /Release v0\.3\.0 has no build for this machine \(win32-arm64\), so nothing was installed\./);
-  assert.ok(!w.calls().some(call => call.includes("-p pdd-kit-0.3.0-win32-arm64.zip")), w.calls().join("\n"));
+  assert.deepEqual(w.calls(), [`HEAD ${web}/latest`, `GET ${web}/download/v0.3.0/SHA256SUMS`]);
+  assert.ok(!existsSync(w.app));
+});
+
+test("a missing pinned release stops after the exact public download, without asking for a login", { skip }, () => {
+  const w = world();
+  const { status, out } = w.ps1(["-Version", "v0.2.0"]);
+  assert.equal(status, 1, out);
+  assert.match(out, /Could not download SHA256SUMS from release v0\.2\.0/);
+  assert.doesNotMatch(out, /gh auth|sign in/);
+  assert.deepEqual(w.calls(), [`GET ${web}/download/v0.2.0/SHA256SUMS`]);
   assert.ok(!existsSync(w.app));
 });
 
@@ -624,6 +781,7 @@ test("-DryRun downloads and changes nothing", { skip }, () => {
   assert.match(out, /would run: pdd-kit setup --dry-run/);
   assert.match(out, /Dry run: nothing changed/);
   assert.doesNotMatch(out, /PDD Kit installed/);
+  assert.deepEqual(w.calls(), [`HEAD ${web}/latest`]);
   assert.ok(!existsSync(w.app) && !existsSync(w.command));
 });
 
@@ -687,10 +845,32 @@ test("leaves alone a pdd-kit command it did not write", { skip }, () => {
   assert.equal(status, 1);
   assert.match(out, /this installer did not write it/);
   assert.equal(readFileSync(w.command, "utf8"), "@echo mine\r\n");
+  assert.ok(!existsSync(w.app));
+  assert.deepEqual(w.calls(), []);
 });
 
-test("install.ps1 requires the Node.js version package.json's engines names", () => {
-  const engines = JSON.parse(readFileSync(join(repo, "package.json"), "utf8")).engines.node as string;
-  const pinned = /^\$NodeMin = \[version\]'([^']+)'$/m.exec(readFileSync(join(repo, "scripts", "install.ps1"), "utf8"))?.[1];
-  assert.equal(`>=${pinned}`, engines);
+test("a user-owned launcher script stops an upgrade before replacing the app", { skip }, () => {
+  const w = world();
+  assert.equal(w.ps1(["-Minimal", "-Version", "0.2.0"]).status, 0);
+  const marker = join(w.app, ".pdd-kit-installer");
+  const before = readFileSync(marker, "utf8");
+  const launcher = join(dirname(w.command), "pdd-kit.mjs");
+  writeFileSync(launcher, "user command");
+  const start = w.calls().length;
+  const { status, out } = w.ps1(["-Minimal"]);
+  assert.equal(status, 1, out);
+  assert.equal(readFileSync(launcher, "utf8"), "user command");
+  assert.equal(readFileSync(marker, "utf8"), before);
+  assert.equal(JSON.parse(readFileSync(join(w.app, "package.json"), "utf8")).version, "0.2.0");
+  assert.equal(w.calls().length, start);
+});
+
+test("accepts a capable Node.js reporting 24.14.1 and stops before lookup when TypeScript is disabled", { skip }, () => {
+  const w = world();
+  const capable = w.ps1(["-DryRun", "-Version", "0.2.0"], { FAKE_NODE_VERSION: "24.14.1" });
+  assert.equal(capable.status, 0, capable.out);
+  const disabled = w.ps1(["-DryRun"], { NODE_OPTIONS: "--no-experimental-strip-types" });
+  assert.equal(disabled.status, 1, disabled.out);
+  assert.match(disabled.out, /PDD Kit needs Node\.js .*TypeScript/);
+  assert.deepEqual(w.calls(), []);
 });

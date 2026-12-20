@@ -267,11 +267,11 @@ test("TLA+ setup and CI use the same install command and pinned releases", () =>
     assert.equal(tlaJar("/tools"), join("/tools", "tla2tools", tlaToolsPin.version, "tla2tools.jar"));
 });
 
-test("TLC and Apalache install only authenticated verifier archives, never upstream downloads", () => {
+test("TLC and Apalache install only pinned public verifier archives, never upstream downloads", () => {
     for (const tool of [tlaToolsTool(), apalacheTool()]) {
         const archive = tool.artifacts?.();
         assert.ok(archive);
-        assert.equal(archive.signIn, "github");
+        assert.equal(archive.source, "github");
         assert.equal(archive.base, `https://github.com/githubnext/pdd-kit/releases/download/${verifierRelease.tag}/`);
         const linux = archive.files["linux-x64"];
         assert.ok(linux && "file" in linux);

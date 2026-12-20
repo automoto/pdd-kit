@@ -47,7 +47,7 @@ test("pdd-kit tool <backend> knowledge prints the backend's setup and shipping k
         assert.match(out, /check `[^`]+`; prove `[^`]+`/, `${backend.id}: the unit's runner commands`);
         assert.ok(out.trimEnd().endsWith("</backend>"));
         assert.ok(ci.includes(`\`pdd-kit tool ${backend.id} install\``), `${backend.id}: CI installs the pinned tools`);
-        assert.match(ci, /gh.*githubnext\/pdd-kit/, `${backend.id}: CI needs access to the GitHub release`);
+        assert.match(ci, /system curl .*public GitHub releases without a sign-in/, `${backend.id}: CI needs no GitHub credentials`);
     }
     const verus = (await tool("verus", "knowledge", "src/unit.rs")).out;
     assert.match(verus, /\nCommit these with the verified code, each written by its command outside CI; the steps run them:\n- \.github\/pdd-kit\/trust-gate\.mjs, written by `pdd-kit tool verus trust-gate`: /);

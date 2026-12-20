@@ -72,7 +72,7 @@ If the module loads and your agent still cannot use `ast_grep`, check your agent
 
 ## Check a release download
 
-If you downloaded an archive yourself, check that it came from this repository and hasn't changed. You need the [GitHub CLI](https://cli.github.com) 2.52 or later. Use `gh auth login` to sign in, or use the release's attestation bundle if the files are available without a sign-in.
+If you downloaded an archive yourself, check that it came from this repository and hasn't changed. You need the [GitHub CLI](https://cli.github.com) 2.52 or later. Use the release's attestation bundle to verify it without a GitHub sign-in.
 
 Use the exact release tag for the download, filenames and attestation. For example, use `0.0.1` without a leading `v`.
 

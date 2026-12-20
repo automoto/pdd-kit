@@ -12,12 +12,13 @@ import { promisify } from "node:util";
 
 import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
-import { programAt } from "../src/program-launch.ts";
+import { programAt, spawnProgramSync, thisNode } from "../src/program-launch.ts";
 import { gatedCommand, installRemedy, isBuiltCheckout, onPath, pinnedCheckout, pinnedToolHome, platformOf, ToolInstallStop, toolsHome, type PinnedTool } from "../src/backends/install.ts";
 import { lscTool } from "../src/backends/lemmascript/lsc.ts";
 import { lscLockFile } from "../src/backends/lemmascript/lsc-lock.ts";
 import { eventually } from "./support/eventually.ts";
-import { temporary } from "./support/hermetic.ts";
+import { setVariables, temporary } from "./support/hermetic.ts";
+import { verifierCurl } from "./support/offline-tools.ts";
 import { zip } from "./support/zip.ts";
 
 const signal = () => AbortSignal.timeout(60_000);
@@ -270,65 +271,90 @@ test("a tool's archive never lands through a link: it is unpacked in a folder of
     assert.deepEqual(await readdir(outside), [], "and nothing landed where it leads");
 });
 
-// pdd-kit's own release is private, and a private release's download URL answers 404 even to a signed-in request: only
-// GitHub's API, as gh uses it, gives its files.
-test("a tool whose archives a GitHub release holds for the signed-in person is downloaded with the signed-in gh, its SHA-256 checked as any other's; a gh that isn't signed in says how to sign in", { skip: process.platform === "win32" ? "the stand-in gh is a shell script" : false }, async t => {
-    const tools = await online(t);
-    const root = temporary("pdd-kit-gh-release-");
-    t.after(() => rm(root, { recursive: true, force: true }));
-    const assets = join(root, "assets");
-    await mkdir(assets);
+const verifierBase = "https://github.com/githubnext/pdd-kit/releases/download/tools-2000.01.01/";
+const verifierFile = "widget-1.2.3-here.zip";
+const verifierInstaller = fileURLToPath(new URL("../scripts/artifact-install.mjs", import.meta.url));
+
+async function verifierAsset(root: string) {
     const archive = zip([{ name: "VERSION", content: "1.2.3\n" }]);
-    await writeFile(join(assets, "widget-1.2.3-here.zip"), archive);
-    // A gh that is signed in when SIGNED_IN is set, and serves the release's files, logging what it is asked.
-    const bin = join(root, "bin");
-    await mkdir(bin);
-    await writeFile(join(bin, "gh"), [
-        "#!/bin/sh",
-        `echo "$*" >> ${JSON.stringify(join(root, "gh.log"))}`,
-        'if [ "$*" = "auth status --hostname github.com --active" ]; then [ -n "${SIGNED_IN:-}" ]; exit $?; fi',
-        'if [ "$1 $2" = "release download" ]; then shift 2; while [ $# -gt 0 ]; do case "$1" in -R) [ "$2" = github.com/githubnext/pdd-kit ] || exit 1; shift 2 ;; -p) p="$2"; shift 2 ;; -O) o="$2"; shift 2 ;; --) [ "$2" = tools-2000.01.01 ] || exit 1; shift 2 ;; *) exit 2 ;; esac; done; cp "$ASSETS/$p" "$o"; exit $?; fi',
-        "exit 1",
-    ].join("\n"), { mode: 0o755 });
-    const saved = { PATH: process.env.PATH, ASSETS: process.env.ASSETS, SIGNED_IN: process.env.SIGNED_IN };
-    // Before it on PATH, a gh this process can't run, and a relative folder: neither is the gh the install uses.
-    const unrunnable = join(root, "unrunnable");
-    await mkdir(unrunnable);
-    await writeFile(join(unrunnable, "gh"), "#!/bin/sh\nexit 9\n", { mode: 0o644 });
-    process.env.PATH = ["relative-bin", unrunnable, bin, process.env.PATH].join(delimiter);
-    process.env.ASSETS = assets;
-    t.after(() => { for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } });
-    const released: PinnedTool = {
+    const asset = join(root, verifierFile);
+    await writeFile(asset, archive);
+    return { asset, sha256: createHash("sha256").update(archive).digest("hex") };
+}
+
+test("a public verifier archive downloads anonymously with the system's curl and installs only at the pinned SHA-256", async t => {
+    const tools = await online(t);
+    const root = temporary("pdd-kit-release-");
+    const { asset, sha256 } = await verifierAsset(root);
+    const log = join(root, "requests");
+    setVariables(t, {
+        NODE_OPTIONS: verifierCurl, PDD_TEST_CURL_LOG: log, PDD_TEST_CURL_FILE: asset, PDD_TEST_CURL_STATUS: "0",
+        GH_TOKEN: "not-for-curl", GITHUB_TOKEN: "not-for-curl",
+    });
+    const released = (pin: string): PinnedTool => ({
         ...tool(join(tools, "installs.log")),
         relocatable: true,
         installed: async dir => (await readFile(join(dir, "VERSION"), "utf8").catch(() => "")).trim() === "1.2.3",
         install: () => [],
-        artifacts: () => ({ base: "https://github.com/githubnext/pdd-kit/releases/download/tools-2000.01.01/", signIn: "github", files: { [platformOf()]: { file: "widget-1.2.3-here.zip", sha256: createHash("sha256").update(archive).digest("hex"), into: "." } } }),
-    };
-    delete process.env.SIGNED_IN;
-    await assert.rejects(pinnedToolHome(released, signal()), (error: unknown) => {
+        artifacts: () => ({ base: verifierBase, source: "github", files: { [platformOf()]: { file: verifierFile, sha256: pin, into: "." } } }),
+    });
+    const wrong = "0".repeat(64);
+    await assert.rejects(pinnedToolHome(released(wrong), signal()), (error: unknown) => {
         assert.ok(error instanceof ToolInstallStop);
-        assert.match(error.message, /exited 1: widget-1\.2\.3-here\.zip is in release tools-2000\.01\.01 of githubnext\/pdd-kit, which needs your GitHub sign-in, and gh isn't signed in to github\.com here: sign in with gh auth login, then run this again\. /);
+        assert.ok(error.message.includes(`${verifierFile} has SHA-256 ${sha256}, not the ${wrong} pdd-kit pins, so nothing was installed`), error.message);
         return true;
     });
-    process.env.SIGNED_IN = "1";
-    assert.equal(await readFile(join(await pinnedToolHome(released, signal()), "VERSION"), "utf8"), "1.2.3\n");
-    assert.match(await readFile(join(root, "gh.log"), "utf8"), /^auth status --hostname github\.com --active\nauth status --hostname github\.com --active\nrelease download -R github\.com\/githubnext\/pdd-kit -p widget-1\.2\.3-here\.zip -O \S+ -- tools-2000\.01\.01\n$/);
+    await assert.rejects(access(join(tools, "widget")), { code: "ENOENT" });
+    setVariables(t, { GH_TOKEN: undefined, GITHUB_TOKEN: undefined });
+    assert.equal(await readFile(join(await pinnedToolHome(released(sha256), signal()), "VERSION"), "utf8"), "1.2.3\n");
+    const url = verifierBase + verifierFile;
+    assert.equal(await readFile(log, "utf8"), `${url}\n${url}\n`);
+});
 
-    // A URL whose parts could read as an option, a pattern, a path or another host is refused before gh runs.
-    const installer = fileURLToPath(new URL("../scripts/artifact-install.mjs", import.meta.url));
-    const sum = createHash("sha256").update(archive).digest("hex");
-    for (const bad of ["owner/tools/releases/download/tools-2000.01.01/widget.zip", "githubnext/pdd-kit/releases/download/other/widget.zip", "githubnext/pdd-kit/releases/download/-R/widget.zip", "githubnext/pdd-kit/releases/download/tools-2000.01.01/*.zip", "githubnext/pdd-kit/releases/download/tools-2000.01.01/..", "../x/releases/download/tools-2000.01.01/widget.zip", "githubnext/pdd-kit/releases/download/tools-2000.01.01/w%2F.zip", "githubnext/pdd-kit/releases/download/tools-2000.01.01/w?x.zip"]) {
-        await assert.rejects(promisify(execFile)("node", [installer, `https://github.com/${bad}`, sum, ".", join(root, "out"), "github"]), (error: { code?: number }) => error.code === 2, bad);
+test("a verifier transfer needs both a file and a successful curl exit", async () => {
+    const root = temporary("pdd-kit-transfer-");
+    const { asset, sha256 } = await verifierAsset(root);
+    const url = verifierBase + verifierFile;
+    const out = join(root, "out");
+    for (const [status, file] of [["0", undefined], ["7", asset]] as const) {
+        const result = spawnProgramSync(thisNode, [verifierInstaller, url, sha256, ".", out, "github"], {
+            env: { ...process.env, NODE_OPTIONS: verifierCurl, PDD_TEST_CURL_STATUS: status, PDD_TEST_CURL_FILE: file }, encoding: "utf8",
+        });
+        assert.equal(result.status, 1, result.stderr);
+        assert.equal(result.stderr, `curl couldn't download ${url} (exit ${status}), so nothing was installed\n`);
+        await assert.rejects(access(out), { code: "ENOENT" });
     }
-    const file = "https://github.com/githubnext/pdd-kit/releases/download/tools-2000.01.01/widget.zip";
-    const variants = [file.replace("github.com", "GITHUB.COM"), file.replace("github.com", "github.com:443"), file.replace("github.com", "github.com."), file.replace("/download/", "/download//")];
-    for (const candidate of [file, ...variants]) for (const selector of [[], ["other"], ...candidate === file ? [] : [["github"]]]) {
-        await assert.rejects(promisify(execFile)(process.execPath, [installer, candidate, sum, ".", join(root, "out"), ...selector], {
-            env: { ...process.env, HTTPS_PROXY: "http://127.0.0.1:9", NO_PROXY: "" },
-        }), (error: { code?: number }) => error.code === 2);
+});
+
+test("an invalid verifier source or selector is refused before any transfer", async () => {
+    const root = temporary("pdd-kit-source-");
+    const log = join(root, "requests");
+    const refuse = (url: string, ...selector: string[]) => {
+        const result = spawnProgramSync(thisNode, [verifierInstaller, url, "0".repeat(64), ".", join(root, "out"), ...selector], {
+            env: { ...process.env, NODE_OPTIONS: verifierCurl, PDD_TEST_CURL_LOG: log }, encoding: "utf8",
+        });
+        assert.equal(result.status, 2, `${url} [${selector}]: ${result.stderr}`);
+    };
+    const file = verifierBase + "widget.zip";
+    for (const bad of [
+        file.replace("github.com", "example.org"), file.replace("https:", "http:"), pathToFileURL(join(root, "widget.zip")).href,
+        file.replace("githubnext/pdd-kit", "owner/tools"),
+        file.replace("tools-2000.01.01", "other"), file.replace("tools-2000.01.01", "-R"),
+        verifierBase + "*.zip", verifierBase + "..", verifierBase + "w%2F.zip", verifierBase + "w?x.zip",
+        "https://github.com/../x/releases/download/tools-2000.01.01/widget.zip",
+    ]) refuse(bad, "github");
+    refuse(file);
+    refuse(file, "other");
+    for (const candidate of [
+        file.replace("github.com", "GITHUB.COM"), file.replace("github.com", "github.com:443"),
+        file.replace("github.com", "github.com."), file.replace("/download/", "/download//"),
+        file.replace("pdd-kit", "pdd%2Dkit"), file.replace("tools-", "TOOLS-"),
+    ]) {
+        refuse(candidate);
+        refuse(candidate, "other");
+        refuse(candidate, "github");
     }
-    assert.equal((await readFile(join(root, "gh.log"), "utf8")).trim().split("\n").length, 3, "gh never ran for an invalid source or selector");
+    await assert.rejects(access(log), { code: "ENOENT" });
 });
 
 // A Linux build of a tool needs at least the glibc its binaries were linked against: on an older Linux it would fail to

@@ -19,6 +19,7 @@ import { verusInstallLines, missingVerus } from "../src/backends/verus/account.t
 import { verusBootstrap } from "../src/backends/verus/index.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
 import { setVariables, temporary } from "./support/hermetic.ts";
+import { verifierCurl } from "./support/offline-tools.ts";
 import { removeTestFolder } from "./support/test-folders.ts";
 import type { Command } from "../src/backends/types.ts";
 
@@ -198,7 +199,7 @@ test("pdd-kit's own install of a tool that needs another stops before anything r
     && error.message === `widget 1.0 isn't installed: it needs F* 1, which has no build for this platform, ${platformOf()}, so nothing was installed. pdd-kit installs F* 1 on plan9-mips: check this unit on one of those platforms.`);
 });
 
-test("each verifier install command refuses musl or an unsupported architecture before sign-in or download", { skip: posix ? false : "uses sh stand-ins" }, async t => {
+test("each verifier install command refuses musl or an unsupported architecture before download", { skip: posix ? false : "uses sh stand-ins" }, async t => {
   const project = temporary("pdd-kit-unsupported-");
   const cwd = process.cwd();
   t.after(() => process.chdir(cwd));
@@ -210,7 +211,7 @@ test("each verifier install command refuses musl or an unsupported architecture 
   for (const program of ["gh", "curl", "wget", "npm"]) {
     writeFileSync(join(project, program), `#!/bin/sh\necho ${program} >> "${log}"\nexit 1\n`, { mode: 0o755 });
   }
-  setVariables(t, { HOME: project, PATH: project, PDD_KIT_TOOLS_HOME: tools, GITHUB_TOKEN: undefined, ATOMIC_OFFLINE: undefined, PDD_KIT_PAL_HOME: undefined, PDD_KIT_PALCS_HOME: undefined });
+  setVariables(t, { HOME: project, PATH: project, PDD_KIT_TOOLS_HOME: tools, NODE_OPTIONS: verifierCurl, PDD_TEST_CURL_LOG: log, ATOMIC_OFFLINE: undefined, PDD_KIT_PAL_HOME: undefined, PDD_KIT_PALCS_HOME: undefined });
   for (const { id } of registry) {
     let output = "";
     const write = (text: string) => { output += text; };
