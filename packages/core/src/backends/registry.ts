@@ -1,3 +1,4 @@
+import { gobra } from "./gobra/index.ts";
 import { lemmascript } from "./lemmascript/index.ts";
 import { pulseC } from "./pulse-c/index.ts";
 import { pulseCsharp } from "./pulse-csharp/index.ts";
@@ -6,7 +7,7 @@ import { verus } from "./verus/index.ts";
 import type { ProofBackend } from "./types.ts";
 
 /** Every proof backend pdd-kit ships, one line each. A backend is its folder under src/backends/, an import and an entry here. */
-export const registry = [verus, lemmascript, pulseC, pulseCsharp, tla] as const satisfies readonly ProofBackend[];
+export const registry = [verus, lemmascript, pulseC, pulseCsharp, gobra, tla] as const satisfies readonly ProofBackend[];
 
 /** Every backend's own trusted base, each name once: what no question to people may ask them to trust. */
 export const registryTrustedBase: readonly string[] = [...new Set(registry.flatMap(backend => backend.terms.trustedBase))];

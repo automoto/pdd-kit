@@ -201,12 +201,25 @@ jobs:
       platforms: ${{ toJSON(fromJSON(needs.plan.outputs.platforms)['pal'].platforms) }}
       smoke-platforms: ${{ toJSON(fromJSON(needs.plan.outputs.platforms)['pal'].smoke) }}
 
+  gobra:
+    needs: [plan, tag, tla]
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'gobra')
+    uses: ./.github/workflows/tools-family.yml
+    # A called workflow's jobs get at most what the calling job grants.
+    permissions:
+      contents: read
+    with:
+      family: gobra
+      uses: tla
+      platforms: ${{ toJSON(fromJSON(needs.plan.outputs.platforms)['gobra'].platforms) }}
+      smoke-platforms: ${{ toJSON(fromJSON(needs.plan.outputs.platforms)['gobra'].smoke) }}
+
   # One check that reports on every run: it passes when the plan passed and every job it planned passed (the tag job
   # whenever a family builds, checksums whenever every family builds on every platform), and no other job failed or
   # was cancelled. A planned job skipped because a job before it failed fails it too.
   result:
     name: tools
-    needs: [plan, tag, fstar, fstar-source, verus, tla, lean, palcs, pal, checksums]
+    needs: [plan, tag, fstar, fstar-source, verus, tla, lean, palcs, pal, gobra, checksums]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -227,7 +240,7 @@ jobs:
   # The set is checked whole, so only a run that builds every family on every platform checksums it.
   checksums:
     name: checksums
-    needs: [plan, tag, fstar, fstar-source, verus, tla, lean, palcs, pal]
+    needs: [plan, tag, fstar, fstar-source, verus, tla, lean, palcs, pal, gobra]
     if: needs.plan.outputs.every == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30

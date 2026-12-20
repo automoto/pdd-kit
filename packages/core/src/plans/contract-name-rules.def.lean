@@ -309,11 +309,11 @@ method isTypeName (receiver : String) returns (res : Bool)
     return _t18 = name.length
 
 method callReaches (extension : String) (hasReceiver : Bool) (receiver : String) (isMethod : Bool) returns (res : Bool)
-  ensures ensures_1: (extension = "rs" → (res ↔ hasReceiver = isMethod) : Prop)
+  ensures ensures_1: (extension = "rs" ∨ extension = "go" → (res ↔ hasReceiver = isMethod) : Prop)
   ensures ensures_2: (extension = "cs" → (res ↔ ¬(hasReceiver) ∨ Pure.isTypeNameOf receiver ≠ isMethod) : Prop)
-  ensures ensures_3: (extension ≠ "rs" → extension ≠ "cs" → (res ↔ ¬(hasReceiver) ∧ ¬(isMethod)) : Prop)
+  ensures ensures_3: (extension ≠ "rs" → extension ≠ "go" → extension ≠ "cs" → (res ↔ ¬(hasReceiver) ∧ ¬(isMethod)) : Prop)
   do
-    if extension = "rs" then
+    if extension = "rs" || extension = "go" then
       return hasReceiver = isMethod
     if extension ≠ "cs" then
       return !(hasReceiver) && !(isMethod)

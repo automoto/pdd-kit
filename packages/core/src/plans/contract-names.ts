@@ -28,6 +28,7 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { gobraContractClauses } from "../backends/gobra/annotations.ts";
 import { lemmaScriptAnnotations, type LemmaScriptAnnotations } from "../backends/lemmascript/annotations.ts";
 import { palForms, type PalForms } from "../backends/pulse-c/pal-forms.ts";
 import { palcsAnnotations, type PalcsAnnotations } from "../backends/pulse-csharp/annotations.ts";
@@ -371,8 +372,20 @@ const palC: Grammar = {
     return blankBytes(text, comments.matches.map(comment => [comment.byteStart, comment.byteEnd] as const));
   },
 };
+const gobraGo: Grammar = {
+  extension: "go",
+  declarations: ["function_declaration", "method_declaration"],
+  fields: ["name"],
+  declared: ({ metaVariables: read = {} }) => read.name || undefined,
+  definition: ({ metaVariables: read = {}, text }) =>
+    read.name ? { name: read.name, method: /^func\s*\(/.test(text.trimStart()) } : undefined,
+  calls: async code =>
+    await clauseCalls(gobraContractClauses(code.text), code, "go", clause => `package p\nfunc _() { _ = (${clause}) }\n`, { patterns: ["$CALLEE($$$ARGS)"] }),
+  contract: async code => gobraContractClauses(code.text).some(clause => clause.trim()),
+  reaches: reachesIn("go"),
+};
 export const grammars: Record<string, Grammar> = {
-  rust: verus, rs: verus, verus, typescript: lemmaScript, ts: lemmaScript, csharp, cs: csharp, "c#": csharp, c: palC,
+  rust: verus, rs: verus, verus, typescript: lemmaScript, ts: lemmaScript, csharp, cs: csharp, "c#": csharp, c: palC, go: gobraGo, golang: gobraGo, gobra: gobraGo,
 };
 /** The languages a formal model is written in, which a formal model holds. */
 export const modelLanguages: ReadonlySet<string> = new Set(["tla", "tlaplus"]);

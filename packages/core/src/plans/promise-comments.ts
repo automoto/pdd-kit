@@ -37,7 +37,7 @@ export interface Comment {
 export const notePrefix = "Note:";
 
 /** The languages whose comments read `//` and `/* … *\/`. */
-const slashed = new Set(["rust", "rs", "verus", "typescript", "ts", "c", "csharp", "cs", "c#"]);
+const slashed = new Set(["rust", "rs", "verus", "typescript", "ts", "c", "csharp", "cs", "c#", "go", "golang", "gobra"]);
 
 /**
  * A sentence as the plan compares it: its spaces as one, without a closing period, and its first letter in either
@@ -71,6 +71,7 @@ function promising(line: string, language: string, region: string | undefined): 
   const trimmed = line.trim();
   if (itemStart.test(line) && !/^\s*(?:requires|ensures)/.test(line)) return false;
   if (language === "typescript" || language === "ts") return /^\/\/@\s*ensures\b/.test(trimmed);
+  if (language === "go" || language === "golang" || language === "gobra") return /^(?:\/\/@\s*)?(?:ensures|preserves)\b/.test(trimmed);
   if (language === "c") return /\b_?ensures\s*\(/.test(trimmed);
   if (language === "csharp" || language === "cs" || language === "c#") return /\bEnsures\s*\(/.test(trimmed);
   const keyword = /^(requires|ensures|returns|recommends|decreases|invariant|opens_invariants|no_unwind)\b/.exec(trimmed)?.[1];

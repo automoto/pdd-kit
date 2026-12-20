@@ -23,9 +23,9 @@ The following table maps each part of the backends to its code:
 | [`resolve.ts`](../../packages/core/src/backends/resolve.ts), [`which-backend.ts`](../../packages/core/src/backends/which-backend.ts) | Backend routing, `supports()` calls, refusals, and `pdd-kit tool backend`, which reads `.pdd-kit/backends.json`. |
 | [`types.ts`](../../packages/core/src/backends/types.ts), [`layout.ts`](../../packages/core/src/backends/layout.ts) | The `ProofBackend` interface, and the in-place and model file layouts. |
 | [`install.ts`](../../packages/core/src/backends/install.ts), [`source.ts`](../../packages/core/src/backends/source.ts) | Checksummed installs, one folder for each tool and version, and checkouts of a tool's source at its pin. |
-| [`trust-kit/`](../../packages/core/src/backends/trust-kit/) | The one committed trust gate, `trust-gate.mjs`: the runner that LemmaScript, Pulse for C, and Pulse for C# share, and the Verus account from `verus/trust-gate-body.mjs`. |
-| [`lean-kit/`](../../packages/core/src/backends/lean-kit/), [`fstar-kit/`](../../packages/core/src/backends/fstar-kit/) | Shared code: the Lean toolchain, build, and axiom audit that LemmaScript uses, and the F\* and Pulse code. A `-kit` folder exports no backend. |
-| `<id>/index.ts` | Each backend's `ProofBackend`: `verus`, `lemmascript`, `pulse-c`, `pulse-csharp`, and `tla`. |
+| [`trust-kit/`](../../packages/core/src/backends/trust-kit/) | The one committed trust gate, `trust-gate.mjs`: the runner that Gobra, LemmaScript, Pulse for C, and Pulse for C# share, and the Verus account from `verus/trust-gate-body.mjs`. |
+| [`lean-kit/`](../../packages/core/src/backends/lean-kit/), [`fstar-kit/`](../../packages/core/src/backends/fstar-kit/), [`java-kit/`](../../packages/core/src/backends/java-kit/), [`gobra-kit/`](../../packages/core/src/backends/gobra-kit/) | Shared code: the Lean toolchain, build, and axiom audit that LemmaScript uses; F\* and Pulse; the shared Temurin JRE 21; and Gobra's pins. A `-kit` folder exports no backend. |
+| `<id>/index.ts` | Each backend's `ProofBackend`: `verus`, `lemmascript`, `pulse-c`, `pulse-csharp`, `gobra`, and `tla`. |
 | [`spec-quality-tools.ts`](../../packages/core/src/backends/spec-quality-tools.ts), [`../workflows/lib/`](../../packages/core/src/workflows/lib/) | `mutate`, `differential`, and `spec-quality`. |
 
 ## Routing
@@ -41,7 +41,7 @@ The following table maps each part of the backends to its code:
 
 With none of these, the unit stays a trusted boundary with tests (`backend: null`). `tla` runs no tool in `supports()`: it takes each `protocol` or `state-machine` unit, because TLC checks a model, not the code.
 
-For an in-place backend, `supports()` then runs the backend's pinned tool on the files that exist. Verus runs with `--no-verify`, PAL without `--palow-permissive`, and `palcs` and `lsc` as they are. A tool error becomes a refusal with reasons. `supports()` never checks a file that a plan has not created yet. It never consults a list of constructs.
+For an in-place backend, `supports()` then runs the backend's pinned tool on the files that exist. Verus runs with `--no-verify`, Gobra runs with `--noVerify --overflow --noassumeInjectivityOnInhale`, PAL without `--palow-permissive`, and `palcs` and `lsc` as they are. A tool error becomes a refusal with reasons. `supports()` never checks a file that a plan has not created yet. It never consults a list of constructs.
 
 After a refusal, `resolveBackend` does this:
 
@@ -73,7 +73,8 @@ Each backend is tried at most one time, so resolution always ends. The tests are
   - **LemmaScript:** `lemmascript/pins.ts`, and `lean-kit/pins.ts` for the Lean toolchain and elan.
   - **Pulse for C:** `pulse-c/pal.ts` and `pulse-c/toolchain.ts`.
   - **Pulse for C#:** `pulse-csharp/setup.ts`.
-  - **TLA+:** `tla/pins.ts`.
+  - **Gobra:** `gobra-kit/pin-data.ts`, `gobra-kit/pins.ts`, and `java-kit/pins.ts`.
+  - **TLA+:** `tla/pins.ts`, and `java-kit/pins.ts`.
 - `pdd-kit tool BACKEND install` uses `verifier-archives.ts` to select the exact files, alias and Linux glibc floor pinned in `verifier-pins.ts`. `pinnedToolHome()` in `install.ts` downloads them with the system `curl` from the pinned public `githubnext/pdd-kit` release, checks each SHA-256 and unpacks all parts beside `PDD_KIT_TOOLS_HOME/<tool>/<version>/` (default `~/.pdd-kit/tools`). Only a completed install moves into place.
 - Installs of one tool at one version take turns:
   - The install that runs holds an exclusive lock on the file `<tools>/.pdd-kit/<tool>/<version>.lock`. The system keeps that lock, through PDD Kit's native module. The file is never removed or moved.
@@ -302,13 +303,23 @@ Run `node bin/pdd-kit.mjs tool tla knowledge packages/core/src/mcp/McpRoots.mode
 
 </details>
 
+<details>
+<summary>Gobra</summary>
+
+Gobra verifies Go in place with Viper (Silicon + Z3) on the shared Temurin JRE 21. Every run passes `--overflow` and `--noassumeInjectivityOnInhale`; `prove` and CI add `--checkConsistency` and `--gobraDirectory` to write `stats.json`.
+
+- **`report`:** Runs Gobra with `--checkConsistency` and prints diagnostics, `stats.json` member statuses, soundness findings, and assumption markers.
+- **`trust` / `trust-gate`:** Enforces soundness refusals, `// TRUSTED: <why>` comments, `stats.json` member verification, `go list` / `go build` / `go test -c` parity, and positive/refuted SPOT checks.
+
+</details>
+
 ## Spec-quality internals
 
 - `mutate` (`workflows/lib/mutants.ts`) copies the project into `--work`, and runs the check on the unchanged copy. By default it runs the backend's own command line in sh (`ToolContext.command`, from `knowledge.ts`'s `checkCommand` and `proveCommand`): prove for `--kind code`, check otherwise. Else it runs the command that `--check` names. Then it runs each one-place mutant in a clean copy with its own `TMPDIR` and `CARGO_TARGET_DIR`. The worker count follows the baseline's CPU and memory. A mutant that times out or ends abnormally runs again alone.
 - The run's decisions follow the rules in `mutate-job-rules.ts`. They cover check outcomes, worker counts, mutant dispatch, solo reruns, report limits, and early-stop reasons. Their order across workers is the TLA+ model in `packages/core/src/backends/SpecQualityJobs.model`, which `crosscheck/replay.mjs` checks against real runs. A SIGINT, SIGTERM or SIGHUP stops every running check. A run cancelled before its last look for a cancel, once its checks and reruns have ended, fails with no report.
-- Each mutated file gets the command for that file alone. A backend whose `commands.checksTogether` is set (pulse-c, pulse-csharp) gets one command over the unit's sources. Those are the mutated files, then the files `commands.sources` gives (pulse-csharp's project), or else the `--input` files without `pdd_spot`. The `--input` files with `pdd_spot` go to the check as the unit's SPOTs (`Unit.spots`). A code run's prove leaves them out, and still verifies the SPOTs it finds itself. The baseline runs each distinct command in a fresh copy, and each keeps a `CARGO_TARGET_DIR` named by its own digest.
+- Each mutated file gets the command for that file alone. A backend whose `commands.checksTogether` is set (pulse-c, pulse-csharp, gobra) gets one command over the unit's sources. Those are the mutated files, then the files `commands.sources` gives (pulse-csharp's project), or else the `--input` files without `pdd_spot`. The `--input` files with `pdd_spot` go to the check as the unit's SPOTs (`Unit.spots`). A code run's prove leaves them out, and still verifies the SPOTs it finds itself. The baseline runs each distinct command in a fresh copy, and each keeps a `CARGO_TARGET_DIR` named by its own digest.
 - Before the backend's own command runs in a copy, the copy gets a `.git` file that points at a private git folder in `--work` (`projectGit`). That folder holds an index of the project's entries under `--root`, reads the project's objects through an alternate, and has a config of `mutate`'s own. `mutate` refuses a link in the copy that leads out of it, except its own links to dependency folders. It follows the links to `--root` and `--work` before it writes anything.
-- It skips comments and strings, except LemmaScript `//@` annotations in TypeScript files and pal-csharp `[Requires]` and `[Ensures]` strings in C# files. It refuses symlinks, files with more than one hard link, and files in linked dependency folders such as `node_modules`, `.venv`, `.lake/packages`, and `.pdd-kit/vendor`.
+- It skips comments and strings, except LemmaScript `//@` annotations in TypeScript files, Gobra `//@` and `/*@ ... @*/` annotations in Go files, and pal-csharp `[Requires]` and `[Ensures]` strings in C# files. It refuses symlinks, files with more than one hard link, and files in linked dependency folders such as `node_modules`, `.venv`, `.lake/packages`, and `.pdd-kit/vendor`.
 - `--sample` and `--budget` reuse the cache in `--work`. Its key covers the project copy, the changed text, the `--input` files, the command, the environment, the pins, and `--jobs`. A full run never reads the cache.
 - `spec-quality` (`workflows/lib/spec-quality.ts`) holds the bars in `specQualityThresholds`. It refuses partial, stopped, cached, or errored runs, and stale reports: each report records the SHA-256 of every changed, `--input`, manifest, and `--source` file.
 - A claimed equivalent mutant passes only when a `--review` entry, keyed by mutant ID and file hash, confirms it as `equivalent` with a cited command.
@@ -331,7 +342,7 @@ Run these commands from the repository root. For the full setup of a fresh check
    node --test --test-force-exit packages/core/test/backends-*.test.ts packages/core/test/backend-*.test.ts \
      packages/core/test/verus-*.test.ts packages/core/test/lemmascript-backend.test.ts \
      packages/core/test/pulse-c-backend.test.ts packages/core/test/pulse-csharp-backend.test.ts \
-     packages/core/test/tla-backend.test.ts
+     packages/core/test/gobra-*.test.ts packages/core/test/tla-backend.test.ts
    ```
 
    The tests run offline, in a temporary home and tools folder, so they install no proof tool. A pass ends with `fail 0`.

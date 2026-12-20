@@ -19,9 +19,12 @@ const { palcsPin, dotnetRuntimePin, pins: palcsInstallerPins } = await load("pul
 const palcsFStarVersion = process.argv[3] === "--installer"
   ? palcsInstallerPins.find(pin => pin.tool === "fstar").version
   : palcsNightly.commit;
-const { tlaToolsPin, apalachePin, javaRuntimePin } = await load("tla/pins.ts");
+const { javaRuntimePin } = await load("java-kit/pins.ts");
+const { tlaToolsPin, apalachePin } = await load("tla/pins.ts");
+const { gobraPin, gobraZ3Pin } = await load("gobra-kit/pins.ts");
 const { leanToolchainPin } = await load("lean-kit/pins.ts");
 const { lscPin } = await load("lemmascript/pins.ts");
+const installerMode = process.argv[3] === "--installer";
 
 const all = ["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64", "win32-x64", "win32-arm64"];
 const unixAndWindows = ["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64", "win32-x64"];
@@ -42,6 +45,10 @@ const tools = [
   { tool: "pal", version: palPin.version, platforms: unixAndWindows },
   { tool: "pal-csharp", version: palcsPin.version, platforms: unix },
   { tool: "dotnet-runtime", version: dotnetRuntimePin.version, platforms: all },
+  ...(installerMode ? [] : [
+    { tool: "gobra", version: gobraPin.version, platforms: null },
+    { tool: "gobra-z3", version: gobraZ3Pin.version, platforms: unixAndWindows, aliases: onArmWindows },
+  ]),
 ];
 // The upstream source archives a license asks the release to carry, unchanged: each name, and the SHA-256 the code pins.
 const sources = [

@@ -1,7 +1,7 @@
 ---
 name: pdd-setup
 description: >
-  Set up Lean and Lake or each unit's proof backend (Verus, LemmaScript, Pulse for C or C#, TLA+) and connect
+  Set up Lean and Lake or each unit's proof backend (Verus, LemmaScript, Gobra, Pulse for C or C#, TLA+) and connect
   verified code to the host application or library. Use when setting up verification in a repository,
   installing a backend toolchain, setting a crate or package up for in-place proofs, or before planning
   or proving in a project that isn't set up.
@@ -54,6 +54,7 @@ passes records `setup.ready` too; recording it again is harmless.
 | --- | --- | --- | --- |
 | `verus` | Rust, in place | On the functions in the crate, the crate's spec module, a `// TRUSTED:` comment above each assumption, and SPOTs in the crate's own tests | The host builds its own crate; plain `cargo build` erases the ghost code ([references/verus.md](references/verus.md)) |
 | `lemmascript` | TypeScript, in place | `//@` on the functions where they are, Lean beside them, the Lake package at the package root beside `package.json`, and SPOTs in the package's `*.test.ts` | The host runs the same TypeScript: its `//@` annotations are comments |
+| `gobra` | Go, in place | `//@` and `/*@ ... @*/` on the functions in the package, `<module>/gobra_specs.gobra` for shared predicates and ghost lemmas (ignored by `go build`), `// TRUSTED:` above each assumption, and SPOTs in `*_spots_test.go` called by `*_test.go` | The host builds the same Go package with `go build`: all `//@` and `/*@ ... @*/` annotations are plain Go comments |
 | `pulse-c` | C, in place through PAL, or a Pulse rewrite extracted to C | Annotations on each function's first declaration: its prototype in the library header, the declaration every caller includes, or its definition when it has no prototype; one `pal_specs.h` per library, a copy of PAL's `pal.h` beside the header that includes it, and SPOTs in the library's C tests | In place, the host builds the same annotated C; extracted, it builds the C the rewrite beside it produces |
 | `pulse-csharp` | C#, in place through pal-csharp | Attributes on the C# members, one [`PalSpecs.cs`](../pulse-csharp/SKILL.md#where-things-go) per project, and SPOTs in the test project | Release builds without `PAL` but still resolves methods named in erased calls. Use `#if PAL` only for whole ghost declarations Release never needs. |
 | `tla` | A model of a protocol or state machine | `<Module>.model/` beside the owning source | The host keeps its code; trace replay ties model and code by tests, not proof |

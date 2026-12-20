@@ -127,6 +127,7 @@ export const proofBootstrap: Record<string, readonly CiStep[]> = {
   tla: [{ name: "Install the pinned TLA+ tools", run: installTlaTools }],
   "pulse-c": pulseCBootstrap.map((run, index) => ({ name: `Bootstrap pulse-c (${index + 1})`, run })),
   "pulse-csharp": [{ name: "Install the pinned C# verifier archives", run: { argv: [thisNode, "bin/pdd-kit.mjs", "tool", "pulse-csharp", "install"] } }],
+  gobra: [{ name: "Install the pinned Go verifier archives", run: { argv: [thisNode, "bin/pdd-kit.mjs", "tool", "gobra", "install"] } }],
 };
 
 function main(backendId: string | undefined): number {

@@ -467,10 +467,10 @@ export function isTypeName(receiver: string): boolean {
  */
 export function callReaches(extension: string, hasReceiver: boolean, receiver: string, isMethod: boolean): boolean {
   // The plan check counts a call as one of a spec function the plan defines only in the call's shape: a method call a method, a free call a free function, and in C# a call through a type a static one
-  //@ ensures extension === "rs" ==> (\result <==> hasReceiver === isMethod)
+  //@ ensures (extension === "rs" || extension === "go") ==> (\result <==> hasReceiver === isMethod)
   //@ ensures extension === "cs" ==> (\result <==> (!hasReceiver || isTypeNameOf(receiver) !== isMethod))
-  //@ ensures (extension !== "rs" && extension !== "cs") ==> (\result <==> (!hasReceiver && !isMethod))
-  if (extension === "rs") return hasReceiver === isMethod;
+  //@ ensures (extension !== "rs" && extension !== "go" && extension !== "cs") ==> (\result <==> (!hasReceiver && !isMethod))
+  if (extension === "rs" || extension === "go") return hasReceiver === isMethod;
   if (extension !== "cs") return !hasReceiver && !isMethod;
   if (!hasReceiver) return true;
   return isTypeName(receiver) !== isMethod;

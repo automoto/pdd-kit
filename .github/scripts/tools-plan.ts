@@ -16,6 +16,7 @@ export const familyJobs: Readonly<Record<string, { folder: string; uses: readonl
   lean: { folder: "lean", uses: [] },
   palcs: { folder: "palcs", uses: ["fstar-source"] },
   pal: { folder: "pal", uses: ["fstar", "verus"] },
+  gobra: { folder: "gobra", uses: ["tla"] },
 };
 
 /** A runner a family builds on: its platform key, its hosted runner, and whether it also stages the platform-independent tools. */
@@ -53,6 +54,10 @@ export const familyPlatforms: Readonly<Record<string, { platforms: readonly Plat
   pal: {
     platforms: [{ platform: "linux-x64", host: "ubuntu-22.04", any: true }, { platform: "linux-arm64", host: "ubuntu-24.04-arm" }, { platform: "darwin-arm64", host: "macos-26" }, { platform: "darwin-x64", host: "macos-26-intel" }, { platform: "win32-x64", host: "windows-latest" }],
     smoke: [],
+  },
+  gobra: {
+    platforms: [{ platform: "linux-x64", host: "ubuntu-24.04", any: true }, { platform: "linux-arm64", host: "ubuntu-24.04-arm" }, { platform: "darwin-arm64", host: "macos-26" }, { platform: "darwin-x64", host: "macos-26-intel" }, { platform: "win32-x64", host: "windows-latest" }],
+    smoke: [{ platform: "win32-arm64", host: "windows-11-arm", archive: "win32-x64" }],
   },
 };
 
