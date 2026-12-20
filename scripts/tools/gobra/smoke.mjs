@@ -104,10 +104,12 @@ writeFileSync(join(badDir, "overflow.go"), [
 
 const baseArgs = ["-Xss128m", "-Dfile.encoding=UTF-8", "-jar", jar, "--backend", "SILICON", "--z3Exe", z3, "--overflow", "--noassumeInjectivityOnInhale", "--checkConsistency"];
 const proved = run([java, ...baseArgs, "--gobraDirectory", statsDir, "-i", join(safeDir, "safe.go")], { env, cwd: work });
-check("Gobra proves SafeMidpoint", proved.status === 0 && proved.output.includes("Gobra found 0 errors.") && existsSync(join(statsDir, "stats.json")), `exit ${proved.status}, ${proved.seconds}s`);
+const provedOk = proved.status === 0 && proved.output.includes("Gobra found 0 errors.") && existsSync(join(statsDir, "stats.json"));
+check("Gobra proves SafeMidpoint", provedOk, `exit ${proved.status}, ${proved.seconds}s${provedOk ? "" : `\n${proved.output.slice(-3000)}`}`);
 
 const refuted = run([java, ...baseArgs, "-i", join(badDir, "overflow.go")], { env, cwd: work });
-check("Gobra refutes overflowing BadMidpoint", refuted.status !== 0 && refuted.output.includes("might cause integer overflow"), `exit ${refuted.status}, ${refuted.seconds}s`);
+const refutedOk = refuted.status !== 0 && refuted.output.includes("might cause integer overflow");
+check("Gobra refutes overflowing BadMidpoint", refutedOk, `exit ${refuted.status}, ${refuted.seconds}s${refutedOk ? "" : `\n${refuted.output.slice(-3000)}`}`);
 
 try {
   rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });

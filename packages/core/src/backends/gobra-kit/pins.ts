@@ -1,10 +1,11 @@
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
-import { join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 
 import { processFailure, runProcess } from "../../workflows/lib/processes.ts";
-import { pinnedToolHome, toolsHome, type PinnedTool } from "../install.ts";
-import { ensureJava, javaRuntimePin } from "../java-kit/pins.ts";
+import { pinnedToolHome, type PinnedTool } from "../install.ts";
+import { javaRuntimePin, jreTool } from "../java-kit/pins.ts";
+import { absolutePathFolders, pathName } from "../path-program.ts";
 import { verifierTool } from "../verifier-archives.ts";
 import { gobraJavaPin, gobraPin, gobraZ3Pin } from "./pin-data.ts";
 
@@ -12,22 +13,9 @@ export { gobraJavaPin, gobraPin, gobraZ3Pin, javaRuntimePin };
 
 const installTimeoutMs = 15 * 60_000;
 
-/** The pinned `gobra.jar` inside pdd-kit's tools folder. */
-export const gobraJar = (home = toolsHome()) => join(home, gobraPin.tool, gobraPin.version, "gobra.jar");
-
-/** The pinned `gobra.jar` path as a POSIX shell word. */
-export const gobraJarInShell = `"\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/${gobraPin.tool}/${gobraPin.version}/gobra.jar"`;
-
 /** The pinned Z3 executable inside a `gobra-z3` install folder. */
 export const gobraZ3Binary = (dir: string, platform: NodeJS.Platform = process.platform) =>
   join(dir, "bin", platform === "win32" ? "z3.exe" : "z3");
-
-/** The pinned Z3 executable inside pdd-kit's tools folder. */
-export const gobraZ3Path = (home = toolsHome(), platform: NodeJS.Platform = process.platform) =>
-  gobraZ3Binary(join(home, gobraZ3Pin.tool, gobraZ3Pin.version), platform);
-
-/** The pinned Z3 executable as a POSIX shell word. */
-export const gobraZ3InShell = `"\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/${gobraZ3Pin.tool}/${gobraZ3Pin.version}/bin/z3"`;
 
 export async function gobraJarInstalled(dir: string): Promise<boolean> {
   return access(join(dir, "gobra.jar"), constants.R_OK).then(() => true, () => false);
@@ -42,18 +30,25 @@ export async function gobraZ3Installed(dir: string, signal: AbortSignal = new Ab
 }
 
 function checkerTool({ tool, version }: Pick<PinnedTool, "tool" | "version">, installed: PinnedTool["installed"]): PinnedTool {
-  return { ...verifierTool(tool, version, installed, installed), timeoutMs: installTimeoutMs };
+  return { ...verifierTool(tool, version, installed), timeoutMs: installTimeoutMs };
 }
 
 export const gobraTool = () => checkerTool(gobraPin, gobraJarInstalled);
 export const gobraZ3Tool = () => checkerTool(gobraZ3Pin, gobraZ3Installed);
 
-/** Ensures the pinned Temurin JRE, `gobra.jar`, and `gobra-z3` are installed and returns their absolute paths and env. */
+/**
+ * Ensures the pinned `gobra-z3` (strictest glibc floor first, so older Linux refuses before downloading JRE/JAR),
+ * Temurin JRE 21 (never bypassed by ambient system Java), and `gobra.jar` are installed and returns their paths and env.
+ */
 export async function ensureGobra(signal: AbortSignal) {
-  const jarTool = gobraTool();
-  const z3Tool = gobraZ3Tool();
-  const env = await ensureJava(jarTool, gobraPin.javaRelease, signal);
-  const jarDir = await pinnedToolHome(jarTool, signal);
-  const z3Dir = await pinnedToolHome(z3Tool, signal);
+  const z3Dir = await pinnedToolHome(gobraZ3Tool(), signal);
+  const jreHome = resolve(await pinnedToolHome(jreTool, signal));
+  const jarDir = await pinnedToolHome(gobraTool(), signal);
+  const pathKey = pathName(process.env, process.platform) ?? "PATH";
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    JAVA_HOME: jreHome,
+    [pathKey]: `${join(jreHome, "bin")}${delimiter}${absolutePathFolders().join(delimiter)}`,
+  };
   return { jar: join(jarDir, "gobra.jar"), z3: gobraZ3Binary(z3Dir), env };
 }

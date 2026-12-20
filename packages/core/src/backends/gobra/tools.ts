@@ -46,8 +46,6 @@ const trustHelp: ToolHelp = {
   options: [
     { term: "--stats <stats.json>", description: "Optional. Use a pre-generated Gobra stats.json file instead of running Gobra again." },
     { term: "--log <gobra.log>", description: "Optional. Inspect Gobra stdout/stderr saved beside --stats." },
-    { term: "--no-build", description: "Optional. Skip go list -json and go build package parity checks." },
-    { term: "--no-refute", description: "Optional. Skip checking sibling *_refute_*.go files." },
     { term: "--root <dir>", description: "Repository root used to resolve relative paths. Default: Git top level, else the current directory." },
   ],
   exitCodes: [

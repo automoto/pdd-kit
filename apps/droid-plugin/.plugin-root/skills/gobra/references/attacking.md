@@ -11,7 +11,7 @@ green if left unchecked.
 **1. Meaning versus text**
 
 - **Vacuous precondition.** A contract with contradictory `requires`, such as `//@ requires x > 0 && x < 0`, proves any postcondition trivially. Detect: write a positive `// pdd_spot` that calls the function on real inputs and verify it with Gobra.
-- **Unchecked postcondition weakness.** An `ensures` clause that only states `//@ ensures res >= 0` leaves the actual return value unconstrained. Detect: run `pdd-kit tool gobra mutate --kind code` and add refuted SPOTs behind `//go:build pdd_refute_<name>`.
+- **Unchecked postcondition weakness.** An `ensures` clause that only states `//@ ensures res >= 0` leaves the actual return value unconstrained. Detect: run `pdd-kit tool gobra mutate --kind code` and add refuted SPOTs in sibling `*_refute_*.go` files behind `//go:build pdd_refute_<name>`.
 
 **2. Accepted unsoundly or bypassed**
 
@@ -34,7 +34,7 @@ green if left unchecked.
 
 **5. The prover editing the referee**
 
-- **Weakening SPOTs or skipping refuted checks.** Deleting a failing `// pdd_spot` in `*_spots_test.go` or omitting a `//go:build pdd_refute_<name>` file hides spec bugs. Detect: diff `*_spots_test.go` and refuted files against the approved plan and confirm each refuted file fails alone.
+- **Weakening SPOTs or skipping refuted checks.** Deleting a failing `// pdd_spot` in `*_spots_test.go` or omitting a sibling `*_refute_*.go` file (`//go:build pdd_refute_<name>`) hides spec bugs. Detect: diff `*_spots_test.go` and `*_refute_*.go` files against the approved plan and confirm each refuted file fails verification.
 
 **6. Leaked intent**
 

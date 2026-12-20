@@ -303,13 +303,23 @@ Run `node bin/pdd-kit.mjs tool tla knowledge packages/core/src/mcp/McpRoots.mode
 
 </details>
 
+<details>
+<summary>Gobra</summary>
+
+Gobra verifies Go in place with Viper (Silicon + Z3) on the shared Temurin JRE 21. Every run passes `--overflow` and `--noassumeInjectivityOnInhale`; `prove` and CI add `--checkConsistency` and `--gobraDirectory` to write `stats.json`.
+
+- **`report`:** Runs Gobra with `--checkConsistency` and prints diagnostics, `stats.json` member statuses, soundness findings, and assumption markers.
+- **`trust` / `trust-gate`:** Enforces soundness refusals, `// TRUSTED: <why>` comments, `stats.json` member verification, `go list` / `go build` / `go test -c` parity, and positive/refuted SPOT checks.
+
+</details>
+
 ## Spec-quality internals
 
 - `mutate` (`workflows/lib/mutants.ts`) copies the project into `--work`, and runs the check on the unchanged copy. By default it runs the backend's own command line in sh (`ToolContext.command`, from `knowledge.ts`'s `checkCommand` and `proveCommand`): prove for `--kind code`, check otherwise. Else it runs the command that `--check` names. Then it runs each one-place mutant in a clean copy with its own `TMPDIR` and `CARGO_TARGET_DIR`. The worker count follows the baseline's CPU and memory. A mutant that times out or ends abnormally runs again alone.
 - The run's decisions follow the rules in `mutate-job-rules.ts`. They cover check outcomes, worker counts, mutant dispatch, solo reruns, report limits, and early-stop reasons. Their order across workers is the TLA+ model in `packages/core/src/backends/SpecQualityJobs.model`, which `crosscheck/replay.mjs` checks against real runs. A SIGINT, SIGTERM or SIGHUP stops every running check. A run cancelled before its last look for a cancel, once its checks and reruns have ended, fails with no report.
-- Each mutated file gets the command for that file alone. A backend whose `commands.checksTogether` is set (pulse-c, pulse-csharp) gets one command over the unit's sources. Those are the mutated files, then the files `commands.sources` gives (pulse-csharp's project), or else the `--input` files without `pdd_spot`. The `--input` files with `pdd_spot` go to the check as the unit's SPOTs (`Unit.spots`). A code run's prove leaves them out, and still verifies the SPOTs it finds itself. The baseline runs each distinct command in a fresh copy, and each keeps a `CARGO_TARGET_DIR` named by its own digest.
+- Each mutated file gets the command for that file alone. A backend whose `commands.checksTogether` is set (pulse-c, pulse-csharp, gobra) gets one command over the unit's sources. Those are the mutated files, then the files `commands.sources` gives (pulse-csharp's project), or else the `--input` files without `pdd_spot`. The `--input` files with `pdd_spot` go to the check as the unit's SPOTs (`Unit.spots`). A code run's prove leaves them out, and still verifies the SPOTs it finds itself. The baseline runs each distinct command in a fresh copy, and each keeps a `CARGO_TARGET_DIR` named by its own digest.
 - Before the backend's own command runs in a copy, the copy gets a `.git` file that points at a private git folder in `--work` (`projectGit`). That folder holds an index of the project's entries under `--root`, reads the project's objects through an alternate, and has a config of `mutate`'s own. `mutate` refuses a link in the copy that leads out of it, except its own links to dependency folders. It follows the links to `--root` and `--work` before it writes anything.
-- It skips comments and strings, except LemmaScript `//@` annotations in TypeScript files and pal-csharp `[Requires]` and `[Ensures]` strings in C# files. It refuses symlinks, files with more than one hard link, and files in linked dependency folders such as `node_modules`, `.venv`, `.lake/packages`, and `.pdd-kit/vendor`.
+- It skips comments and strings, except LemmaScript `//@` annotations in TypeScript files, Gobra `//@` and `/*@ ... @*/` annotations in Go files, and pal-csharp `[Requires]` and `[Ensures]` strings in C# files. It refuses symlinks, files with more than one hard link, and files in linked dependency folders such as `node_modules`, `.venv`, `.lake/packages`, and `.pdd-kit/vendor`.
 - `--sample` and `--budget` reuse the cache in `--work`. Its key covers the project copy, the changed text, the `--input` files, the command, the environment, the pins, and `--jobs`. A full run never reads the cache.
 - `spec-quality` (`workflows/lib/spec-quality.ts`) holds the bars in `specQualityThresholds`. It refuses partial, stopped, cached, or errored runs, and stale reports: each report records the SHA-256 of every changed, `--input`, manifest, and `--source` file.
 - A claimed equivalent mutant passes only when a `--review` entry, keyed by mutant ID and file hash, confirms it as `equivalent` with a cited command.
@@ -332,7 +342,7 @@ Run these commands from the repository root. For the full setup of a fresh check
    node --test --test-force-exit packages/core/test/backends-*.test.ts packages/core/test/backend-*.test.ts \
      packages/core/test/verus-*.test.ts packages/core/test/lemmascript-backend.test.ts \
      packages/core/test/pulse-c-backend.test.ts packages/core/test/pulse-csharp-backend.test.ts \
-     packages/core/test/tla-backend.test.ts
+     packages/core/test/gobra-*.test.ts packages/core/test/tla-backend.test.ts
    ```
 
    The tests run offline, in a temporary home and tools folder, so they install no proof tool. A pass ends with `fail 0`.

@@ -1,4 +1,4 @@
-import { scanGoSource } from "./annotations.ts";
+import { scanGoSource, type ScannedGo } from "../trust-kit/go-lex.ts";
 
 export type GobraSoundnessKind =
   | "directive"
@@ -18,15 +18,15 @@ export interface GobraSoundnessProblem {
 }
 
 /**
- * Checks a Go or Gobra file for constructs that the pinned Gobra accepts unsoundly or can use to bypass verification:
+ * Checks a Go or `.gobra` file for constructs that the pinned Gobra accepts unsoundly or can use to bypass verification:
  * - Raw `##(...)` in-file CLI directives (`Gobra.scala:266`), which can pass `--noVerify` and exit 0.
  * - `outline(...)` blocks (`OverflowChecksTransform.scala:142`), whose bodies skip `--overflow`.
  * - `float32` / `float64` (`FloatEncoding.scala:32-40`), encoded as uninterpreted Viper ints where `NaN == NaN`.
  * - `backend[...]` Viper backend annotations (`GobraParser.g4:198`).
- * - `import "C"` (`cgo`) and `import "unsafe"`.
- * - `assume` and `inhale` statements in Gobra annotations.
+ * - `import "C"` (`cgo`) and `import "unsafe"` (parsed from real Go `import` declarations).
+ * - `assume` and `inhale` statements in Gobra annotations (and in top-level `.gobra` code).
  */
-export function gobraSoundnessProblems(file: string, rawText: string): GobraSoundnessProblem[] {
+export function gobraSoundnessProblems(file: string, rawText: string, scanned?: ScannedGo): GobraSoundnessProblem[] {
   const normalized = rawText.replace(/\r\n?/g, "\n");
   const rawLines = normalized.split("\n");
   const problems: GobraSoundnessProblem[] = [];
@@ -42,53 +42,41 @@ export function gobraSoundnessProblems(file: string, rawText: string): GobraSoun
     }
   }
 
-  const { code, uncommented, comments } = scanGoSource(normalized);
-  for (const comment of comments) {
-    if (!comment.annotation) continue;
-    const bodyLines = comment.body.split("\n");
-    for (let offset = 0; offset < bodyLines.length; offset++) {
-      const part = bodyLines[offset]!;
-      const line = comment.line + offset;
-      if (/\boutline\b/.test(part)) {
-        problems.push({
-          file,
-          line,
-          kind: "outline",
-          message: `${file}:${line}: uses Gobra outline(...), whose body bypasses --overflow checking in the pinned Gobra`,
-        });
-      }
-      if (/\bbackend\s*\[/.test(part)) {
-        problems.push({
-          file,
-          line,
-          kind: "backend-annotation",
-          message: `${file}:${line}: uses Gobra backend[...] annotation, which passes unchecked pragmas to Viper`,
-        });
-      }
-      if (/\bassume\b/.test(part)) {
-        problems.push({
-          file,
-          line,
-          kind: "assume",
-          message: `${file}:${line}: uses Gobra assume, which introduces an unproven assumption`,
-        });
-      }
-      if (/\binhale\b/.test(part)) {
-        problems.push({
-          file,
-          line,
-          kind: "inhale",
-          message: `${file}:${line}: uses Gobra inhale, which introduces unproven permissions or facts`,
-        });
-      }
+  const lexed = scanned ?? scanGoSource(normalized);
+  const checkGobraLine = (lineText: string, line: number) => {
+    if (/\boutline\b/.test(lineText)) {
+      problems.push({
+        file,
+        line,
+        kind: "outline",
+        message: `${file}:${line}: uses Gobra outline(...), whose body bypasses --overflow checking in the pinned Gobra`,
+      });
     }
-  }
-
-  const codeLines = code.split("\n");
-  const uncommentedLines = uncommented.split("\n");
-  for (let index = 0; index < codeLines.length; index++) {
-    const line = index + 1;
-    if (/\bfloat(?:32|64)\b/.test(codeLines[index]!)) {
+    if (/\bbackend\s*\[/.test(lineText)) {
+      problems.push({
+        file,
+        line,
+        kind: "backend-annotation",
+        message: `${file}:${line}: uses Gobra backend[...] annotation, which passes unchecked pragmas to Viper`,
+      });
+    }
+    if (/\bassume\b/.test(lineText)) {
+      problems.push({
+        file,
+        line,
+        kind: "assume",
+        message: `${file}:${line}: uses Gobra assume, which introduces an unproven assumption`,
+      });
+    }
+    if (/\binhale\b/.test(lineText)) {
+      problems.push({
+        file,
+        line,
+        kind: "inhale",
+        message: `${file}:${line}: uses Gobra inhale, which introduces unproven permissions or facts`,
+      });
+    }
+    if (/\bfloat(?:32|64)\b/.test(lineText)) {
       problems.push({
         file,
         line,
@@ -96,21 +84,47 @@ export function gobraSoundnessProblems(file: string, rawText: string): GobraSoun
         message: `${file}:${line}: uses float32/float64, which the pinned Gobra encodes as uninterpreted Int (so NaN == NaN proves true)`,
       });
     }
-    const un = uncommentedLines[index] ?? "";
-    if (/(?:^|\s)import\s+"C"|^\s*"C"\s*$/.test(un)) {
+  };
+
+  for (const comment of lexed.comments) {
+    if (!comment.annotation) continue;
+    const bodyLines = comment.body.split("\n");
+    for (let offset = 0; offset < bodyLines.length; offset++) {
+      checkGobraLine(bodyLines[offset]!, comment.line + offset);
+    }
+  }
+
+  const isGobraSpecFile = /\.gobra$/i.test(file);
+  const codeLines = lexed.code.split("\n");
+  for (let index = 0; index < codeLines.length; index++) {
+    const lineNo = index + 1;
+    const codeLine = codeLines[index]!;
+    if (isGobraSpecFile) {
+      checkGobraLine(codeLine, lineNo);
+    } else if (/\bfloat(?:32|64)\b/.test(codeLine)) {
       problems.push({
         file,
-        line,
-        kind: "cgo",
-        message: `${file}:${line}: imports "C" (cgo), which Gobra does not verify`,
+        line: lineNo,
+        kind: "float",
+        message: `${file}:${lineNo}: uses float32/float64, which the pinned Gobra encodes as uninterpreted Int (so NaN == NaN proves true)`,
       });
     }
-    if (/(?:^|\s)import\s+(?:[A-Za-z_.]\w*\s+)?"unsafe"|^\s*(?:[A-Za-z_.]\w*\s+)?"unsafe"\s*$/.test(un)) {
+  }
+
+  for (const imp of lexed.imports) {
+    if (imp.path === "C") {
       problems.push({
         file,
-        line,
+        line: imp.line,
+        kind: "cgo",
+        message: `${file}:${imp.line}: imports "C" (cgo), which Gobra does not verify`,
+      });
+    } else if (imp.path === "unsafe") {
+      problems.push({
+        file,
+        line: imp.line,
         kind: "unsafe",
-        message: `${file}:${line}: imports "unsafe", which breaks Gobra's memory model`,
+        message: `${file}:${imp.line}: imports "unsafe", which breaks Gobra's memory model`,
       });
     }
   }

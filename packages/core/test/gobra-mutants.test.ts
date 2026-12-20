@@ -46,3 +46,30 @@ test("mutantsOf splits Go implementation code from //@ and /*@ ... @*/ Gobra spe
   const mutated = applyMutant(src, codeMutants.find(m => m.original === "+")!);
   assert.match(mutated, /return lo - \(hi-lo\)\/2/);
 });
+
+test("mutantsOf handles Go backslash raw strings in addsNumbers, Go channel <- operators, and comments/raw strings inside specs", () => {
+  // 1. Go raw strings ending in `\` must not fool addsNumbers into mutating string concat or dropping indexed byte math.
+  const concatSrc = "package p\nfunc Join(dir string) string { return dir + `\\` + `.env` }\n";
+  assert.equal(mutantsOf(concatSrc, "go", "code").filter(m => m.original === "+").length, 0);
+
+  const indexSrc = "package p\nfunc ByteSum(x byte) byte { return x + `\\`[0] }\n";
+  assert.ok(mutantsOf(indexSrc, "go", "code").some(m => m.original === "+" && m.replacement === "-"));
+
+  // 2. Go channel `<-` must never be mutated into `<=-`.
+  const chanSrc = "package p\nfunc Pipe(ch <-chan int, out chan<- int) int {\n\tv := <-ch\n\tout <- v\n\treturn v\n}\n";
+  const chanMutants = mutantsOf(chanSrc, "go", "code");
+  assert.equal(chanMutants.filter(m => m.original === "<").length, 0, `unexpected <- mutants: ${chanMutants.map(m => m.after).join(" | ")}`);
+
+  // 3. `/* ... */` comments and raw strings inside `//@` specs are masked, while real predicates after raw URLs stay mutable.
+  const specSrc = [
+    "package p",
+    "//@ requires x > 0 /* note: 1 + 2 */",
+    "//@ ensures u == `http://x` && x > 0",
+    "func F(x int, u string) {}",
+    "",
+  ].join("\n");
+  const specMutants = mutantsOf(specSrc, "go", "spec");
+  assert.equal(specMutants.filter(m => m.line === 2 && (m.original === "1" || m.original === "+" || m.original === "2")).length, 0);
+  assert.ok(specMutants.some(m => m.line === 3 && m.original === "&&"), "real spec operator after raw URL stays mutable");
+  assert.ok(specMutants.some(m => m.line === 3 && m.original === ">"), "real spec comparison after raw URL stays mutable");
+});

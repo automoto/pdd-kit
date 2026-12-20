@@ -1,118 +1,14 @@
+import { scanGoSource, type GoComment, type ScannedGo } from "../trust-kit/go-lex.ts";
 import type { SourceMarker } from "../types.ts";
+import { gobraSoundnessProblems } from "./soundness.ts";
 
-/** One Go comment or Gobra annotation comment, with its 1-based start line and text. */
-export interface GoComment {
-  line: number;
-  kind: "line" | "block";
-  annotation: boolean;
-  /** The full comment text as written (including delimiters). */
-  raw: string;
-  /** For Gobra annotations (`//@ ...` or `/*@ ... @*\/`), the inner annotation body; otherwise `""`. */
-  body: string;
-}
-
-/** Result of lexing a Go source into code (comments and string/rune literals blanked) and comments. */
-export interface ScannedGo {
-  /** Go code with comments and string/rune literal contents blanked to spaces, preserving line numbers. */
-  code: string;
-  /** Go code with comments blanked to spaces, keeping string/rune literals intact (e.g. for import paths). */
-  uncommented: string;
-  comments: GoComment[];
-}
-
-/**
- * Lexes a Go source according to the Go lexical spec: `//` line comments, non-nested `/* ... *\/` block comments,
- * `"..."` interpreted strings, `` `...` `` multi-line raw strings (no escapes), and `'...'` rune literals.
- */
-export function scanGoSource(rawText: string): ScannedGo {
-  const text = rawText.replace(/\r\n?/g, "\n");
-  const codeChars: string[] = [];
-  const uncommentedChars: string[] = [];
-  const comments: GoComment[] = [];
-  let line = 1;
-  let i = 0;
-
-  const pushBlank = (slice: string, target: string[]) => {
-    for (let k = 0; k < slice.length; k++) target.push(slice[k] === "\n" ? "\n" : " ");
-  };
-
-  while (i < text.length) {
-    const ch = text[i]!;
-    const next = text[i + 1];
-
-    if (ch === "/" && next === "/") {
-      const start = i;
-      const startLine = line;
-      while (i < text.length && text[i] !== "\n") i++;
-      const raw = text.slice(start, i);
-      pushBlank(raw, codeChars);
-      pushBlank(raw, uncommentedChars);
-      const annotation = raw.startsWith("//@");
-      comments.push({ line: startLine, kind: "line", annotation, raw, body: annotation ? raw.slice(3) : "" });
-      continue;
-    }
-
-    if (ch === "/" && next === "*") {
-      const start = i;
-      const startLine = line;
-      i += 2;
-      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) {
-        if (text[i] === "\n") line++;
-        i++;
-      }
-      if (i < text.length) i += 2;
-      const raw = text.slice(start, i);
-      pushBlank(raw, codeChars);
-      pushBlank(raw, uncommentedChars);
-      const annotation = raw.startsWith("/*@") && raw.endsWith("@*/") && raw.length >= 6;
-      comments.push({ line: startLine, kind: "block", annotation, raw, body: annotation ? raw.slice(3, -3) : "" });
-      continue;
-    }
-
-    if (ch === "`") {
-      const start = i;
-      i++;
-      while (i < text.length && text[i] !== "`") {
-        if (text[i] === "\n") line++;
-        i++;
-      }
-      if (i < text.length) i++;
-      const lit = text.slice(start, i);
-      codeChars.push("`");
-      pushBlank(lit.slice(1, lit.endsWith("`") ? -1 : undefined), codeChars);
-      if (lit.length > 1 && lit.endsWith("`")) codeChars.push("`");
-      uncommentedChars.push(lit);
-      continue;
-    }
-
-    if (ch === '"' || ch === "'") {
-      const quote = ch;
-      const start = i;
-      i++;
-      while (i < text.length && text[i] !== quote && text[i] !== "\n") {
-        if (text[i] === "\\" && i + 1 < text.length) i += 2;
-        else i++;
-      }
-      if (i < text.length && text[i] === quote) i++;
-      const lit = text.slice(start, i);
-      codeChars.push(quote);
-      pushBlank(lit.slice(1, lit.endsWith(quote) ? -1 : undefined), codeChars);
-      if (lit.length > 1 && lit.endsWith(quote)) codeChars.push(quote);
-      uncommentedChars.push(lit);
-      continue;
-    }
-
-    if (ch === "\n") line++;
-    codeChars.push(ch);
-    uncommentedChars.push(ch);
-    i++;
-  }
-
-  return { code: codeChars.join(""), uncommented: uncommentedChars.join(""), comments };
-}
+export { scanGoSource, type GoComment, type ScannedGo };
 
 /** Contract clause keywords whose expressions state a function or method's contract. */
 const contractClausePattern = /^\s*(?:requires|ensures|preserves)\b(.*)$/;
+
+/** Gobra `trusted` modifier at statement/declaration modifier position (not a variable name in an expression). */
+export const gobraTrustedModifier = /^\s*(?:(?:ghost|pure|opaque)\s+)*trusted\b/;
 
 /** Extracts Gobra contract clause expressions (`requires`, `ensures`, `preserves`) from `text`. */
 export function gobraContractClauses(text: string): string[] {
@@ -128,53 +24,53 @@ export function gobraContractClauses(text: string): string[] {
   return clauses;
 }
 
+const soundnessMarkerNames: Record<string, string> = {
+  directive: "in-file Gobra CLI directive ##(...)",
+  outline: "outline",
+  float: "float32/float64",
+  "backend-annotation": "backend[...]",
+  cgo: 'import "C" (cgo)',
+  unsafe: 'import "unsafe"',
+  assume: "assume",
+  inhale: "inhale",
+};
+
 /**
- * Finds lines in a Go or Gobra source that carry assumption, escape, or cheat-catalogue markers for `report` to show
- * an agent. Never a verdict on its own.
+ * Finds lines in a Go or `.gobra` source that carry assumption, escape, or soundness markers for `report` to show an
+ * agent. Never a verdict on its own.
  */
-export function gobraMarkers(text: string): SourceMarker[] {
+export function gobraMarkers(text: string, file = "source.go"): SourceMarker[] {
   const normalized = text.replace(/\r\n?/g, "\n");
   const rawLines = normalized.split("\n");
+  const scanned = scanGoSource(normalized);
   const markers: SourceMarker[] = [];
 
-  for (let index = 0; index < rawLines.length; index++) {
-    const lineText = rawLines[index]!;
-    if (lineText.includes("##(")) {
-      markers.push({ line: index + 1, marker: "in-file Gobra CLI directive ##(...)", text: lineText.trim() });
-    }
+  for (const problem of gobraSoundnessProblems(file, normalized, scanned)) {
+    markers.push({
+      line: problem.line,
+      marker: soundnessMarkerNames[problem.kind] ?? problem.kind,
+      text: (rawLines[problem.line - 1] ?? "").trim(),
+    });
   }
 
-  const { code, uncommented, comments } = scanGoSource(normalized);
-  for (const comment of comments) {
+  const addTrustMarkers = (lineText: string, lineNo: number) => {
+    const trimmed = (rawLines[lineNo - 1] ?? lineText).trim();
+    if (gobraTrustedModifier.test(lineText)) markers.push({ line: lineNo, marker: "trusted", text: trimmed });
+    if (/\baxiom\b/.test(lineText)) markers.push({ line: lineNo, marker: "axiom", text: trimmed });
+  };
+
+  for (const comment of scanned.comments) {
     if (!comment.annotation) continue;
     const bodyLines = comment.body.split("\n");
     for (let offset = 0; offset < bodyLines.length; offset++) {
-      const part = bodyLines[offset]!;
-      const lineNo = comment.line + offset;
-      const trimmed = (rawLines[lineNo - 1] ?? part).trim();
-      if (/\bassume\b/.test(part)) markers.push({ line: lineNo, marker: "assume", text: trimmed });
-      if (/\binhale\b/.test(part)) markers.push({ line: lineNo, marker: "inhale", text: trimmed });
-      if (/\btrusted\b/.test(part)) markers.push({ line: lineNo, marker: "trusted", text: trimmed });
-      if (/\baxiom\b/.test(part)) markers.push({ line: lineNo, marker: "axiom", text: trimmed });
-      if (/\boutline\b/.test(part)) markers.push({ line: lineNo, marker: "outline", text: trimmed });
-      if (/\bbackend\s*\[/.test(part)) markers.push({ line: lineNo, marker: "backend[...]", text: trimmed });
+      addTrustMarkers(bodyLines[offset]!, comment.line + offset);
     }
   }
 
-  const codeLines = code.split("\n");
-  const uncommentedLines = uncommented.split("\n");
-  for (let index = 0; index < codeLines.length; index++) {
-    const lineNo = index + 1;
-    const trimmed = (rawLines[index] ?? "").trim();
-    if (/\bfloat(?:32|64)\b/.test(codeLines[index]!)) {
-      markers.push({ line: lineNo, marker: "float32/float64", text: trimmed });
-    }
-    const un = uncommentedLines[index] ?? "";
-    if (/(?:^|\s)import\s+"C"|^\s*"C"\s*$/.test(un)) {
-      markers.push({ line: lineNo, marker: 'import "C" (cgo)', text: trimmed });
-    }
-    if (/(?:^|\s)import\s+(?:[A-Za-z_.]\w*\s+)?"unsafe"|^\s*(?:[A-Za-z_.]\w*\s+)?"unsafe"\s*$/.test(un)) {
-      markers.push({ line: lineNo, marker: 'import "unsafe"', text: trimmed });
+  if (/\.gobra$/i.test(file)) {
+    const codeLines = scanned.code.split("\n");
+    for (let index = 0; index < codeLines.length; index++) {
+      addTrustMarkers(codeLines[index]!, index + 1);
     }
   }
 

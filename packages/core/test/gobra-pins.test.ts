@@ -4,7 +4,7 @@ import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { ensureGobra, gobraJar, gobraJarInstalled, gobraJavaPin, gobraPin, gobraZ3Binary, gobraZ3Installed, gobraZ3Pin } from "../src/backends/gobra-kit/pins.ts";
+import { ensureGobra, gobraJarInstalled, gobraJavaPin, gobraPin, gobraTool, gobraZ3Binary, gobraZ3Installed, gobraZ3Pin } from "../src/backends/gobra-kit/pins.ts";
 import { javaBinary, javaRelease, javaRuntimePin } from "../src/backends/java-kit/pins.ts";
 import { setVariables, temporary } from "./support/hermetic.ts";
 
@@ -38,7 +38,8 @@ test("gobraJarInstalled and gobraZ3Installed check the staged files", async t =>
   assert.equal(await gobraJarInstalled(dir), false);
   await writeFile(join(dir, "gobra.jar"), "stub-jar");
   assert.equal(await gobraJarInstalled(dir), true);
-  assert.equal(gobraJar(dir), join(dir, gobraPin.tool, gobraPin.version, "gobra.jar"));
+  // gobraTool().installed must reject an unverified gobra.jar lacking pdd-kit-build.json (no legacy bypass).
+  assert.equal(await gobraTool().installed(dir, t.signal), false);
 
   const z3Dir = temporary("gobra-z3-");
   assert.equal(await gobraZ3Installed(z3Dir, t.signal), false);
@@ -53,8 +54,8 @@ test("gobraJarInstalled and gobraZ3Installed check the staged files", async t =>
   }
 });
 
-test("ensureGobra stops offline without downloading when pinned tools are missing", async t => {
+test("ensureGobra stops offline on gobra-z3 first (strictest glibc floor) without downloading", async t => {
   const home = temporary("gobra-offline-");
   setVariables(t, { PDD_KIT_TOOLS_HOME: home, ATOMIC_OFFLINE: "1" });
-  await assert.rejects(ensureGobra(t.signal), { name: "ToolInstallStop", tool: javaRuntimePin.tool });
+  await assert.rejects(ensureGobra(t.signal), { name: "ToolInstallStop", tool: gobraZ3Pin.tool });
 });

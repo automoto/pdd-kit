@@ -5,12 +5,12 @@ import { join, resolve } from "node:path";
 
 import { sh } from "../../shell-lines.ts";
 import { runProcess, shellQuote } from "../../workflows/lib/processes.ts";
+import { ensureGobra, gobraPin, gobraZ3Pin, javaRuntimePin } from "../gobra-kit/pins.ts";
 import { javaBinary } from "../java-kit/pins.ts";
 import { absolutePathLines } from "../path-program.ts";
 import { posixSh } from "../sh.ts";
 import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
 import type { Command } from "../types.ts";
-import { ensureGobra, gobraPin, gobraZ3Pin, javaRuntimePin } from "./pins.ts";
 import { gobraErrorLines, parseGobraStats, type GobraMemberStat, type GobraViperMemberStat } from "./stats.ts";
 import { goModuleName, goModuleRoot } from "./unit.ts";
 
@@ -30,6 +30,7 @@ export interface GobraRunResult {
   stdout: string;
   stderr: string;
   output: string;
+  error?: string;
   stats?: GobraMemberStat[];
   statsError?: string;
 }
@@ -70,7 +71,10 @@ export async function runGobra(
 
   const cleanEnv: NodeJS.ProcessEnv = { ...env };
   delete cleanEnv.JAVA_TOOL_OPTIONS;
+  delete cleanEnv._JAVA_OPTIONS;
+  delete cleanEnv.JDK_JAVA_OPTIONS;
   delete cleanEnv.Z3_EXE;
+  delete cleanEnv.BOOGIE_EXE;
 
   try {
     const run = await runProcess(argv, { cwd: moduleRoot, env: cleanEnv, signal });
@@ -95,6 +99,7 @@ export async function runGobra(
       stdout: run.stdout,
       stderr: run.stderr,
       output,
+      ...(run.error !== undefined ? { error: run.error } : {}),
       stats,
       statsError,
     };
@@ -111,7 +116,7 @@ export const pinnedGobraLines: readonly string[] = [
   '[ -f "$GOBRA_JAR" ] || { echo "No pinned gobra.jar at $GOBRA_JAR: run the Gobra backend\'s install command first." >&2; exit 127; }',
   sh`Z3_BASE="\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/"${gobraZ3Pin.tool}/${gobraZ3Pin.version}/bin/z3`.text,
   'if [ -x "$Z3_BASE" ]; then GOBRA_Z3="$Z3_BASE"; elif [ -x "$Z3_BASE.exe" ]; then GOBRA_Z3="$Z3_BASE.exe"; else echo "No pinned gobra-z3 at $Z3_BASE: run the Gobra backend\'s install command first." >&2; exit 127; fi',
-  "unset JAVA_TOOL_OPTIONS Z3_EXE",
+  "unset JAVA_TOOL_OPTIONS _JAVA_OPTIONS JDK_JAVA_OPTIONS Z3_EXE BOOGIE_EXE",
 ];
 
 const smokeGo = [
@@ -147,26 +152,35 @@ export const gobraReady: Command = {
 };
 
 /**
- * Builds the `check`, `prove`, or CI shell command for a unit's Go files. Neither carries a wall-clock timeout.
- * When `files` is empty (as in repository-wide CI), verifies every tracked non-refute `.go` file (excluding plain `*_test.go`).
- * When `strict` is true, also runs Gobra's trust gate (`pdd-kit tool gobra trust` locally, or the committed
- * `.github/pdd-kit/trust-gate.mjs gobra` when `forCi` is true).
+ * Builds the `check`, `prove`, or CI shell command for a unit's Go files. Neither carries a wall-clock timeout or a
+ * pinned `cwd` (so `mutate` runs cleanly in temporary mutant copies).
+ * When `files` is empty (repository-wide CI), discovers tracked `.go` (including `*_spots_test.go`, excluding plain
+ * `*_test.go` and `*_refute_*.go`) and `.gobra` files safely via NUL-delimited `git ls-files -z`.
  */
-export function gobraCommand(files: readonly string[], strict: boolean, project?: string, forCi = false): Command {
+export function gobraCommand(files: readonly string[], strict: boolean, forCi = false): Command {
   const targetWords = files.length ? files.map(file => sh.path(file)) : [sh.raw('"$@"')];
-  const moduleSetup = files.length
-    ? [
-        sh`first=${sh.path(files[0]!)}`.text,
-        'top="$(pwd)"',
-        'mod_root="$(cd "$(dirname "$first")" && pwd)"',
-        'while [ ! -f "$mod_root/go.mod" ] && [ "$mod_root" != "$top" ] && [ "$mod_root" != / ]; do mod_root="$(dirname "$mod_root")"; done',
-        '[ -f "$mod_root/go.mod" ] || mod_root="$top"',
-        'mod_name="$(sed -n \'s/^[[:space:]]*module[[:space:]]*"\\{0,1\\}\\([^[:space:]"]*\\).*/\\1/p\' "$mod_root/go.mod" 2>/dev/null | head -n 1 || true)"',
-      ]
+
+  const discover = files.length
+    ? []
     : [
-        'mod_root="$(pwd)"',
-        'mod_name="$(sed -n \'s/^[[:space:]]*module[[:space:]]*"\\{0,1\\}\\([^[:space:]"]*\\).*/\\1/p\' "$mod_root/go.mod" 2>/dev/null | head -n 1 || true)"',
+        "set --",
+        'while IFS= read -r -d "" f; do',
+        '  base="${f##*/}"',
+        '  case "$base" in *_refute_*.go) continue ;; *_spots_test.go) ;; *_test.go) continue ;; esac',
+        '  case "$f" in -*) f="./$f" ;; esac',
+        '  set -- "$@" "$f"',
+        'done < <(git ls-files -z -- "*.go" "*.gobra")',
+        '[ "$#" -gt 0 ] || { echo "no Go or Gobra source files found to verify" >&2; exit 1; }',
       ];
+
+  const moduleSetup = [
+    files.length ? sh`first=${sh.path(files[0]!)}`.text : 'first="$1"',
+    'top="$(pwd)"',
+    'mod_root="$(cd "$(dirname "$first")" && pwd)"',
+    'while [ ! -f "$mod_root/go.mod" ] && [ "$mod_root" != "$top" ] && [ "$mod_root" != / ]; do mod_root="$(dirname "$mod_root")"; done',
+    '[ -f "$mod_root/go.mod" ] || mod_root="$top"',
+    'mod_name="$(sed -n \'s/^[[:space:]]*module[[:space:]]*"\\{0,1\\}\\([^[:space:]"]*\\).*/\\1/p\' "$mod_root/go.mod" 2>/dev/null | head -n 1 || true)"',
+  ];
 
   const statsSetup = strict
     ? [
@@ -198,17 +212,11 @@ export function gobraCommand(files: readonly string[], strict: boolean, project?
           sh`case "\${CI:-}" in "" | 0 | false) ;; *) pdd-kit tool gobra trust-gate --check --dir "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/"${trustGateFolder} ;; esac`.text,
         ];
 
-  const discover = files.length
-    ? []
-    : [
-        'set -- $(git ls-files "*.go" | grep -Ev "(^|/)[^/]*_test\\.go$" | grep -v "_refute_" || true)',
-        '[ "$#" -gt 0 ] || { echo "no Go source files found to verify" >&2; exit 1; }',
-      ];
+  const shellArgv = files.length ? [posixSh, "-c"] : ["bash", "--norc", "--noprofile", "-c"];
 
   return {
     argv: [
-      posixSh,
-      "-c",
+      ...shellArgv,
       [
         "set -eu",
         ...absolutePathLines,
@@ -220,6 +228,5 @@ export function gobraCommand(files: readonly string[], strict: boolean, project?
         ...gateLines,
       ].join("\n"),
     ],
-    ...(project ? { cwd: project } : {}),
   };
 }

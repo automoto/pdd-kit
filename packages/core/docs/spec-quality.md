@@ -116,7 +116,7 @@ pdd-kit tool BACKEND spec-quality --unit UNIT --report REPORT_FILE... \
 
 Replace the following:
 
-- `BACKEND`: `verus`, `lemmascript`, `pulse-c`, `pulse-csharp`, or `tla`.
+- `BACKEND`: `verus`, `lemmascript`, `pulse-c`, `pulse-csharp`, `gobra`, or `tla`.
 - `TOOL`: `mutate`, `differential`, or `spec-quality`.
 - `COMMAND`: A command of your own that checks each mutant, in place of the backend's own check. It must exit `0` on a pass, `125` when it cannot check the mutant, and another status from `1` to `127` on a failure.
 - `WORK_DIR`: A scratch folder outside your project. `mutate` copies the project there, so your checkout stays as it is.
@@ -128,6 +128,7 @@ Replace the following:
 - `mutate` never changes a comment or a string. In TypeScript and JavaScript, the code inside a template literal's `${…}` is code, and only the template's text is a string.
 - A file can hold its own spec. Then `--kind spec` changes only that spec, and `--kind code` changes only the rest. A file holds its own spec in these places:
   - TypeScript: LemmaScript's `//@` lines.
+  - Go: Gobra's `//@` lines and `/*@ ... @*/` blocks (while Go raw strings `` `...` `` and plain comments stay unchanged).
   - C#: pal-csharp's spec attributes.
   - C: PAL's annotation macros, such as `_requires`, `_ensures`, `_invariant` and `_ghost_stmt`. `mutate` reads C as GNU C and C23 do, without trigraphs. In strict pre-C23 ISO C (such as `-std=c11`), a trailing `??/` continues a comment for the compiler, but not for `mutate`.
   - Rust: for Verus, `--kind spec` changes only the contract, and neither kind changes the proof.

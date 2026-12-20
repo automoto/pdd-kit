@@ -33,8 +33,8 @@ Everything lives inside the Go module (`<module>` holding `go.mod`), with no sep
 - **SPOTs** (`// pdd_spot` functions) live in `*_spots_test.go` in the same package, without
   `import "testing"`, so Gobra verifies them alongside production `.go` files and `*_test.go` calls
   them during `go test`.
-- **Refuted SPOTs** live in files guarded by `//go:build pdd_refute_<name>` so `go test` skips
-  them while Gobra checks each file alone and must reject it.
+- **Refuted SPOTs** live in sibling `*_refute_*.go` files guarded by `//go:build pdd_refute_<name>`
+  so `go test` skips them while Gobra and `gobra trust` check each file alone and require it to fail verification.
 - **Assumptions** carry a `// TRUSTED: <why>` comment directly above every `//@ trusted` item,
   bodyless declaration, or ghost `axiom`.
 
@@ -61,8 +61,8 @@ Write contracts directly above each function or method before proving the body:
   bodyless contract carrying `// TRUSTED: <why>`.
 - Write positive SPOTs (`// pdd_spot`) in `*_spots_test.go` exercising boundary inputs and calling
   them from `*_test.go` under `go test`.
-- Write at least one refuted SPOT (`//go:build pdd_refute_<name>`) per unit claiming a property
-  that must not follow from the spec, confirming Gobra rejects it.
+- Write at least one refuted SPOT in a sibling `*_refute_*.go` file guarded by `//go:build pdd_refute_<name>`
+  per unit claiming a property that must not follow from the spec, confirming Gobra rejects it.
 
 ## Prove
 

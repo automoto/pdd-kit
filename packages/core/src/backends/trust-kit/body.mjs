@@ -1622,6 +1622,222 @@ const gobraJavaPin = {
 return { gobraPin, gobraZ3Pin, gobraJavaPin };
 })();
 
+// backends/trust-kit/go-lex.ts
+const module_backends_trust_kit_go_lex = (() => {
+/**
+ * Single Go lexical scanner shared by `trust-kit/sites.ts`, `gobra/soundness.ts`, `gobra/annotations.ts`,
+ * `gobra/trust.ts`, and `workflows/lib/mutants.ts`. Imports nothing, so the committed `trust-gate.mjs` bundles it cleanly.
+ *
+ * Follows the Go Language Specification:
+ * - `//` line comments end at LF (`\n`), never U+2028/U+2029.
+ * - `/* ... *\/` block comments do not nest.
+ * - `` `...` `` raw string literals span multiple lines with NO backslash escapes (`` `\` `` closes at the second backtick).
+ * - `"..."` interpreted strings and `'...'` rune literals support `\` escapes (never skipping `\n`) and end at quote or LF.
+ * - `import` declarations are parsed from Go tokens (single or grouped `import ( ... )`, `"..."` or `` `...` `` paths).
+ */
+/** Unquotes a Go `"..."` or `` `...` `` import path string literal. */
+function unquoteGoString(lit) {
+    if (lit.length < 2)
+        return "";
+    if (lit.startsWith("`") && lit.endsWith("`"))
+        return lit.slice(1, -1);
+    if (lit.startsWith('"') && lit.endsWith('"')) {
+        try {
+            return JSON.parse(lit);
+        }
+        catch {
+            return lit.slice(1, -1);
+        }
+    }
+    return "";
+}
+/** Extracts `import` paths from top-level Go tokens (handles `import "x"`, `` import `x` ``, `import."x"`, `import ( ... )`). */
+function parseGoImports(tokens) {
+    const imports = [];
+    let i = 0;
+    const readImportSpec = () => {
+        if (i >= tokens.length)
+            return false;
+        const tok = tokens[i];
+        if (tok.kind === "string") {
+            imports.push({ path: unquoteGoString(tok.text), line: tok.line });
+            i++;
+            return true;
+        }
+        if ((tok.kind === "ident" || (tok.kind === "punct" && tok.text === ".")) && tokens[i + 1]?.kind === "string") {
+            const str = tokens[i + 1];
+            imports.push({ path: unquoteGoString(str.text), line: str.line });
+            i += 2;
+            return true;
+        }
+        return false;
+    };
+    while (i < tokens.length) {
+        const tok = tokens[i];
+        if (tok.kind === "ident" && tok.text === "import") {
+            i++;
+            if (tokens[i]?.kind === "punct" && tokens[i].text === "(") {
+                i++;
+                while (i < tokens.length && !(tokens[i].kind === "punct" && tokens[i].text === ")")) {
+                    if (tokens[i].kind === "punct" && tokens[i].text === ";") {
+                        i++;
+                        continue;
+                    }
+                    if (!readImportSpec())
+                        i++;
+                }
+                if (tokens[i]?.kind === "punct" && tokens[i].text === ")")
+                    i++;
+            }
+            else {
+                readImportSpec();
+            }
+            continue;
+        }
+        i++;
+    }
+    return imports;
+}
+/** Lexes a Go or Gobra source into masked `code`, `uncommented`, `comments`, and parsed `imports`. */
+function scanGoSource(rawText) {
+    const text = rawText.replace(/\r\n?/g, "\n");
+    const codeChars = [];
+    const plainChars = [];
+    const comments = [];
+    const tokens = [];
+    let line = 1;
+    let i = 0;
+    const pushBlank = (slice, target) => {
+        for (let k = 0; k < slice.length; k++)
+            target.push(slice[k] === "\n" ? "\n" : " ");
+    };
+    while (i < text.length) {
+        const ch = text[i];
+        const next = text[i + 1];
+        if (ch === "/" && next === "/") {
+            const start = i;
+            const startLine = line;
+            while (i < text.length && text[i] !== "\n")
+                i++;
+            const raw = text.slice(start, i);
+            pushBlank(raw, codeChars);
+            pushBlank(raw, plainChars);
+            const annotation = raw.startsWith("//@");
+            comments.push({ line: startLine, kind: "line", annotation, raw, body: annotation ? raw.slice(3) : "" });
+            continue;
+        }
+        if (ch === "/" && next === "*") {
+            const start = i;
+            const startLine = line;
+            i += 2;
+            while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) {
+                if (text[i] === "\n")
+                    line++;
+                i++;
+            }
+            if (i < text.length)
+                i += 2;
+            const raw = text.slice(start, i);
+            pushBlank(raw, codeChars);
+            pushBlank(raw, plainChars);
+            const annotation = raw.startsWith("/*@") && raw.endsWith("@*/") && raw.length >= 6;
+            comments.push({ line: startLine, kind: "block", annotation, raw, body: annotation ? raw.slice(3, -3) : "" });
+            continue;
+        }
+        if (ch === "`") {
+            const start = i;
+            const startLine = line;
+            i++;
+            while (i < text.length && text[i] !== "`") {
+                if (text[i] === "\n")
+                    line++;
+                i++;
+            }
+            if (i < text.length)
+                i++;
+            const lit = text.slice(start, i);
+            const closed = lit.length > 1 && lit.endsWith("`");
+            codeChars.push("`");
+            pushBlank(lit.slice(1, closed ? -1 : undefined), codeChars);
+            if (closed)
+                codeChars.push("`");
+            plainChars.push(lit);
+            tokens.push({ kind: "string", text: lit, line: startLine });
+            continue;
+        }
+        if (ch === '"' || ch === "'") {
+            const quote = ch;
+            const start = i;
+            const startLine = line;
+            i++;
+            while (i < text.length && text[i] !== quote && text[i] !== "\n") {
+                if (text[i] === "\\" && i + 1 < text.length && text[i + 1] !== "\n")
+                    i += 2;
+                else
+                    i++;
+            }
+            if (i < text.length && text[i] === quote)
+                i++;
+            const lit = text.slice(start, i);
+            const closed = lit.length > 1 && lit.endsWith(quote);
+            codeChars.push(quote);
+            pushBlank(lit.slice(1, closed ? -1 : undefined), codeChars);
+            if (closed)
+                codeChars.push(quote);
+            plainChars.push(lit);
+            if (quote === '"')
+                tokens.push({ kind: "string", text: lit, line: startLine });
+            continue;
+        }
+        if (ch === "\n") {
+            line++;
+            codeChars.push(ch);
+            plainChars.push(ch);
+            i++;
+            continue;
+        }
+        if (ch === " " || ch === "\t" || ch === "\r") {
+            codeChars.push(ch);
+            plainChars.push(ch);
+            i++;
+            continue;
+        }
+        if (/[A-Za-z_]/.test(ch)) {
+            const start = i;
+            while (i < text.length && /[A-Za-z0-9_]/.test(text[i]))
+                i++;
+            const word = text.slice(start, i);
+            codeChars.push(word);
+            plainChars.push(word);
+            tokens.push({ kind: "ident", text: word, line });
+            continue;
+        }
+        codeChars.push(ch);
+        plainChars.push(ch);
+        tokens.push({ kind: "punct", text: ch, line });
+        i++;
+    }
+    return {
+        code: codeChars.join(""),
+        uncommented: plainChars.join(""),
+        comments,
+        imports: parseGoImports(tokens),
+    };
+}
+/** Thin wrapper used by `trust-kit/sites.ts` (`readSourceText(..., "go")`). */
+function maskGoSource(text) {
+    const scanned = scanGoSource(text);
+    return {
+        code: scanned.code,
+        uncommented: scanned.uncommented,
+        comments: scanned.comments
+            .filter(comment => comment.kind === "line")
+            .map(comment => ({ line: comment.line, text: comment.raw })),
+    };
+}
+return { scanGoSource, maskGoSource };
+})();
+
 // backends/trust-kit/c-rules.ts
 const module_backends_trust_kit_c_rules = (() => {
 /**
@@ -3253,112 +3469,6 @@ function spotAgreedCommentLine() {
 return { trigraphChar, newlineLength, blanksLength, backslashLength, spliceWith, spliceLength, splicesFrom, trigraphAt, logicalChar, charLength, logicalNext, isWordChar, isDigitChar, isHexChar, prevAfter, wordBefore, unsettledBefore, unsettledChars, lineEndFrom, blockEndFrom, quoteCloseFrom, numberStep, numberEndFrom, isDelimiterChar, delimiterEndFrom, findFrom, rawQuoteAt, startStops, separatedNumber, stopsAt, plainKind, plainSpan, directiveEndFrom, cSpan, commentsFrom, maskFrom, readComments, readMask, isoC17, gnuC17, isoC23, gnuC23, spotURawPrefix, spotUpperURawPrefix, spotLRawPrefix, spotRawAfterIdentifier, spotSpaceDelimiter, spotAtDelimiterGcc, spotAtDelimiterClang, spotBacktickDelimiterGcc, spotBacktickDelimiterClang, spotTabVtFfSplice, spotTabVtFfBareOnly, spotMidLineHashNotDirective, spotTrigraphDirective, spotNoTrigraphDirective, spotDigitAfterLetter, spotDotDigitNumber, spotExponentSign, spotBlanksToTextEnd, spotNewlineToken, spotSpliceAtTextEnd, spotCrLfOneCharacter, spotCrLfSplice, spotNumberStopsAtQuote, spotTildeDelimiter, spotRawStringHidesComment, spotNoRawStringInIsoC, spotPrefixedRawString, spotSplicedRawPrefix, spotRefusedDelimiter, spotDollarDelimiterGcc, spotDollarDelimiterClang, spotMultiCharConstant, spotDigitSeparator, spotNoDigitSeparator, spotGnu17NoDigitSeparator, spotTrigraphEscape, spotTrigraphSplice, spotSpacedSplice, spotBareSpliceOnly, spotLfCrSpliceClang, spotLfCrSpliceGcc, spotDigraphDirective, spotBlockBeforeHash, spotLoneCarriageReturn, spotMaskedCode, spotMaskedComments, spotDollarBeforeRaw, spotNonAsciiBeforeRaw, spotBraceBeforeRaw, spotUcnBeforeRaw, spotPartUcnBeforeRaw, spotNonAsciiInNumber, spotDollarInNumber, spotUcnInNumber, spotUcnBeforeNumber, spotNoStopInC17, spotStopInDirective, spotDotNumberStops, spotLongUcnBeforeRaw, spotLongUcnInNumber, spotNamedUcnInNumber, spotBackslashBeforeURaw, spotBackslashBeforeUpperURaw, spotStopInDirectiveLiteral, spotNoRawStringInIsoC23, spotUnclosedRawEnd, spotStopToken, blanksRun, spliceAt, splicesRun, nextLogical, blockEnd, quoteClose, numberEnd, findText, lineEnd, rawQuote, stopAt, kindAt, spanPlain, directiveEnd, spanAt, readCText, agreeMask, agreeStarts, readingOf, allBlank, agreeReadings, lineBreaks, commentLines, spotCommentLineAfterCrLf, spotAgreedRawStringHidesComment, spotAgreedComment, spotAgreedCodeBlanksLiteral, spotAgreedUncommentedKeepsLiteral, spotAgreedCommentLine };
 })();
 
-// backends/trust-kit/go-lex.ts
-const module_backends_trust_kit_go_lex = (() => {
-/**
- * Lexical masking for Go sources according to the Go Language Specification:
- * - `//` line comments end at LF (`\n`), never U+2028/U+2029.
- * - `/* ... *\/` block comments do not nest.
- * - `` `...` `` raw string literals span multiple lines and have NO backslash escapes (so `` `\` `` closes at the second backtick).
- * - `"..."` interpreted strings and `'...'` rune literals support `\` escapes and end at their closing quote or LF.
- * - `#` does not open a preprocessor directive.
- *
- * Imports nothing, so the committed trust gate can bundle it cleanly.
- */
-/**
- * Masks `text` (assumed LF-normalized) into `code` (comments and literal contents blanked to spaces, newlines kept),
- * `uncommented` (only comments blanked to spaces, newlines kept), and every `//` line comment with its 1-based line.
- */
-function maskGoSource(text) {
-    const codeChars = [];
-    const plainChars = [];
-    const comments = [];
-    let line = 1;
-    let i = 0;
-    const pushBlank = (slice, target) => {
-        for (let k = 0; k < slice.length; k++)
-            target.push(slice[k] === "\n" ? "\n" : " ");
-    };
-    while (i < text.length) {
-        const ch = text[i];
-        const next = text[i + 1];
-        if (ch === "/" && next === "/") {
-            const start = i;
-            const startLine = line;
-            while (i < text.length && text[i] !== "\n")
-                i++;
-            const raw = text.slice(start, i);
-            pushBlank(raw, codeChars);
-            pushBlank(raw, plainChars);
-            comments.push({ line: startLine, text: raw });
-            continue;
-        }
-        if (ch === "/" && next === "*") {
-            const start = i;
-            i += 2;
-            while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) {
-                if (text[i] === "\n")
-                    line++;
-                i++;
-            }
-            if (i < text.length)
-                i += 2;
-            const raw = text.slice(start, i);
-            pushBlank(raw, codeChars);
-            pushBlank(raw, plainChars);
-            continue;
-        }
-        if (ch === "`") {
-            const start = i;
-            i++;
-            while (i < text.length && text[i] !== "`") {
-                if (text[i] === "\n")
-                    line++;
-                i++;
-            }
-            if (i < text.length)
-                i++;
-            const lit = text.slice(start, i);
-            codeChars.push("`");
-            const closed = lit.length > 1 && lit.endsWith("`");
-            pushBlank(lit.slice(1, closed ? -1 : undefined), codeChars);
-            if (closed)
-                codeChars.push("`");
-            plainChars.push(lit);
-            continue;
-        }
-        if (ch === '"' || ch === "'") {
-            const quote = ch;
-            const start = i;
-            i++;
-            while (i < text.length && text[i] !== quote && text[i] !== "\n") {
-                if (text[i] === "\\" && i + 1 < text.length)
-                    i += 2;
-                else
-                    i++;
-            }
-            if (i < text.length && text[i] === quote)
-                i++;
-            const lit = text.slice(start, i);
-            codeChars.push(quote);
-            const closed = lit.length > 1 && lit.endsWith(quote);
-            pushBlank(lit.slice(1, closed ? -1 : undefined), codeChars);
-            if (closed)
-                codeChars.push(quote);
-            plainChars.push(lit);
-            continue;
-        }
-        if (ch === "\n")
-            line++;
-        codeChars.push(ch);
-        plainChars.push(ch);
-        i++;
-    }
-    return { code: codeChars.join(""), uncommented: plainChars.join(""), comments };
-}
-return { maskGoSource };
-})();
-
 // backends/trust-kit/trust-mask-rules.ts
 const module_backends_trust_kit_trust_mask_rules = (() => {
 /**
@@ -4716,190 +4826,19 @@ function matchTrusted(sites, sources, owned, root) {
 return { writtenText, maskSource, readSourceText, isTrusted, blockTop, trustedBetween, matchTrusted };
 })();
 
-// backends/gobra/annotations.ts
-const module_backends_gobra_annotations = (() => {
-/**
- * Lexes a Go source according to the Go lexical spec: `//` line comments, non-nested `/* ... *\/` block comments,
- * `"..."` interpreted strings, `` `...` `` multi-line raw strings (no escapes), and `'...'` rune literals.
- */
-function scanGoSource(rawText) {
-    const text = rawText.replace(/\r\n?/g, "\n");
-    const codeChars = [];
-    const uncommentedChars = [];
-    const comments = [];
-    let line = 1;
-    let i = 0;
-    const pushBlank = (slice, target) => {
-        for (let k = 0; k < slice.length; k++)
-            target.push(slice[k] === "\n" ? "\n" : " ");
-    };
-    while (i < text.length) {
-        const ch = text[i];
-        const next = text[i + 1];
-        if (ch === "/" && next === "/") {
-            const start = i;
-            const startLine = line;
-            while (i < text.length && text[i] !== "\n")
-                i++;
-            const raw = text.slice(start, i);
-            pushBlank(raw, codeChars);
-            pushBlank(raw, uncommentedChars);
-            const annotation = raw.startsWith("//@");
-            comments.push({ line: startLine, kind: "line", annotation, raw, body: annotation ? raw.slice(3) : "" });
-            continue;
-        }
-        if (ch === "/" && next === "*") {
-            const start = i;
-            const startLine = line;
-            i += 2;
-            while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) {
-                if (text[i] === "\n")
-                    line++;
-                i++;
-            }
-            if (i < text.length)
-                i += 2;
-            const raw = text.slice(start, i);
-            pushBlank(raw, codeChars);
-            pushBlank(raw, uncommentedChars);
-            const annotation = raw.startsWith("/*@") && raw.endsWith("@*/") && raw.length >= 6;
-            comments.push({ line: startLine, kind: "block", annotation, raw, body: annotation ? raw.slice(3, -3) : "" });
-            continue;
-        }
-        if (ch === "`") {
-            const start = i;
-            i++;
-            while (i < text.length && text[i] !== "`") {
-                if (text[i] === "\n")
-                    line++;
-                i++;
-            }
-            if (i < text.length)
-                i++;
-            const lit = text.slice(start, i);
-            codeChars.push("`");
-            pushBlank(lit.slice(1, lit.endsWith("`") ? -1 : undefined), codeChars);
-            if (lit.length > 1 && lit.endsWith("`"))
-                codeChars.push("`");
-            uncommentedChars.push(lit);
-            continue;
-        }
-        if (ch === '"' || ch === "'") {
-            const quote = ch;
-            const start = i;
-            i++;
-            while (i < text.length && text[i] !== quote && text[i] !== "\n") {
-                if (text[i] === "\\" && i + 1 < text.length)
-                    i += 2;
-                else
-                    i++;
-            }
-            if (i < text.length && text[i] === quote)
-                i++;
-            const lit = text.slice(start, i);
-            codeChars.push(quote);
-            pushBlank(lit.slice(1, lit.endsWith(quote) ? -1 : undefined), codeChars);
-            if (lit.length > 1 && lit.endsWith(quote))
-                codeChars.push(quote);
-            uncommentedChars.push(lit);
-            continue;
-        }
-        if (ch === "\n")
-            line++;
-        codeChars.push(ch);
-        uncommentedChars.push(ch);
-        i++;
-    }
-    return { code: codeChars.join(""), uncommented: uncommentedChars.join(""), comments };
-}
-/** Contract clause keywords whose expressions state a function or method's contract. */
-const contractClausePattern = /^\s*(?:requires|ensures|preserves)\b(.*)$/;
-/** Extracts Gobra contract clause expressions (`requires`, `ensures`, `preserves`) from `text`. */
-function gobraContractClauses(text) {
-    const { comments } = scanGoSource(text);
-    const clauses = [];
-    for (const comment of comments) {
-        if (!comment.annotation)
-            continue;
-        for (const part of comment.body.split("\n")) {
-            const match = contractClausePattern.exec(part);
-            if (match?.[1]?.trim())
-                clauses.push(match[1].trim());
-        }
-    }
-    return clauses;
-}
-/**
- * Finds lines in a Go or Gobra source that carry assumption, escape, or cheat-catalogue markers for `report` to show
- * an agent. Never a verdict on its own.
- */
-function gobraMarkers(text) {
-    const normalized = text.replace(/\r\n?/g, "\n");
-    const rawLines = normalized.split("\n");
-    const markers = [];
-    for (let index = 0; index < rawLines.length; index++) {
-        const lineText = rawLines[index];
-        if (lineText.includes("##(")) {
-            markers.push({ line: index + 1, marker: "in-file Gobra CLI directive ##(...)", text: lineText.trim() });
-        }
-    }
-    const { code, uncommented, comments } = scanGoSource(normalized);
-    for (const comment of comments) {
-        if (!comment.annotation)
-            continue;
-        const bodyLines = comment.body.split("\n");
-        for (let offset = 0; offset < bodyLines.length; offset++) {
-            const part = bodyLines[offset];
-            const lineNo = comment.line + offset;
-            const trimmed = (rawLines[lineNo - 1] ?? part).trim();
-            if (/\bassume\b/.test(part))
-                markers.push({ line: lineNo, marker: "assume", text: trimmed });
-            if (/\binhale\b/.test(part))
-                markers.push({ line: lineNo, marker: "inhale", text: trimmed });
-            if (/\btrusted\b/.test(part))
-                markers.push({ line: lineNo, marker: "trusted", text: trimmed });
-            if (/\baxiom\b/.test(part))
-                markers.push({ line: lineNo, marker: "axiom", text: trimmed });
-            if (/\boutline\b/.test(part))
-                markers.push({ line: lineNo, marker: "outline", text: trimmed });
-            if (/\bbackend\s*\[/.test(part))
-                markers.push({ line: lineNo, marker: "backend[...]", text: trimmed });
-        }
-    }
-    const codeLines = code.split("\n");
-    const uncommentedLines = uncommented.split("\n");
-    for (let index = 0; index < codeLines.length; index++) {
-        const lineNo = index + 1;
-        const trimmed = (rawLines[index] ?? "").trim();
-        if (/\bfloat(?:32|64)\b/.test(codeLines[index])) {
-            markers.push({ line: lineNo, marker: "float32/float64", text: trimmed });
-        }
-        const un = uncommentedLines[index] ?? "";
-        if (/(?:^|\s)import\s+"C"|^\s*"C"\s*$/.test(un)) {
-            markers.push({ line: lineNo, marker: 'import "C" (cgo)', text: trimmed });
-        }
-        if (/(?:^|\s)import\s+(?:[A-Za-z_.]\w*\s+)?"unsafe"|^\s*(?:[A-Za-z_.]\w*\s+)?"unsafe"\s*$/.test(un)) {
-            markers.push({ line: lineNo, marker: 'import "unsafe"', text: trimmed });
-        }
-    }
-    return markers;
-}
-return { scanGoSource, gobraContractClauses, gobraMarkers };
-})();
-
 // backends/gobra/soundness.ts
 const module_backends_gobra_soundness = (() => {
-const { scanGoSource } = module_backends_gobra_annotations;
+const { scanGoSource } = module_backends_trust_kit_go_lex;
 /**
- * Checks a Go or Gobra file for constructs that the pinned Gobra accepts unsoundly or can use to bypass verification:
+ * Checks a Go or `.gobra` file for constructs that the pinned Gobra accepts unsoundly or can use to bypass verification:
  * - Raw `##(...)` in-file CLI directives (`Gobra.scala:266`), which can pass `--noVerify` and exit 0.
  * - `outline(...)` blocks (`OverflowChecksTransform.scala:142`), whose bodies skip `--overflow`.
  * - `float32` / `float64` (`FloatEncoding.scala:32-40`), encoded as uninterpreted Viper ints where `NaN == NaN`.
  * - `backend[...]` Viper backend annotations (`GobraParser.g4:198`).
- * - `import "C"` (`cgo`) and `import "unsafe"`.
- * - `assume` and `inhale` statements in Gobra annotations.
+ * - `import "C"` (`cgo`) and `import "unsafe"` (parsed from real Go `import` declarations).
+ * - `assume` and `inhale` statements in Gobra annotations (and in top-level `.gobra` code).
  */
-function gobraSoundnessProblems(file, rawText) {
+function gobraSoundnessProblems(file, rawText, scanned) {
     const normalized = rawText.replace(/\r\n?/g, "\n");
     const rawLines = normalized.split("\n");
     const problems = [];
@@ -4913,53 +4852,41 @@ function gobraSoundnessProblems(file, rawText) {
             });
         }
     }
-    const { code, uncommented, comments } = scanGoSource(normalized);
-    for (const comment of comments) {
-        if (!comment.annotation)
-            continue;
-        const bodyLines = comment.body.split("\n");
-        for (let offset = 0; offset < bodyLines.length; offset++) {
-            const part = bodyLines[offset];
-            const line = comment.line + offset;
-            if (/\boutline\b/.test(part)) {
-                problems.push({
-                    file,
-                    line,
-                    kind: "outline",
-                    message: `${file}:${line}: uses Gobra outline(...), whose body bypasses --overflow checking in the pinned Gobra`,
-                });
-            }
-            if (/\bbackend\s*\[/.test(part)) {
-                problems.push({
-                    file,
-                    line,
-                    kind: "backend-annotation",
-                    message: `${file}:${line}: uses Gobra backend[...] annotation, which passes unchecked pragmas to Viper`,
-                });
-            }
-            if (/\bassume\b/.test(part)) {
-                problems.push({
-                    file,
-                    line,
-                    kind: "assume",
-                    message: `${file}:${line}: uses Gobra assume, which introduces an unproven assumption`,
-                });
-            }
-            if (/\binhale\b/.test(part)) {
-                problems.push({
-                    file,
-                    line,
-                    kind: "inhale",
-                    message: `${file}:${line}: uses Gobra inhale, which introduces unproven permissions or facts`,
-                });
-            }
+    const lexed = scanned ?? scanGoSource(normalized);
+    const checkGobraLine = (lineText, line) => {
+        if (/\boutline\b/.test(lineText)) {
+            problems.push({
+                file,
+                line,
+                kind: "outline",
+                message: `${file}:${line}: uses Gobra outline(...), whose body bypasses --overflow checking in the pinned Gobra`,
+            });
         }
-    }
-    const codeLines = code.split("\n");
-    const uncommentedLines = uncommented.split("\n");
-    for (let index = 0; index < codeLines.length; index++) {
-        const line = index + 1;
-        if (/\bfloat(?:32|64)\b/.test(codeLines[index])) {
+        if (/\bbackend\s*\[/.test(lineText)) {
+            problems.push({
+                file,
+                line,
+                kind: "backend-annotation",
+                message: `${file}:${line}: uses Gobra backend[...] annotation, which passes unchecked pragmas to Viper`,
+            });
+        }
+        if (/\bassume\b/.test(lineText)) {
+            problems.push({
+                file,
+                line,
+                kind: "assume",
+                message: `${file}:${line}: uses Gobra assume, which introduces an unproven assumption`,
+            });
+        }
+        if (/\binhale\b/.test(lineText)) {
+            problems.push({
+                file,
+                line,
+                kind: "inhale",
+                message: `${file}:${line}: uses Gobra inhale, which introduces unproven permissions or facts`,
+            });
+        }
+        if (/\bfloat(?:32|64)\b/.test(lineText)) {
             problems.push({
                 file,
                 line,
@@ -4967,21 +4894,47 @@ function gobraSoundnessProblems(file, rawText) {
                 message: `${file}:${line}: uses float32/float64, which the pinned Gobra encodes as uninterpreted Int (so NaN == NaN proves true)`,
             });
         }
-        const un = uncommentedLines[index] ?? "";
-        if (/(?:^|\s)import\s+"C"|^\s*"C"\s*$/.test(un)) {
+    };
+    for (const comment of lexed.comments) {
+        if (!comment.annotation)
+            continue;
+        const bodyLines = comment.body.split("\n");
+        for (let offset = 0; offset < bodyLines.length; offset++) {
+            checkGobraLine(bodyLines[offset], comment.line + offset);
+        }
+    }
+    const isGobraSpecFile = /\.gobra$/i.test(file);
+    const codeLines = lexed.code.split("\n");
+    for (let index = 0; index < codeLines.length; index++) {
+        const lineNo = index + 1;
+        const codeLine = codeLines[index];
+        if (isGobraSpecFile) {
+            checkGobraLine(codeLine, lineNo);
+        }
+        else if (/\bfloat(?:32|64)\b/.test(codeLine)) {
             problems.push({
                 file,
-                line,
-                kind: "cgo",
-                message: `${file}:${line}: imports "C" (cgo), which Gobra does not verify`,
+                line: lineNo,
+                kind: "float",
+                message: `${file}:${lineNo}: uses float32/float64, which the pinned Gobra encodes as uninterpreted Int (so NaN == NaN proves true)`,
             });
         }
-        if (/(?:^|\s)import\s+(?:[A-Za-z_.]\w*\s+)?"unsafe"|^\s*(?:[A-Za-z_.]\w*\s+)?"unsafe"\s*$/.test(un)) {
+    }
+    for (const imp of lexed.imports) {
+        if (imp.path === "C") {
             problems.push({
                 file,
-                line,
+                line: imp.line,
+                kind: "cgo",
+                message: `${file}:${imp.line}: imports "C" (cgo), which Gobra does not verify`,
+            });
+        }
+        else if (imp.path === "unsafe") {
+            problems.push({
+                file,
+                line: imp.line,
                 kind: "unsafe",
-                message: `${file}:${line}: imports "unsafe", which breaks Gobra's memory model`,
+                message: `${file}:${imp.line}: imports "unsafe", which breaks Gobra's memory model`,
             });
         }
     }
@@ -5018,12 +4971,63 @@ function parseGobraStats(text) {
 return { gobraErrorLines, parseGobraStats };
 })();
 
+// mcp/protocol-rules.ts
+const module_mcp_protocol_rules = (() => {
+/** The decisions `pdd-kit mcp` makes on plain values, kept apart from its I/O so that they are proved. */
+/** The protocol version initialize answers with: `requested` when `versions` holds it, else `versions[0]`, the newest. */
+function negotiateVersion(versions, requested) {
+    //@ requires versions.length > 0
+    // The version rule returns the client's protocol version when the server speaks it, and the server's newest version otherwise
+    //@ ensures exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === requested
+    //@ ensures !exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === versions[0]
+    //@ ensures exists(i: nat, i < versions.length && versions[i] === \result)
+    if (versions.includes(requested))
+        return requested;
+    return versions[0];
+}
+/**
+ * Whether a folder counts as a root folder or inside it, read from `relativePath`, what `path.relative(root, folder)`
+ * gives, and whether that is absolute. A relative path whose first segment is `..` is outside, with `/` or `\` ending
+ * the segment; a folder named `..cache` is a folder like any other.
+ */
+function insideFolder(relativePath, isAbsolute) {
+    // The roots rule counts a path as inside a root only when its path relative to that root is empty, or is relative and its first segment, up to the first / or \, isn't ..
+    //@ ensures \result ==> (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0))
+    //@ ensures (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0)) ==> \result
+    const start = relativePath.slice(0, 3);
+    return relativePath === "" || (!isAbsolute && relativePath !== ".." && start !== "../" && start !== "..\\");
+}
+return { negotiateVersion, insideFolder };
+})();
+
+// leaves-folder.ts
+const module_leaves_folder = (() => {
+const { insideFolder } = module_mcp_protocol_rules;
+/**
+ * Whether `relativePath`, what `path.relative(folder, path)` gives, leads out of `folder`: it is absolute, as for a path
+ * on another drive, or its first segment, up to the first `/` or `\`, is `..` itself. A name that merely starts with
+ * two dots, such as `..cache`, stays inside. It is the roots rule `pdd-kit mcp` proves, `insideFolder`, negated.
+ */
+const leavesFolder = (relativePath) => !insideFolder(relativePath, isAbsolute(relativePath));
+/**
+ * `path`'s path relative to `folder`, both followed through every link, or undefined when it leads out of `folder`, as
+ * through a link inside `folder` that leads outside, or when either can't be resolved.
+ */
+async function realPathWithin(folder, path) {
+    const [realFolder, real] = await Promise.all([realpath(folder).catch(() => undefined), realpath(path).catch(() => undefined)]);
+    if (realFolder === undefined || real === undefined)
+        return undefined;
+    const within = relative(realFolder, real);
+    return leavesFolder(within) ? undefined : within;
+}
+return { leavesFolder, realPathWithin };
+})();
+
 // backends/gobra/unit.ts
 const module_backends_gobra_unit = (() => {
+const { leavesFolder } = module_leaves_folder;
 /** Whether `path` is a Go or Gobra file that Gobra reads as input. */
 const isGoFile = (path) => /\.(?:go|gobra)$/i.test(path);
-/** Whether `path` is a production Go source file (neither a `_test.go` file nor a `.gobra` spec file). */
-const isGoSource = (path) => /\.go$/i.test(path) && !/_test\.go$/i.test(path);
 /** Whether `path` is a PDD Kit SPOT file (`*_spots_test.go`), verified by Gobra without importing `testing`. */
 const isGoSpotFile = (path) => /_spots_test\.go$/i.test(path);
 /** Whether `path` is a PDD Kit refuted SPOT file (`*_refute_*.go`), guarded by `//go:build pdd_refute_<name>`. */
@@ -5032,7 +5036,7 @@ const isGoRefuteFile = (path) => /_refute_[^/\\]*\.go$/i.test(path);
 function goModuleRoot(file, stop) {
     const top = resolve(stop);
     let dir = dirname(resolve(top, file));
-    while (dir.startsWith(top)) {
+    while (!leavesFolder(relative(top, dir))) {
         if (existsSync(join(dir, "go.mod")))
             return dir;
         const parent = dirname(dir);
@@ -5057,7 +5061,8 @@ function goModuleName(moduleRoot) {
 function gobraUnitFiles(unit) {
     const seen = new Set();
     const out = [];
-    for (const file of [...unit.files, ...(unit.spots ?? [])]) {
+    const sourceFile = unit.files.length === 0 && unit.source ? [unit.source.split("::")[0]] : [];
+    for (const file of [...unit.files, ...sourceFile, ...(unit.spots ?? [])]) {
         if (!isGoFile(file) || seen.has(file))
             continue;
         seen.add(file);
@@ -5065,7 +5070,7 @@ function gobraUnitFiles(unit) {
     }
     return out;
 }
-return { isGoFile, isGoSource, isGoSpotFile, isGoRefuteFile, goModuleRoot, goModuleName, gobraUnitFiles };
+return { isGoFile, isGoSpotFile, isGoRefuteFile, goModuleRoot, goModuleName, gobraUnitFiles };
 })();
 
 // backends/gobra/trust.ts
@@ -5074,19 +5079,20 @@ const module_backends_gobra_trust = (() => {
  * Gobra's trust gate, which `pdd-kit tool gobra trust` and the committed `.github/pdd-kit/trust-gate.mjs` run so local
  * proofs and CI decide alike. It checks:
  *
- * - Soundness hazards in every input file (`##(...)` in-file CLI directives, `outline(...)`, `backend[...]`,
+ * - Soundness hazards in every `.go` and `.gobra` file (`##(...)` in-file CLI directives, `outline(...)`, `backend[...]`,
  *   `float32`/`float64`, `import "C"`, `import "unsafe"`, `assume`, and `inhale`), refusing them regardless of any
  *   `// TRUSTED:` comment.
- * - Every `//@ trusted` / `/*@ ... trusted ... @*\/` annotation, bodyless top-level `func` declaration, and domain
- *   `axiom` carries its own `// TRUSTED: <why>` comment directly above it, and no `// TRUSTED:` comment sits on
- *   nothing (`matchTrusted`).
- * - Gobra's own `stats.json` (run with `--overflow --noassumeInjectivityOnInhale --checkConsistency`) exits 0 with no
- *   errors, accounts for every declared function and method, and reports `verified: true` and `success: true` on every
- *   non-trusted, non-abstract member with a body.
- * - Stock Go package parity (`go list -json` and `go build`) confirms every verified `.go` file is compiled by the host
- *   build, `*_spots_test.go` files are part of `TestGoFiles`, `CgoFiles` is empty, and the package builds cleanly.
- * - Positive SPOTs (`// pdd_spot`) are verified cleanly without being `trusted`, and sibling refuted SPOTs
- *   (`*_refute_*.go` with `//go:build pdd_refute_<name>`) fail Gobra verification.
+ * - Every `//@ trusted` modifier, bodyless top-level `func` declaration, and domain `axiom` (including inline axioms
+ *   and `.gobra` files) carries its own `// TRUSTED: <why>` comment directly above it, and no `// TRUSTED:` comment
+ *   sits on nothing (`matchTrusted`).
+ * - Gobra's `stats.json` (run with `--overflow --noassumeInjectivityOnInhale --checkConsistency`) exits 0 with no
+ *   errors, accounts for every declared function and method by `(package, receiver, name)`, and reports
+ *   `verified: true` and `success: true` on every non-trusted, non-abstract member with a body.
+ * - Stock Go package parity (`go list -json`, `go build`, and `go test -c` when `*_spots_test.go` files are present)
+ *   confirms every verified `.go` file compiles cleanly with no `CgoFiles` and no `"unsafe"` imports.
+ * - Positive SPOTs (`// pdd_spot`) verify cleanly without being `trusted`, and sibling refuted SPOTs
+ *   (`*_refute_*.go` with `//go:build pdd_refute_<name>`) fail Viper verification in `stats.json` (never passing on
+ *   syntax errors or tool failures).
  *
  * Imports only Node built-ins and trust-kit-safe modules so the committed `trust-gate.mjs` can bundle it.
  */
@@ -5094,8 +5100,8 @@ const { commandProgram, notOnPath, resolveProgram, spawnProgram } = module_progr
 const { TrustLedger } = module_trust_ledger;
 const { shownPath } = module_workflows_lib_repository_paths;
 const { gobraJavaPin, gobraPin, gobraZ3Pin } = module_backends_gobra_kit_pin_data;
+const { scanGoSource } = module_backends_trust_kit_go_lex;
 const { matchTrusted, readSourceText } = module_backends_trust_kit_sites;
-const { scanGoSource } = module_backends_gobra_annotations;
 const { gobraSoundnessProblems } = module_backends_gobra_soundness;
 const { gobraErrorLines, parseGobraStats } = module_backends_gobra_stats;
 const { goModuleName, goModuleRoot, isGoRefuteFile, isGoSpotFile } = module_backends_gobra_unit;
@@ -5112,6 +5118,8 @@ const spawnRun = (argv, cwd, env) => new Promise(done => {
     child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
     child.on("close", code => done({ code, stdout, stderr }));
 });
+/** Gobra `trusted` modifier at statement/declaration modifier position (not a variable name in an expression). */
+const trustedModifierPattern = /^\s*(?:(?:ghost|pure|opaque)\s+)*trusted\b/;
 /** Resolves the pinned Temurin JRE, `gobra.jar`, and `gobra-z3` inside `PDD_KIT_TOOLS_HOME`. */
 function resolvePinnedGobraTools(env = process.env) {
     const toolsHome = env.PDD_KIT_TOOLS_HOME || join(homedir(), ".pdd-kit", "tools");
@@ -5147,38 +5155,71 @@ function nextCodeLine(source, fromLine) {
     }
     return undefined;
 }
+/** Extracts the Go package name from masked `codeLines`, or `""` when absent. */
+function goPackageName(codeLines) {
+    for (const line of codeLines) {
+        const match = /^\s*package\s+([A-Za-z_][A-Za-z0-9_]*)\b/.exec(line);
+        if (match)
+            return match[1];
+    }
+    return "";
+}
+/** Normalizes a Go receiver clause such as `(c *Counter)` or `(*Counter)` to `*Counter`. */
+function normalizeReceiver(rawReceiver) {
+    const inner = rawReceiver.replace(/^\s*\(\s*|\s*\)\s*$/g, "").trim();
+    if (!inner)
+        return "";
+    const parts = inner.split(/\s+/);
+    const typeExpr = parts.length >= 2 ? parts.slice(1).join("") : parts[0];
+    return typeExpr.replace(/\s+/g, "");
+}
 /**
  * Finds top-level `func` declarations in Go `code` (comments and string/rune contents already blanked to spaces)
- * along with their 1-based line number and whether they lack a `{ ... }` body.
+ * along with their package, normalized receiver type, name, 1-based line number, and whether they lack a `{ ... }` body.
+ * Only recognizes `func` at the start of a line (or right after `;`) at brace depth 0, so `type F func(...)` and
+ * `var f = func(...)` are never misparsed as top-level function declarations.
  */
 function scanGoTopLevelFuncs(codeLines) {
+    const pkg = goPackageName(codeLines);
     const joined = codeLines.join("\n");
     const funcs = [];
     let braceDepth = 0;
     let line = 1;
+    let lineHasNonWs = false;
     let i = 0;
     while (i < joined.length) {
         const ch = joined[i];
         if (ch === "\n") {
             line++;
+            lineHasNonWs = false;
+            i++;
+            continue;
+        }
+        if (ch === " " || ch === "\t" || ch === "\r") {
             i++;
             continue;
         }
         if (ch === "{") {
             braceDepth++;
+            lineHasNonWs = true;
             i++;
             continue;
         }
         if (ch === "}") {
             if (braceDepth > 0)
                 braceDepth--;
+            lineHasNonWs = true;
             i++;
             continue;
         }
-        if (braceDepth === 0 && ch === "f" && joined.slice(i, i + 4) === "func") {
-            const prev = i > 0 ? joined[i - 1] : "\n";
+        if (ch === ";") {
+            lineHasNonWs = false;
+            i++;
+            continue;
+        }
+        if (braceDepth === 0 && !lineHasNonWs && ch === "f" && joined.slice(i, i + 4) === "func") {
             const next = joined[i + 4] ?? "";
-            if (!/[A-Za-z0-9_]/.test(prev) && (next === " " || next === "\t" || next === "(")) {
+            if (next === " " || next === "\t" || next === "(") {
                 const declLine = line;
                 let k = i + 4;
                 const skipWs = () => {
@@ -5186,6 +5227,7 @@ function scanGoTopLevelFuncs(codeLines) {
                         k++;
                 };
                 const skipBalanced = (open, close) => {
+                    const start = k;
                     let depth = 0;
                     while (k < joined.length) {
                         if (joined[k] === "\n")
@@ -5196,38 +5238,60 @@ function scanGoTopLevelFuncs(codeLines) {
                             depth--;
                             if (depth === 0) {
                                 k++;
-                                return;
+                                return joined.slice(start, k);
                             }
                         }
                         k++;
                     }
+                    return joined.slice(start, k);
                 };
                 skipWs();
-                // Optional receiver: `func (r *T) Name(...)`
+                let receiver = "";
                 if (joined[k] === "(") {
-                    skipBalanced("(", ")");
+                    receiver = normalizeReceiver(skipBalanced("(", ")"));
                     skipWs();
                 }
                 const nameMatch = /^[A-Za-z_][A-Za-z0-9_]*/.exec(joined.slice(k));
                 if (nameMatch) {
                     const name = nameMatch[0];
                     k += name.length;
-                    // Scan signature until `{` (body) or newline/semicolon at paren/bracket depth 0 (bodyless).
                     let parenDepth = 0;
                     let bracketDepth = 0;
                     let bodyless = true;
+                    let lastWord = "";
                     while (k < joined.length) {
                         const c = joined[k];
-                        if (c === "(")
+                        if (/[A-Za-z_]/.test(c)) {
+                            const wStart = k;
+                            while (k < joined.length && /[A-Za-z0-9_]/.test(joined[k]))
+                                k++;
+                            lastWord = joined.slice(wStart, k);
+                            continue;
+                        }
+                        if (c === "(") {
                             parenDepth++;
-                        else if (c === ")" && parenDepth > 0)
+                            lastWord = "";
+                        }
+                        else if (c === ")" && parenDepth > 0) {
                             parenDepth--;
-                        else if (c === "[")
+                            lastWord = "";
+                        }
+                        else if (c === "[") {
                             bracketDepth++;
-                        else if (c === "]" && bracketDepth > 0)
+                            lastWord = "";
+                        }
+                        else if (c === "]" && bracketDepth > 0) {
                             bracketDepth--;
+                            lastWord = "";
+                        }
                         else if (parenDepth === 0 && bracketDepth === 0) {
                             if (c === "{") {
+                                // `interface{}` or `struct{}` in a return type is part of the signature, not the function body.
+                                if (lastWord === "interface" || lastWord === "struct") {
+                                    skipBalanced("{", "}");
+                                    lastWord = "";
+                                    continue;
+                                }
                                 bodyless = false;
                                 braceDepth++;
                                 k++;
@@ -5235,24 +5299,30 @@ function scanGoTopLevelFuncs(codeLines) {
                             }
                             if (c === "\n") {
                                 line++;
+                                lineHasNonWs = false;
                                 k++;
                                 break;
                             }
                             if (c === ";") {
+                                lineHasNonWs = false;
                                 k++;
                                 break;
                             }
+                        }
+                        else if (c !== " " && c !== "\t" && c !== "\r") {
+                            lastWord = "";
                         }
                         if (c === "\n")
                             line++;
                         k++;
                     }
-                    funcs.push({ name, line: declLine, bodyless });
+                    funcs.push({ pkg, receiver, name, line: declLine, bodyless });
                     i = k;
                     continue;
                 }
             }
         }
+        lineHasNonWs = true;
         i++;
     }
     return funcs;
@@ -5269,9 +5339,27 @@ function scanPositiveSpots(source, funcs) {
         const targetLine = nextCodeLine(source, comment.line + 1);
         const fn = targetLine !== undefined ? byLine.get(targetLine) : undefined;
         if (fn)
-            spots.push({ name: fn.name, line: fn.line });
+            spots.push(fn);
     }
     return spots;
+}
+/** Canonical `(pkg, receiver, name)` key for matching source declarations against Gobra's `stats.json`. */
+function funcMatchKey(pkg, receiver, name) {
+    return `${pkg}::${receiver}::${name}`;
+}
+/** Parses a Gobra `stats.json` member's `(pkg, receiver, name)` match key. */
+function statsMemberMatchKey(member) {
+    const pkg = member.pkg ?? "";
+    const withoutPkg = pkg && member.name.startsWith(`${pkg}.`)
+        ? member.name.slice(pkg.length + 1)
+        : member.name;
+    const dot = withoutPkg.lastIndexOf(".");
+    if (dot < 0)
+        return funcMatchKey(pkg, "", withoutPkg);
+    const rawRecv = withoutPkg.slice(0, dot).trim();
+    const receiver = rawRecv.replace(/^\(|\)$/g, "").replace(/\s+/g, "");
+    const name = withoutPkg.slice(dot + 1);
+    return funcMatchKey(pkg, receiver, name);
 }
 /** Builds Gobra CLI arguments for verifying `files` with `--overflow`, `--noassumeInjectivityOnInhale`, and `--checkConsistency`. */
 function gobraArgv(tools, files, moduleRoot, moduleName, statsDir) {
@@ -5298,20 +5386,15 @@ function gobraArgv(tools, files, moduleRoot, moduleName, statsDir) {
     argv.push("-i", ...files);
     return argv;
 }
-/** Returns a clean child environment without `JAVA_TOOL_OPTIONS` or `Z3_EXE`. */
+/** Returns a clean child environment without JVM or solver override variables. */
 function cleanGobraEnv() {
     const env = { ...process.env };
     delete env.JAVA_TOOL_OPTIONS;
+    delete env._JAVA_OPTIONS;
+    delete env.JDK_JAVA_OPTIONS;
     delete env.Z3_EXE;
+    delete env.BOOGIE_EXE;
     return env;
-}
-/** Extracts the unqualified Go function or method name from Gobra's package/receiver-qualified `stats.json` `name`. */
-function memberShortName(member) {
-    const withoutPkg = member.pkg && member.name.startsWith(`${member.pkg}.`)
-        ? member.name.slice(member.pkg.length + 1)
-        : member.name;
-    const dot = withoutPkg.lastIndexOf(".");
-    return dot >= 0 ? withoutPkg.slice(dot + 1) : withoutPkg;
 }
 /** Runs `gobra`'s full trust gate over `options.files` and returns the formatted ledger account and verdict. */
 async function gobraTrust(options) {
@@ -5337,43 +5420,53 @@ async function gobraTrust(options) {
             continue;
         }
         const source = readSourceText(file, text, "go");
+        const scanned = scanGoSource(text);
         sources.set(file, source);
         // 1. Unconditional soundness refusals (no // TRUSTED: can excuse these).
-        for (const problem of gobraSoundnessProblems(shown, text)) {
+        for (const problem of gobraSoundnessProblems(shown, text, scanned)) {
             fail(`UNSOUND    ${problem.message}`);
         }
         // 2. Scan top-level functions and positive SPOTs.
         const funcs = scanGoTopLevelFuncs(source.code);
         funcsByFile.set(file, funcs);
         spotsByFile.set(file, scanPositiveSpots(source, funcs));
-        // 3. Scan Gobra annotations for `trusted` and domain `axiom` sites.
+        // 3. Scan Gobra annotations (and top-level code in `.gobra` files) for `trusted` modifiers and every `axiom`.
         const trustedDeclLines = new Set();
-        const scanned = scanGoSource(text);
+        const scanTrustLine = (part, lineNo, blockStartLine) => {
+            if (trustedModifierPattern.test(part)) {
+                trustedAnnotationCount++;
+                const declLine = nextCodeLine(source, lineNo);
+                if (declLine !== undefined)
+                    trustedDeclLines.add(declLine);
+                sites.push({
+                    label: "//@ trusted, which Gobra skips verifying",
+                    source,
+                    anchors: declLine !== undefined ? [declLine, lineNo] : blockStartLine !== undefined ? [blockStartLine, lineNo] : [lineNo],
+                });
+            }
+            const axiomMatches = part.match(/\baxiom\b/g);
+            if (axiomMatches) {
+                for (let count = 0; count < axiomMatches.length; count++) {
+                    sites.push({
+                        label: "Gobra domain axiom, which Gobra assumes without proof",
+                        source,
+                        anchors: blockStartLine !== undefined ? [blockStartLine, lineNo] : [lineNo],
+                    });
+                }
+            }
+        };
         for (const comment of scanned.comments) {
             if (!comment.annotation)
                 continue;
             const bodyLines = comment.body.split("\n");
+            const blockAnchor = comment.kind === "block" ? comment.line : undefined;
             for (let offset = 0; offset < bodyLines.length; offset++) {
-                const part = bodyLines[offset];
-                const lineNo = comment.line + offset;
-                if (/\btrusted\b/.test(part)) {
-                    trustedAnnotationCount++;
-                    const declLine = nextCodeLine(source, lineNo);
-                    if (declLine !== undefined)
-                        trustedDeclLines.add(declLine);
-                    sites.push({
-                        label: "//@ trusted, which Gobra skips verifying",
-                        source,
-                        anchors: declLine !== undefined ? [declLine, lineNo] : [lineNo],
-                    });
-                }
-                if (/^\s*axiom\b/.test(part)) {
-                    sites.push({
-                        label: "Gobra domain axiom, which Gobra assumes without proof",
-                        source,
-                        anchors: comment.kind === "block" ? [comment.line, lineNo] : [lineNo],
-                    });
-                }
+                scanTrustLine(bodyLines[offset], comment.line + offset, blockAnchor);
+            }
+        }
+        if (/\.gobra$/i.test(file)) {
+            for (let idx = 0; idx < source.code.length; idx++) {
+                scanTrustLine(source.code[idx], idx + 1);
             }
         }
         // 4. Bodyless top-level Go declarations (e.g. external stubs without `//@ trusted`).
@@ -5455,9 +5548,9 @@ async function gobraTrust(options) {
             }
         }
     }
-    // 6. Account for stats.json members, declared functions, and positive SPOTs.
+    // 6. Account for stats.json members, declared functions, and positive SPOTs by `(pkg, receiver, name)`.
     const filesWithObligations = new Set();
-    const statsByName = new Map();
+    const statsByKey = new Map();
     if (stats !== undefined) {
         const totalDeclared = [...funcsByFile.values()].reduce((acc, list) => acc + list.length, 0);
         if (stats.length === 0 && totalDeclared > 0) {
@@ -5465,18 +5558,23 @@ async function gobraTrust(options) {
         }
         let statsTrustedCount = 0;
         let statsAbstractFuncCount = 0;
+        const ownerCursor = new Map();
         for (const member of stats) {
-            const shortName = memberShortName(member);
-            const bucket = statsByName.get(shortName) ?? [];
+            const key = statsMemberMatchKey(member);
+            const bucket = statsByKey.get(key) ?? [];
             bucket.push(member);
-            statsByName.set(shortName, bucket);
-            // Map member to the input file declaring its name, or the first input file when Gobra reports a synthesized/package member.
-            let ownerFile = files[0];
+            statsByKey.set(key, bucket);
+            // Map member to the input file declaring that `(pkg, receiver, name)`.
+            const matchingFiles = [];
             for (const [file, funcs] of funcsByFile) {
-                if (funcs.some(fn => fn.name === shortName)) {
-                    ownerFile = file;
-                    break;
-                }
+                if (funcs.some(fn => funcMatchKey(fn.pkg, fn.receiver, fn.name) === key))
+                    matchingFiles.push(file);
+            }
+            let ownerFile = files[0];
+            if (matchingFiles.length > 0) {
+                const idx = ownerCursor.get(key) ?? 0;
+                ownerFile = matchingFiles[Math.min(idx, matchingFiles.length - 1)];
+                ownerCursor.set(key, idx + 1);
             }
             const ownerShown = show(ownerFile);
             filesWithObligations.add(ownerFile);
@@ -5515,27 +5613,32 @@ async function gobraTrust(options) {
                 ledger.evidence("gobra-member", member.id, `${ownerShown} (verified)`);
             }
         }
-        // Ensure stats.json never reports more trusted/abstract declarations than our source scan anchored for // TRUSTED:.
+        // Ensure stats.json never reports more trusted or abstract declarations than our source scan anchored for // TRUSTED:.
         if (statsTrustedCount > trustedAnnotationCount) {
             sites.push({
                 label: `Gobra stats.json reports ${statsTrustedCount} trusted member(s), but source scan found only ${trustedAnnotationCount} //@ trusted marker(s)`,
                 anchors: [],
             });
         }
-        if (statsAbstractFuncCount > bodylessDeclCount + trustedAnnotationCount) {
+        if (statsAbstractFuncCount > bodylessDeclCount) {
             sites.push({
-                label: `Gobra stats.json reports ${statsAbstractFuncCount} abstract function/method(s) not matched to a bodyless declaration`,
+                label: `Gobra stats.json reports ${statsAbstractFuncCount} abstract function/method(s), but source scan anchored only ${bodylessDeclCount} bodyless declaration(s)`,
                 anchors: [],
             });
         }
-        // Verify every declared top-level function in input files appeared in stats.json.
+        // Verify every declared top-level function/method in input files is accounted for in stats.json with count parity.
+        const declaredCounts = new Map();
         for (const [file, funcs] of funcsByFile) {
             const shown = show(file);
             for (const fn of funcs) {
-                if (statsByName.has(fn.name))
+                const key = funcMatchKey(fn.pkg, fn.receiver, fn.name);
+                const seenIndex = declaredCounts.get(key) ?? 0;
+                declaredCounts.set(key, seenIndex + 1);
+                const matches = statsByKey.get(key) ?? [];
+                if (seenIndex < matches.length)
                     continue;
                 filesWithObligations.add(file);
-                const err = ledger.obligation(shown, "declared-func", `${shown}:${fn.name}`, `${shown}:${fn.line}`);
+                const err = ledger.obligation(shown, "declared-func", `${shown}:${fn.line}:${fn.name}`, `${shown}:${fn.line}`);
                 if (err)
                     lines.push(err);
             }
@@ -5544,8 +5647,8 @@ async function gobraTrust(options) {
         for (const [file, spots] of spotsByFile) {
             const shown = show(file);
             for (const spot of spots) {
-                const matches = statsByName.get(spot.name) ?? [];
-                const verifiedClean = matches.some(m => !m.trusted && !m.abstract && m.viperMembers.length > 0 && m.viperMembers.every(vm => vm.success && (!vm.hasBody || vm.verified)));
+                const matches = statsByKey.get(funcMatchKey(spot.pkg, spot.receiver, spot.name)) ?? [];
+                const verifiedClean = matches.length > 0 && matches.every(m => !m.trusted && !m.abstract && m.viperMembers.length > 0 && m.viperMembers.every(vm => vm.success && (!vm.hasBody || vm.verified)));
                 if (!verifiedClean) {
                     fail(`SPOT       ${shown}:${spot.line}  pdd_spot ${spot.name} was not verified cleanly by Gobra`);
                 }
@@ -5567,8 +5670,9 @@ async function gobraTrust(options) {
     for (const line of trust.lines) {
         lines.push(/^(?:MISSING|STRAY) /.test(line) ? ledger.refusal(line) : line);
     }
-    // 8. Check Go build parity (`go list -json` + `go build`) per package directory.
+    // 8. Check Go build parity (`go list -json`, `go build`, and `go test -c` for SPOT files) per package directory.
     const pkgFiles = new Map();
+    const gobraSpecFiles = files.filter(file => /\.gobra$/i.test(file));
     for (const file of files) {
         if (!file.endsWith(".go") || isGoRefuteFile(file))
             continue;
@@ -5604,11 +5708,17 @@ async function gobraTrust(options) {
                 if ((pkg.CgoFiles ?? []).length > 0) {
                     fail(`UNSOUND    ${show(dir)} compiles CgoFiles (${pkg.CgoFiles.join(", ")}), which Gobra does not verify`);
                 }
+                const allImports = new Set([...(pkg.Imports ?? []), ...(pkg.TestImports ?? [])]);
+                if (allImports.has("unsafe")) {
+                    fail(`UNSOUND    ${show(dir)} imports "unsafe" in go list, which breaks Gobra's memory model`);
+                }
                 const goSet = new Set(pkg.GoFiles ?? []);
                 const testSet = new Set(pkg.TestGoFiles ?? []);
+                let hasSpotFiles = false;
                 for (const file of dirFiles) {
                     const base = basename(file);
                     if (isGoSpotFile(file)) {
+                        hasSpotFiles = true;
                         if (!testSet.has(base))
                             fail(`DRIFT      ${show(file)} is not in go list TestGoFiles for ${show(dir)}`);
                     }
@@ -5619,16 +5729,29 @@ async function gobraTrust(options) {
                 const built = await run([goBin, "build", "."], dir, cleanGobraEnv());
                 if (built.code !== 0) {
                     fail(`DRIFT      go build failed in ${show(dir)}: ${(built.stderr || built.stdout).trim().split("\n")[0] ?? `exit ${built.code}`}`);
+                    continue;
                 }
-                else {
-                    lines.push(`built      ${show(dir)}  go list and go build match the verified Go files`);
+                if (hasSpotFiles) {
+                    const binDir = await mkdtemp(join(tmpdir(), "pdd-kit-gobra-testbin-"));
+                    try {
+                        const testBuild = await run([goBin, "test", "-c", "-o", join(binDir, "spots.test"), "."], dir, cleanGobraEnv());
+                        if (testBuild.code !== 0) {
+                            fail(`DRIFT      go test -c failed in ${show(dir)} (SPOT files did not compile): ${(testBuild.stderr || testBuild.stdout).trim().split("\n")[0] ?? `exit ${testBuild.code}`}`);
+                            continue;
+                        }
+                    }
+                    finally {
+                        await rm(binDir, { recursive: true, force: true });
+                    }
                 }
+                lines.push(`built      ${show(dir)}  go list and go build match the verified Go files`);
             }
         }
     }
     // 9. Check sibling refuted SPOT files (`*_refute_*.go` with `//go:build pdd_refute_<name>`).
-    if (!options.noRefute && pkgFiles.size > 0 && (toolsForRefute !== undefined || options.run !== undefined)) {
-        const tools = toolsForRefute ?? resolvePinnedGobraTools();
+    // Runs even when `--stats` supplied the main pass, so `prove` and CI never skip refuted SPOTs.
+    if (!options.noRefute && pkgFiles.size > 0) {
+        let resolvedRefuteTools = toolsForRefute;
         for (const [dir, dirFiles] of pkgFiles) {
             const entries = await readdir(dir).catch(() => []);
             const refutes = entries.filter(name => isGoRefuteFile(name)).sort().map(name => join(dir, name));
@@ -5643,27 +5766,63 @@ async function gobraTrust(options) {
                 if (!/^\/\/go:build\s+pdd_refute_[A-Za-z0-9_]+\b/m.test(refuteText)) {
                     fail(`REFUTE     ${refuteShown} is missing a //go:build pdd_refute_<name> build tag`);
                 }
-                for (const problem of gobraSoundnessProblems(refuteShown, refuteText)) {
+                const refuteScanned = scanGoSource(refuteText);
+                for (const problem of gobraSoundnessProblems(refuteShown, refuteText, refuteScanned)) {
                     fail(`REFUTE     ${problem.message}`);
                 }
+                const refuteFuncs = scanGoTopLevelFuncs(refuteScanned.code.split("\n"));
+                const refuteKeys = new Set(refuteFuncs.map(fn => funcMatchKey(fn.pkg, fn.receiver, fn.name)));
                 const obErr = ledger.obligation(refuteShown, "refuted-spot", refuteShown, refuteShown);
                 if (obErr)
                     lines.push(obErr);
-                if (typeof tools === "string") {
-                    lines.push(ledger.incomplete(`REFUTE     ${tools}`));
+                if (resolvedRefuteTools === undefined)
+                    resolvedRefuteTools = resolvePinnedGobraTools();
+                if (typeof resolvedRefuteTools === "string") {
+                    lines.push(ledger.incomplete(`REFUTE     ${resolvedRefuteTools}`));
                     continue;
                 }
-                const argv = gobraArgv(tools, [...dirFiles, refuteFile], moduleRoot, moduleName, undefined);
-                const result = await run(argv, moduleRoot, cleanGobraEnv());
-                if (result.code === 0) {
-                    fail(`REFUTE     ${refuteShown} verified cleanly, but a refuted SPOT must fail verification`);
+                const refuteStatsDir = await mkdtemp(join(tmpdir(), "pdd-kit-gobra-refute-"));
+                try {
+                    const refuteInputs = [...dirFiles, ...gobraSpecFiles, refuteFile];
+                    const argv = gobraArgv(resolvedRefuteTools, refuteInputs, moduleRoot, moduleName, refuteStatsDir);
+                    const result = await run(argv, moduleRoot, cleanGobraEnv());
+                    if (result.code === 0) {
+                        fail(`REFUTE     ${refuteShown} verified cleanly, but a refuted SPOT must fail verification`);
+                    }
+                    else if (result.code === null) {
+                        lines.push(ledger.incomplete(`REFUTE     could not start Gobra on ${refuteShown}: ${result.stderr.trim()}`));
+                    }
+                    else {
+                        // Require stats.json to confirm Gobra reached Viper verification and failed on a member from refuteFile,
+                        // so syntax errors, typos, or JVM startup failures never count as proof of refutation.
+                        const rawRefuteStats = await readFile(join(refuteStatsDir, "stats.json"), "utf8").catch(() => undefined);
+                        if (rawRefuteStats === undefined) {
+                            fail(`REFUTE     ${refuteShown} failed before verification wrote stats.json (syntax, type, or tool error does not count as refutation)`);
+                        }
+                        else {
+                            let refuteStats;
+                            try {
+                                refuteStats = parseGobraStats(rawRefuteStats);
+                            }
+                            catch (error) {
+                                lines.push(ledger.unread(`UNREAD     ${refuteShown} stats.json: ${error instanceof Error ? error.message : String(error)}`));
+                            }
+                            if (refuteStats !== undefined) {
+                                const failedRefute = refuteStats.some(m => (refuteKeys.size === 0 || refuteKeys.has(statsMemberMatchKey(m)))
+                                    && m.viperMembers.some(vm => vm.verified && !vm.success));
+                                if (!failedRefute) {
+                                    fail(`REFUTE     ${refuteShown} did not fail Viper verification of its own member in stats.json`);
+                                }
+                                else {
+                                    lines.push(`refuted    ${refuteShown}  Gobra rejected it during verification as required`);
+                                    ledger.evidence("refuted-spot", refuteShown, "rejected by Gobra verification");
+                                }
+                            }
+                        }
+                    }
                 }
-                else if (result.code === null) {
-                    lines.push(ledger.incomplete(`REFUTE     could not start Gobra on ${refuteShown}: ${result.stderr.trim()}`));
-                }
-                else {
-                    lines.push(`refuted    ${refuteShown}  Gobra rejected it as required`);
-                    ledger.evidence("refuted-spot", refuteShown, "rejected by Gobra");
+                finally {
+                    await rm(refuteStatsDir, { recursive: true, force: true });
                 }
             }
         }
@@ -7344,58 +7503,6 @@ function readLeanCommands(stdout) {
     };
 }
 return { readLeanCommands };
-})();
-
-// mcp/protocol-rules.ts
-const module_mcp_protocol_rules = (() => {
-/** The decisions `pdd-kit mcp` makes on plain values, kept apart from its I/O so that they are proved. */
-/** The protocol version initialize answers with: `requested` when `versions` holds it, else `versions[0]`, the newest. */
-function negotiateVersion(versions, requested) {
-    //@ requires versions.length > 0
-    // The version rule returns the client's protocol version when the server speaks it, and the server's newest version otherwise
-    //@ ensures exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === requested
-    //@ ensures !exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === versions[0]
-    //@ ensures exists(i: nat, i < versions.length && versions[i] === \result)
-    if (versions.includes(requested))
-        return requested;
-    return versions[0];
-}
-/**
- * Whether a folder counts as a root folder or inside it, read from `relativePath`, what `path.relative(root, folder)`
- * gives, and whether that is absolute. A relative path whose first segment is `..` is outside, with `/` or `\` ending
- * the segment; a folder named `..cache` is a folder like any other.
- */
-function insideFolder(relativePath, isAbsolute) {
-    // The roots rule counts a path as inside a root only when its path relative to that root is empty, or is relative and its first segment, up to the first / or \, isn't ..
-    //@ ensures \result ==> (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0))
-    //@ ensures (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0)) ==> \result
-    const start = relativePath.slice(0, 3);
-    return relativePath === "" || (!isAbsolute && relativePath !== ".." && start !== "../" && start !== "..\\");
-}
-return { negotiateVersion, insideFolder };
-})();
-
-// leaves-folder.ts
-const module_leaves_folder = (() => {
-const { insideFolder } = module_mcp_protocol_rules;
-/**
- * Whether `relativePath`, what `path.relative(folder, path)` gives, leads out of `folder`: it is absolute, as for a path
- * on another drive, or its first segment, up to the first `/` or `\`, is `..` itself. A name that merely starts with
- * two dots, such as `..cache`, stays inside. It is the roots rule `pdd-kit mcp` proves, `insideFolder`, negated.
- */
-const leavesFolder = (relativePath) => !insideFolder(relativePath, isAbsolute(relativePath));
-/**
- * `path`'s path relative to `folder`, both followed through every link, or undefined when it leads out of `folder`, as
- * through a link inside `folder` that leads outside, or when either can't be resolved.
- */
-async function realPathWithin(folder, path) {
-    const [realFolder, real] = await Promise.all([realpath(folder).catch(() => undefined), realpath(path).catch(() => undefined)]);
-    if (realFolder === undefined || real === undefined)
-        return undefined;
-    const within = relative(realFolder, real);
-    return leavesFolder(within) ? undefined : within;
-}
-return { leavesFolder, realPathWithin };
 })();
 
 // backends/link-walk.ts
@@ -23855,7 +23962,7 @@ const { palTrust } = module_backends_pulse_c_trust;
 const { csharpProjectFiles, palcsTrust } = module_backends_pulse_csharp_trust;
 /** How the gate is called for each backend it runs; each also takes --root <dir>, the repository, by default git's top level. */
 const trustGateUsages = {
-    "gobra": "node .github/pdd-kit/trust-gate.mjs gobra [--root <dir>] [--stats <stats.json>] [--log <gobra.log>] [--no-build] [--no-refute] <file.go>...",
+    "gobra": "node .github/pdd-kit/trust-gate.mjs gobra [--root <dir>] [--stats <stats.json>] [--log <gobra.log>] <file.go>...",
     "lemmascript": "node .github/pdd-kit/trust-gate.mjs lemmascript [--root <dir>] [--audit <PddKitAudit.lean>] <file.ts>...",
     "pulse-c": "node .github/pdd-kit/trust-gate.mjs pulse-c [--root <dir>] [--whole] --run <out> <file.c>... [--spec <pal_specs.h> [--spec-out <out>]]... [--run <out> ...]...",
     "pulse-csharp": "node .github/pdd-kit/trust-gate.mjs pulse-csharp [--root <dir>] --out <out> --palcs <pal-csharp checkout> [--project <project.csproj>] <file.cs>...",
@@ -23941,25 +24048,20 @@ async function trustGate(args, auditProgram) {
             if (idx < 0)
                 return undefined;
             const value = words[idx + 1];
+            if (value === undefined || value.startsWith("-")) {
+                words.splice(idx, 1);
+                return "";
+            }
             words.splice(idx, 2);
-            return value ?? "";
-        };
-        const takeFlag = (name) => {
-            const idx = words.indexOf(name);
-            if (idx < 0)
-                return false;
-            words.splice(idx, 1);
-            return true;
+            return value;
         };
         const statsPath = takeValue("--stats");
         const logPath = takeValue("--log");
-        const noBuild = takeFlag("--no-build");
-        const noRefute = takeFlag("--no-refute");
         if (statsPath === "")
             return refused(backend, "--stats needs the path to Gobra's stats.json.");
         if (logPath === "")
             return refused(backend, "--log needs the path to Gobra's output log.");
-        const unknown = words.find(word => word.startsWith("--"));
+        const unknown = words.find(word => word.startsWith("-"));
         if (unknown !== undefined)
             return refused(backend, `trust-gate gobra has no option ${unknown}.`);
         if (!words.length)
@@ -23969,8 +24071,6 @@ async function trustGate(args, auditProgram) {
             root: top,
             ...statsPath === undefined ? {} : { statsPath: resolve(statsPath) },
             ...logPath === undefined ? {} : { logPath: resolve(logPath) },
-            noBuild,
-            noRefute,
         });
         return { text: result.text, exitCode: result.ok ? 0 : 1 };
     }

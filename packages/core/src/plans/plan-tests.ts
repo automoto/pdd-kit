@@ -67,7 +67,7 @@ export interface TestsCheck {
 /** The language each file a test may be in is read as, by its extension. */
 const languages: Record<string, string> = {
   ".rs": "rust", ".ts": "typescript", ".tsx": "typescript",
-  ".cs": "csharp", ".c": "c", ".h": "c", ".tla": "tla",
+  ".cs": "csharp", ".c": "c", ".h": "c", ".go": "go", ".gobra": "gobra", ".tla": "tla",
 };
 
 /** The folders a repository's own tests are never in, when it isn't a git repository whose ignore rules say so. */

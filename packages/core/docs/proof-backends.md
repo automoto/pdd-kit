@@ -190,7 +190,7 @@ The following table shows what each line means, and the fix:
 After you fix the code, run `trust` again until it ends with `trust account: justified`.
 
 <details>
-<summary>The gate for LemmaScript, Pulse for C, and Pulse for C#</summary>
+<summary>The gate for Gobra, LemmaScript, Pulse for C, and Pulse for C#</summary>
 
 These gates print the same `justified`, `MISSING`, and `STRAY` lines, with the same fixes. A failing account ends with the count of its problems:
 
@@ -262,16 +262,16 @@ To run each gate on your machine, use these commands:
 - These items need a `// TRUSTED:` comment each: `[PulseBody]`, `[IncludePulse]`, `[IncludePulseFile]`, `[PulseType]`, `[SpecBinding]`, `[SpecType]`, `[SpecOp]`, `[SpecCtor]`, `[SpecCase]`, `[RegionOp]`, `[NonNull]`, and `Pal.InlinePulse`.
 - `palcs` and a Release build must compile the same code. `pdd-kit tool pulse-csharp il` also fails a production build that still calls `PalLang`, or that defines `PAL`.
 - PDD Kit builds its own .NET projects only with the .NET SDK it pins. Those projects are `palcs`, the gate's program that reads `palcs`'s compilation, and the `il` tool's stock build. `pdd-setup` installs that SDK under PDD Kit's tools folder (`~/.pdd-kit/tools/dotnet-sdk/<version>`, or `PDD_KIT_TOOLS_HOME`), and these steps take it from there before `PATH`. Without it, they stop and say how to install it.
+- The gate evaluates your project with the SDK your project's own `global.json` selects, the one your build uses. The trust account names that SDK.
+- `pdd-setup` unpacks Microsoft's archive of the .NET SDK for your machine only when the archive has the SHA-256 PDD Kit pins for it.
+- During pal-csharp's F\* build, each downloaded Z3 file must match its pinned SHA-256; no other Z3 file downloads. `palcs` builds only when the installed Z3 matches its pinned SHA-256. On any mismatch, `pdd-setup` stops and names both checksums.
 
 **Gobra:**
 
 - `##(...)` in-file CLI directives, `outline(...)`, `backend[...]`, `float32`/`float64`, `import "C"`, `import "unsafe"`, `assume`, and `inhale` always fail, whatever comment they carry.
 - Each `//@ trusted` item, bodyless Go declaration, and domain `axiom` needs its own `// TRUSTED: <why>` comment directly above it, with no stray `// TRUSTED:` comments elsewhere.
 - Gobra runs with `--overflow`, `--noassumeInjectivityOnInhale`, and `--checkConsistency`. Every declared function and positive `// pdd_spot` must appear in `stats.json` with `verified: true` and `success: true` on every bodyful Viper member.
-- Stock `go list -json` and `go build` must compile the same verified `.go` files with no `CgoFiles`, and each sibling refuted SPOT (`*_refute_*.go` with `//go:build pdd_refute_<name>`) must fail Gobra verification.
-- The gate evaluates your project with the SDK your project's own `global.json` selects, the one your build uses. The trust account names that SDK.
-- `pdd-setup` unpacks Microsoft's archive of the .NET SDK for your machine only when the archive has the SHA-256 PDD Kit pins for it.
-- During pal-csharp's F\* build, each downloaded Z3 file must match its pinned SHA-256; no other Z3 file downloads. `palcs` builds only when the installed Z3 matches its pinned SHA-256. On any mismatch, `pdd-setup` stops and names both checksums.
+- Stock `go list -json`, `go build`, and `go test -c` (for `*_spots_test.go`) must compile the same verified `.go` files with no `CgoFiles` and no `"unsafe"` imports, and each sibling refuted SPOT (`*_refute_*.go` with `//go:build pdd_refute_<name>`) must fail Viper verification in `stats.json`.
 
 </details>
 

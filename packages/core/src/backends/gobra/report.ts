@@ -16,20 +16,22 @@ export function gobraEnvironmentNotes(env: NodeJS.ProcessEnv): string[] {
   return notes;
 }
 
-function summarizeStats(stats: readonly GobraMemberStat[]): string[] {
+/** Summarizes Gobra `stats.json` member statuses consistently with `gobraTrust` (never marking empty callables `VERIFIED`). */
+export function summarizeStats(stats: readonly GobraMemberStat[]): string[] {
   const lines: string[] = [];
   for (const member of stats) {
     const local = member.viperMembers.filter(v => !v.fromImport);
     if (!local.length && member.nodeType === "Package") continue;
+    const isCallable = member.nodeType === "FunctionDeclaration" || member.nodeType === "MethodDeclaration";
     const status = member.trusted
       ? "TRUSTED"
       : member.abstract
         ? "ABSTRACT"
-        : local.some(v => v.hasBody && !v.verified)
-          ? "UNVERIFIED"
-          : local.every(v => v.success)
-            ? "VERIFIED"
-            : "FAILED";
+        : local.some(v => !v.success)
+          ? "FAILED"
+          : !local.length || local.some(v => v.hasBody && !v.verified) || (isCallable && !local.some(v => v.verified))
+            ? "UNVERIFIED"
+            : "VERIFIED";
     lines.push(`  ${status.padEnd(10)} ${member.name}${member.args} (${member.nodeType})`);
   }
   return lines;
@@ -46,7 +48,8 @@ export async function gobraReport(files: readonly string[], cwd: string, signal:
     for (const problem of gobraSoundnessProblems(shown, text)) {
       lines.push(`UNSOUND ${problem.message}`);
     }
-    for (const marker of gobraMarkers(text)) {
+    for (const marker of gobraMarkers(text, shown)) {
+      if (marker.marker !== "trusted" && marker.marker !== "axiom") continue;
       lines.push(`Go ${shown}:${marker.line}: ${marker.marker}: ${marker.text}`);
     }
   }

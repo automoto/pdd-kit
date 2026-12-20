@@ -1,5 +1,5 @@
 import { fixedSources, type ToolSource } from "../source.ts";
-import { gobraPin } from "./pins.ts";
+import { gobraPin } from "../gobra-kit/pins.ts";
 
 /** Gobra at the exact commit whose `gobra.jar` pdd-kit pins and builds. */
 export const gobraToolSource: ToolSource = {

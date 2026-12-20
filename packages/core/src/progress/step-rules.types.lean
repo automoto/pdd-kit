@@ -321,7 +321,7 @@ def sourceCovers (backend : String) (target : String) (folder : Bool) (stem : St
           unit = target ∧ target = stem ++ ".cs"
         else
           if backend = "gobra" then
-            unit = target ∧ target = stem ++ ".go"
+            unit = target ∧ (target = stem ++ ".go" ∨ target = stem ++ ".gobra")
           else
             if backend ≠ "lemmascript" then
               false

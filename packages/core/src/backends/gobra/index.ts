@@ -1,3 +1,4 @@
+import { ensureGobra, gobraPin, gobraZ3Pin, javaRuntimePin } from "../gobra-kit/pins.ts";
 import { unitSource } from "../layout.ts";
 import { sourceTool } from "../source.ts";
 import { specQualityTools } from "../spec-quality-tools.ts";
@@ -5,7 +6,6 @@ import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
 import type { ProjectLayout, ProofBackend, ToolPin, Unit } from "../types.ts";
 import { verifierHost, verifierInstall, verifierInstallCommand } from "../verifier-archives.ts";
 import { gobraCommand, gobraReady } from "./gobra-run.ts";
-import { ensureGobra, gobraPin, gobraZ3Pin, javaRuntimePin } from "./pins.ts";
 import { gobraSources } from "./sources.ts";
 import { gobraSupports } from "./support.ts";
 import { gobraTerms } from "./terms.ts";
@@ -15,8 +15,8 @@ import { gobraUnitFiles } from "./unit.ts";
 /**
  * Gobra proves Go in place: `//@` and `/*@ ... @*\/` contracts sit directly on functions and methods in `.go` files,
  * so stock `go build` and `go test` compile the same code unchanged. Shared lemmas and external package stubs live in
- * `<module>/gobra_specs.gobra`, `// pdd_spot` functions live in `*_spots_test.go`, and refuted SPOTs sit behind
- * `//go:build pdd_refute_<name>`.
+ * `<module>/gobra_specs.gobra`, `// pdd_spot` functions live in `*_spots_test.go`, and refuted SPOTs sit in
+ * `*_refute_*.go` behind `//go:build pdd_refute_<name>`.
  */
 export const gobraLayout = {
   root: "<module>",
@@ -62,8 +62,8 @@ export const gobra = {
   },
   translators: [],
   commands: {
-    check: (unit: Unit, project?: string) => gobraCommand(unitFilesFor(unit), false, project),
-    prove: (unit: Unit, project?: string) => gobraCommand(unitFilesFor(unit), true, project),
+    check: (unit: Unit) => gobraCommand(unitFilesFor(unit), false),
+    prove: (unit: Unit) => gobraCommand(unitFilesFor(unit), true),
     checksTogether: true,
   },
   ci: {
@@ -84,7 +84,7 @@ export const gobra = {
     steps: [
       {
         name: `Verify Go sources with Gobra (--overflow, --noassumeInjectivityOnInhale, --checkConsistency) and run ${trustGateFolder}/${trustGateFile}`,
-        run: gobraCommand([], true, undefined, true),
+        run: gobraCommand([], true, true),
       },
     ],
   },

@@ -1,8 +1,8 @@
-import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import { printedPath } from "../../workflows/lib/printed-path.ts";
+import { filesOnDisk } from "../planned.ts";
 import { posixSh } from "../sh.ts";
 import type { Support, Unit } from "../types.ts";
 import { gobraErrorLines, runGobra } from "./gobra-run.ts";
@@ -13,14 +13,19 @@ import { gobraUnitFiles } from "./unit.ts";
 export const goErasureCommand = { argv: [posixSh, "-c", "go build ./..."] } as const;
 
 /**
- * Decides whether Gobra can verify `unit` in place: checks ONLY existing Go files of the unit (never files a plan has
- * not created yet), runs `gobraSoundnessProblems()`, and runs the pinned Gobra with `--noVerify --overflow` on them.
+ * Decides whether Gobra can verify `unit` in place: requires at least one Go/Gobra file, checks ONLY existing files
+ * (via `filesOnDisk`), runs `gobraSoundnessProblems()`, and runs the pinned Gobra with `--noVerify --overflow` on them.
  */
 export async function gobraSupports(unit: Unit, signal: AbortSignal, cwd = process.cwd()): Promise<Support> {
-  const existing = gobraUnitFiles(unit)
-    .map(file => ({ given: file, full: resolve(cwd, file) }))
-    .filter(({ full }) => existsSync(full));
+  const unitFiles = gobraUnitFiles(unit);
+  if (!unitFiles.length) {
+    return {
+      ok: false,
+      reasons: ["Gobra verifies Go (.go or .gobra) files, and this unit names none."],
+    };
+  }
 
+  const { existing } = await filesOnDisk(unitFiles, cwd);
   if (!existing.length) {
     return {
       ok: true,
@@ -30,8 +35,15 @@ export async function gobraSupports(unit: Unit, signal: AbortSignal, cwd = proce
   }
 
   const soundnessReasons: string[] = [];
-  for (const { given, full } of existing) {
-    const text = await readFile(full, "utf8");
+  for (const given of existing) {
+    const full = resolve(cwd, given);
+    let text: string;
+    try {
+      text = await readFile(full, "utf8");
+    } catch (error) {
+      soundnessReasons.push(`${printedPath(given)} could not be read: ${error instanceof Error ? error.message : String(error)}`);
+      continue;
+    }
     for (const problem of gobraSoundnessProblems(printedPath(given), text)) {
       soundnessReasons.push(problem.message);
     }
@@ -41,10 +53,13 @@ export async function gobraSupports(unit: Unit, signal: AbortSignal, cwd = proce
   }
 
   const run = await runGobra(
-    existing.map(({ full }) => full),
+    existing.map(file => resolve(cwd, file)),
     { cwd, noVerify: true },
     signal,
   );
+  if (run.error !== undefined || run.exitCode === null) {
+    throw new Error(`Could not run Gobra: ${run.error ?? (run.output.trim() || "process exited without a status code")}`);
+  }
   if (run.exitCode === 0) {
     return {
       ok: true,
@@ -55,6 +70,6 @@ export async function gobraSupports(unit: Unit, signal: AbortSignal, cwd = proce
   const errors = gobraErrorLines(run.output);
   return {
     ok: false,
-    reasons: errors.length ? errors : [`Gobra refused the unit with exit code ${run.exitCode ?? "none"}`],
+    reasons: errors.length ? errors : [`Gobra refused the unit with exit code ${run.exitCode}`],
   };
 }

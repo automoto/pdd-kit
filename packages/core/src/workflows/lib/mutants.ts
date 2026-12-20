@@ -108,11 +108,27 @@ function maskGoMutants(text: string): { code: boolean[]; spec: boolean[] } {
                 hide(start, j);
                 continue;
             }
+            if (c === "/" && n === "*") {
+                const start = j;
+                j += 2;
+                while (j < to && !(text[j] === "*" && text[j + 1] === "/")) j++;
+                if (j + 1 < to) j += 2;
+                hide(start, j);
+                continue;
+            }
+            if (c === "`") {
+                const start = j;
+                j++;
+                while (j < to && text[j] !== "`") j++;
+                if (j < to && text[j] === "`") j++;
+                hide(start, j);
+                continue;
+            }
             if (c === '"' || c === "'") {
                 const q = c;
                 const start = j;
                 j++;
-                while (j < to && text[j] !== q && text[j] !== "\n") j += text[j] === "\\" && j + 1 < to ? 2 : 1;
+                while (j < to && text[j] !== q && text[j] !== "\n") j += text[j] === "\\" && j + 1 < to && text[j + 1] !== "\n" ? 2 : 1;
                 if (j < to && text[j] === q) j++;
                 hide(start, j);
                 continue;
@@ -813,7 +829,7 @@ const spacedAngle = (text: string, index: number, original: string) =>
  * or to Lean's String (LemmaScript's contracts), so that mutant could only fail to build. A literal's own member, as in
  * `"ab".length`, is no string. `quotes` are the characters that delimit a string literal in the language.
  */
-const addsNumbers = (quotes: string) => (text: string, index: number, original: string) => {
+const addsNumbers = (quotes: string, rawQuotes = "") => (text: string, index: number, original: string) => {
     if (original !== "+" && original !== "+=") return true;
     let before = index - 1;
     while (before >= 0 && /\s/.test(text[before]!)) before--;
@@ -824,8 +840,9 @@ const addsNumbers = (quotes: string) => (text: string, index: number, original: 
     while (text[after] === "$" || text[after] === "@") after++;
     const quote = text[after];
     if (quote === undefined || !quotes.includes(quote)) return true;
+    const isRaw = rawQuotes.includes(quote);
     let end = after + 1;
-    while (end < text.length && text[end] !== quote) end += text[end] === "\\" ? 2 : 1;
+    while (end < text.length && text[end] !== quote) end += !isRaw && text[end] === "\\" ? 2 : 1;
     return text[end + 1] === "." || text[end + 1] === "[";
 };
 
@@ -853,9 +870,16 @@ function operators(language: MutantLanguage): Operator[] {
         case "fstar": {
             // Single quotes and backticks delimit strings in TypeScript and JavaScript; backticks delimit raw strings
             // in Go; elsewhere a single quote is a char's, a primed name's or a digit separator.
-            const numbers = addsNumbers(language === "typescript" || language === "javascript" ? "\"'`" : language === "go" ? "\"`" : "\"");
+            const numbers = language === "typescript" || language === "javascript"
+                ? addsNumbers("\"'`")
+                : language === "go"
+                    ? addsNumbers("\"`", "`")
+                    : addsNumbers("\"");
+            const keepRelational = language === "go"
+                ? (text: string, index: number, original: string) => spacedAngle(text, index, original) && !(original === "<" && text[index + 1] === "-")
+                : spacedAngle;
             return [
-                swap("relational", /(?<![<>=!&|+\-*/%^])(===|!==|<=|>=|==|!=|<|>)(?![<>=])/g, { "===": ["!=="], "!==": ["==="], "<=": ["<"], ">=": [">"], "<": ["<="], ">": [">="], "==": ["!="], "!=": ["=="] }, spacedAngle),
+                swap("relational", /(?<![<>=!&|+\-*/%^])(===|!==|<=|>=|==|!=|<|>)(?![<>=])/g, { "===": ["!=="], "!==": ["==="], "<=": ["<"], ">=": [">"], "<": ["<="], ">": [">="], "==": ["!="], "!=": ["=="] }, keepRelational),
                 swap("arithmetic", /(?<![+\-*/%=<>!&|^])([+\-*%])(?![+\-*/%=>&|])/g, { "+": ["-"], "-": ["+"], "*": ["+"], "%": ["*"] }, numbers),
                 swap("increment", /(\+\+|--|\+=|-=)/g, { "++": ["--"], "--": ["++"], "+=": ["-="], "-=": ["+="] }, numbers),
                 swap("logical", /(&&|\|\|)/g, { "&&": ["||"], "||": ["&&"] }),

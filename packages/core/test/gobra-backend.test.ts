@@ -1,16 +1,17 @@
-import "./support/setup.ts";
+import { personalHomes } from "./support/setup.ts";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { gobraPin, gobraZ3Pin, javaRuntimePin } from "../src/backends/gobra-kit/pins.ts";
 import { gobraContractClauses, gobraMarkers, scanGoSource } from "../src/backends/gobra/annotations.ts";
-import { gobraErrorLines, parseGobraStats } from "../src/backends/gobra/gobra-run.ts";
+import { gobraCommand, gobraErrorLines, parseGobraStats, runGobra } from "../src/backends/gobra/gobra-run.ts";
 import { gobra, gobraLayout } from "../src/backends/gobra/index.ts";
-import { gobraPin, gobraZ3Pin, javaRuntimePin } from "../src/backends/gobra/pins.ts";
+import { summarizeStats } from "../src/backends/gobra/report.ts";
 import { gobraSoundnessProblems } from "../src/backends/gobra/soundness.ts";
 import { gobraSupports } from "../src/backends/gobra/support.ts";
-import { goModuleName, goModuleRoot, gobraUnitFiles, isGoFile, isGoSource, isGoSpotFile } from "../src/backends/gobra/unit.ts";
+import { goModuleName, goModuleRoot, gobraUnitFiles, isGoFile, isGoSpotFile } from "../src/backends/gobra/unit.ts";
 import { registry } from "../src/backends/registry.ts";
 import { resolveBackend } from "../src/backends/resolve.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
@@ -51,8 +52,6 @@ test("unit helpers classify Go files, SPOT files, and read go.mod", async () => 
   assert.equal(isGoFile("a.go"), true);
   assert.equal(isGoFile("specs.gobra"), true);
   assert.equal(isGoFile("a.rs"), false);
-  assert.equal(isGoSource("a.go"), true);
-  assert.equal(isGoSource("a_test.go"), false);
   assert.equal(isGoSpotFile("a_spots_test.go"), true);
   assert.equal(isGoSpotFile("a_test.go"), false);
   assert.deepEqual(
@@ -67,6 +66,11 @@ test("unit helpers classify Go files, SPOT files, and read go.mod", async () => 
   await writeFile(join(pkgDir, "arith.go"), "package arith\n");
   assert.equal(goModuleRoot(join("pkg", "arith", "arith.go"), root), root);
   assert.equal(goModuleName(root), "example.com/demo");
+  // Sibling directory sharing a string prefix with `stop` must not escape `stop`.
+  const sibling = `${root}-sibling`;
+  await mkdir(join(sibling, "pkg"), { recursive: true });
+  await writeFile(join(sibling, "go.mod"), "module example.com/sibling\n");
+  assert.equal(goModuleRoot(join(sibling, "pkg", "a.go"), root), root);
 });
 
 test("scanGoSource and gobraContractClauses respect Go raw strings, interpreted strings, runes, and block comments", () => {
@@ -157,7 +161,7 @@ test("gobraSupports accepts non-existent planned files, refuses unsound existing
   );
 });
 
-test("parseGobraStats and gobraErrorLines read real Gobra output shapes", () => {
+test("parseGobraStats and gobraErrorLines read real Gobra output shapes", async () => {
   const stats = parseGobraStats(JSON.stringify([
     {
       id: ".. - probes.TrustedStub(int)",
@@ -174,6 +178,29 @@ test("parseGobraStats and gobraErrorLines read real Gobra output shapes", () => 
   ]));
   assert.equal(stats.length, 1);
   assert.equal(stats[0]!.trusted, true);
+  assert.deepEqual(summarizeStats([
+    { ...stats[0]!, trusted: false, abstract: false, viperMembers: [] },
+  ]), ["  UNVERIFIED probes.TrustedStub(int) (FunctionDeclaration)"]);
+
+  // gobraCommand never pins cwd (so mutate runs in scratch copies) and CI discovers *.go + *.gobra + *_spots_test.go safely.
+  const checkCmd = gobraCommand(["pkg/arith.go"], false);
+  assert.equal(checkCmd.cwd, undefined);
+  const ciCmd = gobraCommand([], true, true);
+  const ciScript = ciCmd.argv.at(-1)!;
+  assert.match(ciScript, /git ls-files -z -- "\*\.go" "\*\.gobra"/);
+  assert.match(ciScript, /\*_spots_test\.go/);
+  assert.match(ciScript, /unset JAVA_TOOL_OPTIONS _JAVA_OPTIONS JDK_JAVA_OPTIONS Z3_EXE BOOGIE_EXE/);
+
+  // Soundness checks catch .gobra top-level assume, ghost float64, parenthesized/backtick unsafe imports, and ignore raw strings.
+  assert.ok(gobraSoundnessProblems("gobra_specs.gobra", "package p\nfunc f() { assume false }\n").some(p => p.kind === "assume"));
+  assert.ok(gobraSoundnessProblems("a.go", "package p\n//@ ghost func f(x float64) bool { return x == x }\n").some(p => p.kind === "float"));
+  assert.ok(gobraSoundnessProblems("a.go", 'package p\nimport ("unsafe")\n').some(p => p.kind === "unsafe"));
+  assert.ok(gobraSoundnessProblems("a.go", "package p\nimport `unsafe`\n").some(p => p.kind === "unsafe"));
+  assert.deepEqual(gobraSoundnessProblems("a.go", 'package p\nconst doc = `\nimport "unsafe"\n`\n'), []);
+
+  // Non-Go units are refused by gobraSupports.
+  const nonGo = await gobraSupports({ name: "Py", language: "python", source: "app.py::Py", files: ["app.py"] }, signal());
+  assert.equal(nonGo.ok, false);
 
   const errors = gobraErrorLines([
     "08:42:26.432 [worker] ERROR viper.gobra.reporting.FileWriterReporter - Error at: </work/bad.go:6:9> Expression may cause integer overflow.",
@@ -197,10 +224,18 @@ test("pdd-kit tool gobra report validates arguments and renders A6 help", async 
 });
 
 test("real Gobra: proves safe arithmetic and refutes overflowing midpoint", { skip: process.env.PDD_KIT_REAL_GOBRA ? false : "set PDD_KIT_REAL_GOBRA=1 with pinned Gobra installed" }, async t => {
+  setVariables(t, { PDD_KIT_TOOLS_HOME: personalHomes.tools });
   const root = temporary("gobra-real-");
   await writeFile(join(root, "go.mod"), "module example.com/realtest\n\ngo 1.24\n");
   const safe = join(root, "safe.go");
   await writeFile(safe, "package realtest\n\n//@ requires 0 <= lo && lo <= hi\n//@ ensures lo <= res && res <= hi\nfunc Mid(lo, hi int) (res int) { return lo + (hi-lo)/2 }\n");
   const supported = await gobraSupports({ name: "Mid", language: "go", source: "safe.go::Mid", files: ["safe.go"] }, t.signal, root);
   assert.equal(supported.ok, true);
+  const proved = await runGobra([safe], { cwd: root, checkConsistency: true, collectStats: true }, t.signal);
+  assert.equal(proved.exitCode, 0, proved.output);
+  assert.ok(proved.stats && proved.stats.length > 0);
+  const bad = join(root, "bad.go");
+  await writeFile(bad, "package realtest\n\n//@ requires 0 <= lo && lo <= hi\n//@ ensures lo <= res && res <= hi\nfunc BadMid(lo, hi int) (res int) { return (lo + hi) / 2 }\n");
+  const refuted = await runGobra([bad], { cwd: root, checkConsistency: true }, t.signal);
+  assert.notEqual(refuted.exitCode, 0);
 });

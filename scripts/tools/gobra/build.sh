@@ -24,7 +24,7 @@ pin() {
     const m = await import(pathToFileURL(process.argv[1]).href);
     const value = new Function("m", `return (${process.argv[2]});`)(m);
     process.stdout.write(typeof value === "string" ? value : JSON.stringify(value ?? null));
-  ' "$root/packages/core/src/backends/gobra-kit/pins.ts" "$1"
+  ' "$root/packages/core/src/backends/gobra-kit/pin-data.ts" "$1"
 }
 
 # shellcheck disable=SC1003
@@ -97,7 +97,8 @@ stage_z3() {
 }
 
 build_gobra() {
-  local version commit repo antlr_url antlr_sha sbt_url sbt_sha work src sbt_home antlr_jar jar stage
+  local version commit repo antlr_url antlr_sha sbt_url sbt_sha work src sbt_home antlr_jar jar stage javac_ver
+  local -a sbt_opts
   version=$(pin m.gobraPin.version)
   commit=$(pin m.gobraPin.commit)
   repo=$(pin m.gobraPin.repository)
@@ -124,6 +125,8 @@ build_gobra() {
     export PATH="$JAVA_HOME/bin:$PATH"
   fi
   command -v javac >/dev/null || { echo "building gobra.jar requires JDK 21 (javac not found)" >&2; exit 1; }
+  javac_ver=$(javac -version 2>&1 || true)
+  grep -Eq '^javac 21\.' <<<"$javac_ver" || { echo "building gobra.jar requires JDK 21 (found: $javac_ver)" >&2; exit 1; }
 
   src="$work/gobra"
   git init -q "$src"
@@ -134,7 +137,16 @@ build_gobra() {
 
   # Pre-configure genparser.sh with our SHA-256-verified ANTLR jar so sbt compile downloads nothing from antlr.org.
   printf '%s\n' "$antlr_jar" > "$src/genparser.config"
-  (cd "$src" && "$sbt_home/bin/sbt" -batch assembly)
+  mkdir -p "$work/sbt-global" "$work/ivy2" "$work/coursier" "$work/sbt-boot"
+  sbt_opts=(
+    -Dsbt.global.base="$work/sbt-global"
+    -Dsbt.ivy.home="$work/ivy2"
+    -Dsbt.boot.directory="$work/sbt-boot"
+    -Dcoursier.cache="$work/coursier"
+  )
+  # Resolve sbt/Coursier dependencies into isolated scratch caches, then assemble gobra.jar offline.
+  (cd "$src" && COURSIER_CACHE="$work/coursier" "$sbt_home/bin/sbt" "${sbt_opts[@]}" -batch update)
+  (cd "$src" && COURSIER_CACHE="$work/coursier" offline "$sbt_home/bin/sbt" "${sbt_opts[@]}" -batch assembly)
 
   jar="$src/target/scala-2.13/gobra.jar"
   [ -f "$jar" ] || { echo "sbt assembly did not produce $jar" >&2; exit 1; }
