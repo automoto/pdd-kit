@@ -34,588 +34,1411 @@ import * as node_os from "node:os";
 import * as node_path from "node:path";
 
 const kitGate = await (async () => {
-// backends/lean-kit/audit-rules.ts
-const module_backends_lean_kit_audit_rules = (() => {
+// backends/path-folders.ts
+const module_backends_path_folders = (() => {
 /**
- * The rules pdd-kit reads the Lean audit program's records by, and judges each audited constant by, as functions of
- * plain values. The caller parses each line as JSON and passes in what it found: an object's own keys, the JSON shape of
- * each value (`null`, `boolean`, `integer`, `number`, `string`, `strings` for an array of strings only, `array` or
- * `object`), and the text of each string value.
+ * Which of PATH's folders a program may come from, read from PATH's text, kept apart from the environment and the file
+ * system so that it is proved, and how a child's PATH is written back from such folders. The runtime functions scan
+ * with loops; the readers below them are their specification, which runs only in this file's proofs and tests.
+ * JavaScript counts a text in UTF-16 code units and the proof counts it in code points; the folders come out the same
+ * either way, since every character the rules look at (`;`, `"`, `:`, `/`, `\`, a drive letter and JavaScript's trim
+ * spaces) is one code unit.
  */
-/** Whether `axiom` is one of Lean's three standard axioms. */
-function isStandardAxiom(axiom) {
-    //@ ensures \result <==> (axiom === "propext" || axiom === "Classical.choice" || axiom === "Quot.sound")
-    return axiom === "propext" || axiom === "Classical.choice" || axiom === "Quot.sound";
+/** Whether `c` is one of the characters JavaScript's trim takes off a text's ends: its white space and line ends. */
+function isTrimSpace(c) {
+    // Note: a call is the rule itself, this one expression, which a test compares with JavaScript's trim on every code unit.
+    //@ ensures \result === isTrimSpace(c)
+    return c === "\t" || c === "\n" || c === "\u000b" || c === "\u000c" || c === "\r" || c === " " || c === "\u00a0" || c === "\u1680" || (c.length === 1 && c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
 }
-/** Whether `axiom` is one a proof brings in when it trusts compiled evaluation, as `native_decide` and `Lean.ofReduceBool` do. */
-function isNativeAxiom(axiom) {
-    //@ ensures \result <==> (axiom === "Lean.ofReduceBool" || axiom === "Lean.ofReduceNat" || axiom === "Lean.trustCompiler" || axiom.indexOf("native_decide") >= 0)
-    return axiom === "Lean.ofReduceBool" || axiom === "Lean.ofReduceNat" || axiom === "Lean.trustCompiler" || axiom.indexOf("native_decide") >= 0;
+/** Where `text`'s first character from `start` on that isn't a trim space is, or `text`'s length when there is none. */
+//@ pure
+function firstKept(text, start) {
+    //@ type start nat
+    //@ decreases text.length - start
+    if (start < text.length && isTrimSpace(text.slice(start, start + 1)))
+        return firstKept(text, start + 1);
+    return start;
 }
-/** Whether the trust gate lets a proof rest on `axiom`, given the axioms lsc wrote for the externs it assumes. */
-function isAllowedAxiom(axiom, externAxioms) {
-    // The trust gate lets a proof rest on an axiom only when it is one of Lean's three standard axioms or one lsc wrote for an extern, and never on sorryAx or a native-code axiom
-    //@ ensures \result <==> (isStandardAxiom(axiom) || (externAxioms.includes(axiom) && axiom !== "sorryAx" && !isNativeAxiom(axiom)))
-    return isStandardAxiom(axiom) || (externAxioms.includes(axiom) && axiom !== "sorryAx" && !isNativeAxiom(axiom));
+/** Where `text`'s last character before `end` that isn't a trim space ends, going no lower than `start`. */
+//@ pure
+function lastKept(text, start, end) {
+    //@ type end nat
+    //@ decreases end
+    if (end > 0 && end > start && isTrimSpace(text.slice(end - 1, end)))
+        return lastKept(text, start, end - 1);
+    return end;
+}
+/** `text` with the trim spaces taken off both ends, one at a time, as JavaScript's trim does: the reader `trimmed` is held to. */
+//@ pure
+function trimSpec(text) {
+    return text.slice(firstKept(text, 0), lastKept(text, firstKept(text, 0), text.length));
+}
+/** `text` with the trim spaces taken off both ends, as JavaScript's trim does. */
+function trimmed(text) {
+    //@ type start nat
+    //@ type end nat
+    //@ ensures \result === trimSpec(text)
+    let start = 0;
+    while (start < text.length) {
+        //@ invariant start <= text.length
+        //@ invariant firstKept(text, start) === firstKept(text, 0)
+        //@ done_with firstKept(text, 0) === start
+        //@ decreases text.length - start
+        if (!isTrimSpace(text.slice(start, start + 1)))
+            break;
+        start = start + 1;
+    }
+    let end = text.length;
+    while (end > start) {
+        //@ invariant start === firstKept(text, 0) && start <= end && end <= text.length
+        //@ invariant lastKept(text, start, end) === lastKept(text, start, text.length)
+        //@ done_with lastKept(text, start, text.length) === end
+        //@ decreases end
+        if (!isTrimSpace(text.slice(end - 1, end)))
+            break;
+        end = end - 1;
+    }
+    return text.slice(start, end);
+}
+/** `folders` with `folder`, trimmed, after them, unless the trimmed folder is empty. */
+//@ pure
+function keptFolder(folders, folder) {
+    if (trimSpec(folder) === "")
+        return folders;
+    return [...folders, trimSpec(folder)];
 }
 /**
- * Whether the trust gate accepts an audited constant: its axioms, its kind, whether it is an axiom lsc wrote for an
- * extern, and whether it carries `@[extern]` or `@[implemented_by]`.
+ * How Windows reads `path`, PATH's text, from its character `i` on, when `quoted` says a double quote is open, `folder`
+ * is the folder read so far and `folders` the folders before it: `;` ends a folder except inside double quotes, the
+ * quotes are no part of a folder, and each folder is trimmed and kept only when that leaves something.
  */
-function passesGate(axioms, externAxioms, kind, externAxiom, extern, implementedBy) {
+//@ pure
+function readWindowsFrom(path, i, quoted, folder, folders) {
     //@ type i nat
-    // The trust gate accepts a constant only when every axiom it rests on is allowed, it is no axiom lsc didn't write, and it carries no @[extern] or @[implemented_by]
-    //@ ensures \result <==> (forall(k: nat, k < axioms.length ==> isAllowedAxiom(axioms[k], externAxioms)) && !(kind === "axiom" && !externAxiom) && !extern && !implementedBy)
-    let passes = !(kind === "axiom" && !externAxiom) && !extern && !implementedBy;
+    //@ decreases path.length - i
+    if (i >= path.length)
+        return keptFolder(folders, folder);
+    const c = path.slice(i, i + 1);
+    if (c === "\"")
+        return readWindowsFrom(path, i + 1, !quoted, folder, folders);
+    if (c === ";" && !quoted)
+        return readWindowsFrom(path, i + 1, quoted, "", keptFolder(folders, folder));
+    return readWindowsFrom(path, i + 1, quoted, folder + c, folders);
+}
+/** PATH's folders as Windows reads them: `;` ends one, except inside double quotes, which are no part of a folder. */
+function windowsPathFolders(path) {
+    //@ type i nat
+    //@ ensures \result === readWindowsFrom(path, 0, false, "", [])
+    const folders = [];
+    let folder = "";
+    let quoted = false;
     let i = 0;
-    while (i < axioms.length) {
-        //@ invariant i <= axioms.length
-        //@ invariant passes <==> (forall(k: nat, k < i ==> isAllowedAxiom(axioms[k], externAxioms)) && !(kind === "axiom" && !externAxiom) && !extern && !implementedBy)
-        //@ decreases axioms.length - i
-        if (!isAllowedAxiom(axioms[i], externAxioms))
-            passes = false;
+    while (i < path.length) {
+        //@ invariant i <= path.length
+        //@ invariant readWindowsFrom(path, i, quoted, folder, folders) === readWindowsFrom(path, 0, false, "", [])
+        //@ decreases path.length - i
+        const c = path.slice(i, i + 1);
+        if (c === "\"")
+            quoted = !quoted;
+        else if (c === ";" && !quoted) {
+            const kept = trimmed(folder);
+            if (kept !== "")
+                folders.push(kept);
+            folder = "";
+        }
+        else
+            folder = folder + c;
         i = i + 1;
     }
-    return passes;
+    const last = trimmed(folder);
+    if (last !== "")
+        folders.push(last);
+    return folders;
 }
-/**
- * Whether the axiom report leaves an audited constant unmarked: its axioms, its kind, whether its declaration is in the
- * source, and whether it carries `@[extern]` or `@[implemented_by]`.
- */
-function isUnmarked(axioms, kind, declared, extern, implementedBy) {
+/** How a POSIX shell splits `path`, PATH's text, from its character `i` on, with `folder` read so far and `folders` before it: `:` ends one. */
+//@ pure
+function readPosixFrom(path, i, folder, folders) {
     //@ type i nat
-    // The axiom report leaves a constant unmarked only when it rests on standard axioms alone, declares no axiom or opaque, and carries no @[extern] or @[implemented_by]
-    //@ ensures \result <==> (forall(k: nat, k < axioms.length ==> isStandardAxiom(axioms[k])) && !(declared && (kind === "axiom" || kind === "opaque")) && !extern && !implementedBy)
-    let unmarked = !(declared && (kind === "axiom" || kind === "opaque")) && !extern && !implementedBy;
+    //@ decreases path.length - i
+    if (i >= path.length)
+        return [...folders, folder];
+    const c = path.slice(i, i + 1);
+    if (c === ":")
+        return readPosixFrom(path, i + 1, "", [...folders, folder]);
+    return readPosixFrom(path, i + 1, folder + c, folders);
+}
+/** PATH's folders as a POSIX shell splits them at each `:`, empty ones included. */
+function posixPathFolders(path) {
+    //@ type i nat
+    //@ ensures \result === readPosixFrom(path, 0, "", [])
+    const folders = [];
+    let folder = "";
     let i = 0;
-    while (i < axioms.length) {
-        //@ invariant i <= axioms.length
-        //@ invariant unmarked <==> (forall(k: nat, k < i ==> isStandardAxiom(axioms[k])) && !(declared && (kind === "axiom" || kind === "opaque")) && !extern && !implementedBy)
-        //@ decreases axioms.length - i
-        if (!isStandardAxiom(axioms[i]))
-            unmarked = false;
+    while (i < path.length) {
+        //@ invariant i <= path.length
+        //@ invariant readPosixFrom(path, i, folder, folders) === readPosixFrom(path, 0, "", [])
+        //@ decreases path.length - i
+        const c = path.slice(i, i + 1);
+        if (c === ":") {
+            folders.push(folder);
+            folder = "";
+        }
+        else
+            folder = folder + c;
         i = i + 1;
     }
-    return unmarked;
+    folders.push(folder);
+    return folders;
 }
-/** Whether `kind` is one of the kinds of constant the audit prints. */
-function isAuditKind(kind) {
-    //@ ensures \result <==> (kind === "theorem" || kind === "def" || kind === "axiom" || kind === "opaque" || kind === "inductive" || kind === "constructor" || kind === "recursor" || kind === "quot")
-    return kind === "theorem" || kind === "def" || kind === "axiom" || kind === "opaque" || kind === "inductive" || kind === "constructor" || kind === "recursor" || kind === "quot";
+/** Whether `c` is a separator in a Windows path: `\` or `/`. */
+function isSeparator(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c === "\\" || c === "/")
+    return c === "\\" || c === "/";
 }
-/** Whether a value of JSON shape `shape`, and text `text` when it is a string, is one the audit prints for `field`. */
-function fieldFits(field, shape, text) {
-    //@ ensures \result <==> (((field === "name" || field === "user_name" || field === "module") && shape === "string" && text.length > 0) || (field === "kind" && shape === "string" && isAuditKind(text)) || ((field === "declared" || field === "extern") && shape === "boolean") || ((field === "levels" || field === "type_uses" || field === "value_uses" || field === "axioms") && shape === "strings") || (field === "type" && shape === "string") || ((field === "value" || field === "implemented_by") && (shape === "null" || shape === "string")))
-    return ((field === "name" || field === "user_name" || field === "module") && shape === "string" && text.length > 0)
-        || (field === "kind" && shape === "string" && isAuditKind(text))
-        || ((field === "declared" || field === "extern") && shape === "boolean")
-        || ((field === "levels" || field === "type_uses" || field === "value_uses" || field === "axioms") && shape === "strings")
-        || (field === "type" && shape === "string")
-        || ((field === "value" || field === "implemented_by") && (shape === "null" || shape === "string"));
+/** Whether `c` is one ASCII letter, a drive's name. */
+function isDriveLetter(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c.length === 1 && ((c >= "A" && c <= "Z") || (c >= "a" && c <= "z")))
+    return c.length === 1 && ((c >= "A" && c <= "Z") || (c >= "a" && c <= "z"));
 }
-/** Whether an object with own keys `keys`, value shapes `shapes` and texts `texts` is exactly one audit record. */
-function isAuditRecord(keys, shapes, texts) {
-    //@ type i nat
-    //@ requires keys.length === shapes.length && keys.length === texts.length
-    // The audit reader takes a line as a constant only when it has exactly the audit's thirteen fields, each with the shape the audit prints it in
-    //@ ensures \result <==> (keys.length === 13 && keys.includes("name") && keys.includes("user_name") && keys.includes("module") && keys.includes("kind") && keys.includes("declared") && keys.includes("levels") && keys.includes("type") && keys.includes("value") && keys.includes("type_uses") && keys.includes("value_uses") && keys.includes("extern") && keys.includes("implemented_by") && keys.includes("axioms") && forall(k: nat, k < keys.length ==> fieldFits(keys[k], shapes[k], texts[k])))
-    let fits = keys.length === 13 && keys.includes("name") && keys.includes("user_name") && keys.includes("module") && keys.includes("kind")
-        && keys.includes("declared") && keys.includes("levels") && keys.includes("type") && keys.includes("value") && keys.includes("type_uses")
-        && keys.includes("value_uses") && keys.includes("extern") && keys.includes("implemented_by") && keys.includes("axioms");
-    let i = 0;
-    while (i < keys.length) {
-        //@ invariant i <= keys.length
-        //@ invariant fits <==> (keys.length === 13 && keys.includes("name") && keys.includes("user_name") && keys.includes("module") && keys.includes("kind") && keys.includes("declared") && keys.includes("levels") && keys.includes("type") && keys.includes("value") && keys.includes("type_uses") && keys.includes("value_uses") && keys.includes("extern") && keys.includes("implemented_by") && keys.includes("axioms") && forall(k: nat, k < i ==> fieldFits(keys[k], shapes[k], texts[k])))
-        //@ decreases keys.length - i
-        if (!fieldFits(keys[i], shapes[i], texts[i]))
-            fits = false;
-        i = i + 1;
-    }
-    return fits;
+/** Whether a Windows path names its drive (`C:\`) or its server and share (`\\server\share`), so no folder resolves it again. */
+function qualified(path) {
+    //@ ensures \result <==> ((isDriveLetter(path.slice(0, 1)) && path.slice(1, 2) === ":" && isSeparator(path.slice(2, 3))) || (isSeparator(path.slice(0, 1)) && isSeparator(path.slice(1, 2)) && exists(j: nat, 3 <= j && isSeparator(path.slice(j, j + 1)) && forall(k: nat, 2 <= k && k < j ==> !isSeparator(path.slice(k, k + 1))) && path.slice(j + 1, j + 2) !== "" && !isSeparator(path.slice(j + 1, j + 2)))))
+    if (isDriveLetter(path.slice(0, 1)) && path.slice(1, 2) === ":" && isSeparator(path.slice(2, 3)))
+        return true;
+    if (!isSeparator(path.slice(0, 1)) || !isSeparator(path.slice(1, 2)))
+        return false;
+    const rest = path.slice(2, path.length);
+    const backslash = rest.indexOf("\\");
+    const slash = rest.indexOf("/");
+    const first = backslash < 0 ? slash : slash < 0 ? backslash : backslash < slash ? backslash : slash;
+    if (first < 1)
+        return false;
+    const share = rest.slice(first + 1, first + 2);
+    return share !== "" && !isSeparator(share);
 }
-/** Whether a `states` object with own keys `keys`, value shapes `shapes` and texts `texts` names exactly a theorem and the def it states. */
-function isStatesPair(keys, shapes, texts) {
-    //@ requires keys.length === shapes.length && keys.length === texts.length
-    //@ ensures \result <==> (keys.length === 2 && keys.includes("theorem") && keys.includes("def") && shapes[0] === "string" && shapes[1] === "string" && texts[0].length > 0 && texts[1].length > 0)
-    return keys.length === 2 && keys.includes("theorem") && keys.includes("def") && shapes[0] === "string" && shapes[1] === "string"
-        && texts[0].length > 0 && texts[1].length > 0;
+/** Whether a POSIX folder is absolute: it starts with `/`. */
+function rooted(folder) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given folder.
+    //@ ensures \result <==> folder.slice(0, 1) === "/"
+    return folder.slice(0, 1) === "/";
 }
-/**
- * The name of the theorem in a `states` pair the caller has already checked with isStatesPair: the text of its
- * `theorem` key, its first key or its second. It validates nothing; anything but two keys and two texts gives "".
- */
-function statedTheorem(keys, texts) {
-    //@ ensures \result === (keys.length === 2 && texts.length === 2 ? (keys[0] === "theorem" ? texts[0] : texts[1]) : "")
-    if (keys.length !== 2 || texts.length !== 2)
+/** The folders of `folders` that name their drive or share, in their order. */
+//@ pure
+function keptQualified(folders) {
+    return folders.filter(qualified);
+}
+/** The folders of `folders` that start with `/`, in their order. */
+//@ pure
+function keptRooted(folders) {
+    return folders.filter(rooted);
+}
+/** The folders of a Windows PATH a program may come from: those that name their drive or share, in PATH's order. */
+function windowsAbsoluteFolders(path) {
+    // The PATH rule takes a folder from PATH only when it is absolute by the platform's rule, keeps PATH's order, and keeps a quoted semicolon inside its folder
+    //@ ensures \result === keptQualified(readWindowsFrom(path, 0, false, "", []))
+    // Note: each folder it gives names its drive or share, the condition the folders have to meet.
+    //@ ensures forall(k: nat, k < \result.length ==> qualified(\result[k]))
+    return windowsPathFolders(path).filter(qualified);
+}
+/** The folders of a POSIX PATH a program may come from: those that start with `/`, in PATH's order. */
+function posixAbsoluteFolders(path) {
+    // Note: the POSIX side of the PATH rule.
+    //@ ensures \result === keptRooted(readPosixFrom(path, 0, "", []))
+    //@ ensures forall(k: nat, k < \result.length ==> rooted(\result[k]))
+    return posixPathFolders(path).filter(rooted);
+}
+/** Whether `folder` reads back as itself from a Windows PATH: it has something, no double quote, and no trim space at either end. */
+function plainFolder(folder) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given folder.
+    //@ ensures \result <==> (folder.length > 0 && folder.indexOf("\"") < 0 && !isTrimSpace(folder.slice(0, 1)) && !isTrimSpace(folder.slice(folder.length - 1, folder.length)))
+    return folder.length > 0 && folder.indexOf("\"") < 0 && !isTrimSpace(folder.slice(0, 1)) && !isTrimSpace(folder.slice(folder.length - 1, folder.length));
+}
+/** `folder` as a Windows PATH writes it: in double quotes when it holds `;`, as it is otherwise. */
+function quotedFolder(folder) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given folder.
+    //@ ensures \result === (folder.indexOf(";") >= 0 ? "\"" + folder + "\"" : folder)
+    return folder.indexOf(";") >= 0 ? "\"" + folder + "\"" : folder;
+}
+/** The text the Windows writer gives for `folders`: each folder as quotedFolder writes it, joined by `;`. */
+//@ pure
+function windowsText(folders) {
+    //@ decreases folders.length
+    if (folders.length === 0)
         return "";
-    return keys[0] === "theorem" ? texts[0] : texts[1];
+    if (folders.length === 1)
+        return quotedFolder(folders[0]);
+    return quotedFolder(folders[0]) + ";" + windowsText(folders.slice(1));
 }
 /**
- * What one line of the audit's output is, from its object's own keys, value shapes and texts, and for a `states` line
- * those of its `states` object: `module`, `count` (the closing count, unless one was read before), `states` (unless
- * `stated`: the reader already holds a pair for the theorem it names), `constant`, or `problem`.
+ * The text of a Windows PATH that holds exactly `folders`, in their order: each folder that holds `;` in double quotes,
+ * and the folders joined by `;`. childEnv and programEnvironment in program-launch.ts write a child's PATH with it.
  */
-function auditLineKind(keys, shapes, texts, pairKeys, pairShapes, pairTexts, counted, stated) {
-    //@ requires keys.length === shapes.length && keys.length === texts.length && pairKeys.length === pairShapes.length && pairKeys.length === pairTexts.length
-    //@ ensures \result === "module" <==> (keys.length === 1 && keys[0] === "module" && shapes[0] === "string")
-    //@ ensures \result === "count" <==> (keys.length === 1 && keys[0] === "constants" && shapes[0] === "integer" && !counted)
-    //@ ensures \result === "states" <==> (keys.length === 1 && keys[0] === "states" && isStatesPair(pairKeys, pairShapes, pairTexts) && !stated)
-    //@ ensures \result === "constant" <==> (keys.length === 13 && keys.includes("name") && keys.includes("user_name") && keys.includes("module") && keys.includes("kind") && keys.includes("declared") && keys.includes("levels") && keys.includes("type") && keys.includes("value") && keys.includes("type_uses") && keys.includes("value_uses") && keys.includes("extern") && keys.includes("implemented_by") && keys.includes("axioms") && forall(k: nat, k < keys.length ==> fieldFits(keys[k], shapes[k], texts[k])))
-    // The audit reader takes a line as a module, the first count, a theorem's first states pair or a constant only in exactly that record's shape, and as a problem otherwise
-    //@ ensures \result === "module" || \result === "count" || \result === "states" || \result === "constant" || \result === "problem"
-    if (keys.length === 1 && keys[0] === "module" && shapes[0] === "string")
-        return "module";
-    if (keys.length === 1 && keys[0] === "constants" && shapes[0] === "integer" && !counted)
-        return "count";
-    if (keys.length === 1 && keys[0] === "states" && isStatesPair(pairKeys, pairShapes, pairTexts) && !stated)
-        return "states";
-    if (isAuditRecord(keys, shapes, texts))
-        return "constant";
-    return "problem";
+function windowsPathText(folders) {
+    // The PATH writer encodes folders as a Windows PATH that reads back as exactly those folders, in their order, when each folder is plain
+    //@ ensures forall(k: nat, k < folders.length ==> plainFolder(folders[k])) ==> readWindowsFrom(\result, 0, false, "", []) === folders
+    // Note: the encoding itself, so a caller can tell the text it gets.
+    //@ ensures \result === windowsText(folders)
+    return folders.map(folder => (folder.indexOf(";") >= 0 ? "\"" + folder + "\"" : folder)).join(";");
 }
-return { isStandardAxiom, isNativeAxiom, isAllowedAxiom, passesGate, isUnmarked, isAuditKind, fieldFits, isAuditRecord, isStatesPair, statedTheorem, auditLineKind };
+/** The text the POSIX writer gives for `folders`: the folders joined by `:`. */
+//@ pure
+function posixText(folders) {
+    //@ decreases folders.length
+    if (folders.length === 0)
+        return "";
+    if (folders.length === 1)
+        return folders[0];
+    return folders[0] + ":" + posixText(folders.slice(1));
+}
+/**
+ * The text of a POSIX PATH that holds exactly `folders`, in their order, joined by `:`. programEnvironment in
+ * program-launch.ts writes a child's PATH with it. An empty list encodes to `""`: a caller with no admissible folder
+ * left refuses to look a program up on PATH at all, since an empty PATH, or none, still lets a bare name be found.
+ */
+function posixPathText(folders) {
+    // Note: the POSIX side of the PATH writer: every folder, and nothing else, read back in order.
+    //@ ensures folders.length > 0 && forall(k: nat, k < folders.length ==> rooted(folders[k]) && folders[k].indexOf(":") < 0) ==> readPosixFrom(\result, 0, "", []) === folders
+    // Note: the encoding itself, so a caller can tell the text it gets.
+    //@ ensures \result === posixText(folders)
+    return folders.join(":");
+}
+/**
+ * The PATH a program pdd-kit starts gets from `path`, PATH's text, on Windows when `windows` and elsewhere otherwise:
+ * its absolute folders (`windowsAbsoluteFolders`, `posixAbsoluteFolders`), in their order, as the PATH writer writes
+ * them, so the program reads back exactly those folders; "" when there are none, and then programEnvironment in
+ * program-launch.ts leaves PATH out, and childEnv gives Windows' own folder instead.
+ */
+function absolutePathText(path, windows) {
+    // A started program's PATH reads back as exactly PATH's absolute folders, in their order, whenever there is one
+    //@ ensures windows ==> readWindowsFrom(\result, 0, false, "", []) === keptQualified(readWindowsFrom(path, 0, false, "", []))
+    //@ ensures !windows && keptRooted(readPosixFrom(path, 0, "", [])).length > 0 ==> readPosixFrom(\result, 0, "", []) === keptRooted(readPosixFrom(path, 0, "", []))
+    // A started program's PATH is empty, and so left out, exactly when PATH has no absolute folder
+    //@ ensures \result === "" <==> (windows ? keptQualified(readWindowsFrom(path, 0, false, "", [])).length === 0 : keptRooted(readPosixFrom(path, 0, "", [])).length === 0)
+    // Note: the text itself, so a caller can tell the text it gets.
+    //@ ensures \result === (windows ? windowsText(keptQualified(readWindowsFrom(path, 0, false, "", []))) : posixText(keptRooted(readPosixFrom(path, 0, "", []))))
+    return windows ? windowsPathText(windowsAbsoluteFolders(path)) : posixPathText(posixAbsoluteFolders(path));
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by path-folders.test.ts.
+// They sit here, beside the readers their contracts name: lsc 0.6.6 writes an imported function's contract into a test
+// module with those readers unqualified and without their module, so a spot in path-folders.test.ts can't build.
+// pdd_spot: Windows PATH's folders come out in PATH's order.
+//@ ensures \result === ["C:\\a", "D:\\b"]
+function spotWindowsOrder() {
+    return windowsAbsoluteFolders("C:\\a;D:\\b");
+}
+// pdd_spot: a semicolon inside double quotes stays inside its folder, and the quotes are no part of it.
+//@ ensures \result === ["D:\\x;y", "C:\\z"]
+function spotQuotedSemicolon() {
+    return windowsAbsoluteFolders("\"D:\\x;y\";C:\\z");
+}
+// pdd_spot: an empty or relative entry is never taken: ., tools, \tools, C:tools and empty ones.
+//@ ensures \result.length === 0
+function spotRelativeDropped() {
+    return windowsAbsoluteFolders(".;tools;\\tools;C:tools;;");
+}
+// pdd_spot: a server and share folder is taken.
+//@ ensures \result === ["\\\\server\\share\\bin"]
+function spotShareKept() {
+    return windowsAbsoluteFolders("\\\\server\\share\\bin");
+}
+// pdd_spot: a folder is read without the spaces around it.
+//@ ensures \result === ["C:\\a"]
+function spotFolderTrimmed() {
+    return windowsPathFolders(" C:\\a ;");
+}
+// pdd_spot: the trim takes tabs, spaces and line ends off both ends and nothing else.
+//@ ensures \result === "a b"
+function spotTrimmed() {
+    return trimmed("\t a b \n");
+}
+// pdd_spot: a drive with a forward slash is qualified.
+//@ ensures \result === true
+function spotDriveSlash() {
+    return qualified("C:/x");
+}
+// pdd_spot: a drive with no separator after it names a folder relative to that drive's current one.
+//@ ensures \result === false
+function spotDriveRelative() {
+    return qualified("C:x");
+}
+// pdd_spot: a server with no share isn't qualified.
+//@ ensures \result === false
+function spotServerOnly() {
+    return qualified("\\\\server");
+}
+// pdd_spot: a server whose share is empty isn't qualified.
+//@ ensures \result === false
+function spotShareEmpty() {
+    return qualified("//server//x");
+}
+// pdd_spot: POSIX PATH keeps only folders that start with /, in order, and doesn't trim them.
+//@ ensures \result === ["/usr/bin", "/opt/a b "]
+function spotPosixFolders() {
+    return posixAbsoluteFolders("/usr/bin::.:rel:/opt/a b ");
+}
+// pdd_spot: a POSIX PATH that ends in : has an empty folder last.
+//@ ensures \result === ["a", ""]
+function spotPosixTrailingColon() {
+    return posixPathFolders("a:");
+}
+// pdd_spot: the Windows writer quotes a folder with a semicolon and leaves the others as they are.
+//@ ensures \result === "C:\\a;\"D:\\x;y\""
+function spotWindowsText() {
+    return windowsPathText(["C:\\a", "D:\\x;y"]);
+}
+// pdd_spot: what the Windows writer writes reads back as the same folders.
+//@ ensures \result === ["C:\\a", "D:\\x;y"]
+function spotWindowsRoundTrip() {
+    return windowsAbsoluteFolders(windowsPathText(["C:\\a", "D:\\x;y"]));
+}
+// pdd_spot: the POSIX writer joins the folders with :.
+//@ ensures \result === "/a:/b"
+function spotPosixText() {
+    return posixPathText(["/a", "/b"]);
+}
+// pdd_spot: what the POSIX writer writes reads back, unfiltered, as the same folders and nothing else.
+//@ ensures \result === ["/a", "/b c"]
+function spotPosixRoundTrip() {
+    return posixPathFolders(posixPathText(["/a", "/b c"]));
+}
+// pdd_spot: one folder, so a PATH with no : at all, reads back as that folder.
+//@ ensures \result === ["/a"]
+function spotPosixOneFolder() {
+    return posixPathFolders(posixPathText(["/a"]));
+}
+// pdd_spot: no folders encode to an empty text; a caller with no admissible folder refuses PATH lookup instead.
+//@ ensures \result === ""
+function spotPosixEmpty() {
+    return posixPathText([]);
+}
+// pdd_spot: a started program's PATH on Windows keeps the absolute folders, the quoted one quoted again, and nothing else.
+//@ ensures \result === "C:\\a;\"D:\\x;y\""
+function spotChildPathWindows() {
+    return absolutePathText("C:\\a;tools;\"D:\\x;y\";;", true);
+}
+// pdd_spot: a started program's PATH elsewhere keeps the folders that start with /, and nothing else.
+//@ ensures \result === "/usr/bin:/opt/a"
+function spotChildPathPosix() {
+    return absolutePathText("/usr/bin::.:rel:/opt/a", false);
+}
+// pdd_spot: a PATH with no absolute folder gives a started program none, on Windows or elsewhere.
+//@ ensures \result === ""
+function spotChildPathNone() {
+    return absolutePathText(".;tools;C:tools", true) + absolutePathText("bin::.", false);
+}
+return { isTrimSpace, firstKept, lastKept, trimSpec, trimmed, keptFolder, readWindowsFrom, windowsPathFolders, readPosixFrom, posixPathFolders, isSeparator, isDriveLetter, qualified, rooted, keptQualified, keptRooted, windowsAbsoluteFolders, posixAbsoluteFolders, plainFolder, quotedFolder, windowsText, windowsPathText, posixText, posixPathText, absolutePathText, spotWindowsOrder, spotQuotedSemicolon, spotRelativeDropped, spotShareKept, spotFolderTrimmed, spotTrimmed, spotDriveSlash, spotDriveRelative, spotServerOnly, spotShareEmpty, spotPosixFolders, spotPosixTrailingColon, spotWindowsText, spotWindowsRoundTrip, spotPosixText, spotPosixRoundTrip, spotPosixOneFolder, spotPosixEmpty, spotChildPathWindows, spotChildPathPosix, spotChildPathNone };
 })();
 
-// backends/lean-kit/audit-records.ts
-const module_backends_lean_kit_audit_records = (() => {
+// launch-args-rules.ts
+const module_launch_args_rules = (() => {
 /**
- * The records pdd-kit's Lean audit program (PddKitAudit.lean) prints, read without any package beyond Node's own, so the
- * committed trust gate reads them as `pdd-kit tool lemmascript report --axioms` does.
+ * How the door starts Git for Windows' sh with an `sh -c` script (`launchArgs` in program-launch.ts). The script goes
+ * to sh in its environment, and sh's own command line holds `-c`, `scriptFromVariable`, a script of pdd-kit's own, and
+ * then every argument that came after the script, each as it was given, in order. sh reads those arguments only as its
+ * positional parameters: none of them, a path read from the environment among them, is ever text sh runs as code.
  */
-const { auditLineKind, isAuditRecord, statedTheorem } = module_backends_lean_kit_audit_rules;
-/** The JSON shape of a parsed value, as the audit rules name it. */
-function shapeOf(value) {
-    if (value === null)
-        return "null";
-    if (typeof value === "boolean")
-        return "boolean";
-    if (typeof value === "number")
-        return Number.isInteger(value) ? "integer" : "number";
-    if (typeof value === "string")
-        return "string";
-    if (Array.isArray(value))
-        return value.every(entry => typeof entry === "string") ? "strings" : "array";
-    return "object";
-}
-/** A parsed value's own keys, the shape of each value and the text of each string value, as the audit rules read an object; nothing for any other value. */
-function fieldsOf(value) {
-    if (!value || typeof value !== "object" || Array.isArray(value))
-        return { keys: [], shapes: [], texts: [] };
-    const record = value;
-    const keys = Object.keys(record);
-    return { keys, shapes: keys.map(key => shapeOf(record[key])), texts: keys.map(key => typeof record[key] === "string" ? record[key] : "") };
-}
-/** Whether `value` is exactly one audit record: every field of {@link AuditedConstant}, each of its type, and no other. */
-function isAuditedConstant(value) {
-    const { keys, shapes, texts } = fieldsOf(value);
-    return isAuditRecord(keys, shapes, texts);
+/**
+ * What sh runs in place of a script `launchArgs` passes in `PDD_KIT_SH_SCRIPT`: the script as a new sh's own `-c`
+ * script, with this sh's `$0` and arguments, once the variable is unset, so it is never in the new sh's environment.
+ * One MSYS2 program passes another its arguments whole, with no Windows command line between them.
+ */
+const scriptFromVariable = 'set -- "$PDD_KIT_SH_SCRIPT" "$0" "$@"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c "$@"';
+/**
+ * Whether a start hands its script to sh in the environment: on Windows (`windows`), to the sh pdd-kit selects
+ * (`toSh`), with `-c` and a script as its first two arguments.
+ */
+function scriptViaVariable(windows, toSh, args) {
+    //@ ensures \result <==> (windows && toSh && args.length >= 2 && args[0] === "-c")
+    return windows && toSh && args.length >= 2 && args[0] === "-c";
 }
 /**
- * Reads the audit program's output. A line that isn't one of its records, a missing or wrong closing count, a name
- * printed twice, an asked-for module that isn't the project's (its .olean isn't under `.lake/build`), or a `states`
- * line for a theorem the audit didn't print is a problem. `states` maps each theorem `<f>.spec` to the def
- * `<f>.spec_triple` that Lean's kernel finds it states.
+ * The arguments sh starts with once its script is in the environment: `-c` and `scriptFromVariable` in place of `-c`
+ * and the script, and every argument after the script as it was, at the same place, so sh reads each as the same
+ * positional parameter the script would have read.
  */
-function parseLeanAudit(stdout, requested) {
-    const modules = [];
-    const constants = [];
-    const problems = [];
-    const states = new Map();
-    let count;
-    stdout.split("\n").forEach((line, index) => {
-        if (!line.trim())
-            return;
-        let value;
+function argsAfterScript(args) {
+    //@ type i nat
+    //@ requires args.length >= 2
+    //@ ensures \result.length === args.length
+    //@ ensures \result[0] === "-c" && \result[1] === scriptFromVariable
+    //@ ensures forall(k: nat, 2 <= k && k < args.length ==> \result[k] === args[k])
+    const out = ["-c", scriptFromVariable];
+    let i = 2;
+    while (i < args.length) {
+        //@ invariant 2 <= i && i <= args.length
+        //@ invariant out.length === i
+        //@ invariant out[0] === "-c" && out[1] === scriptFromVariable
+        //@ invariant forall(k: nat, 2 <= k && k < i ==> out[k] === args[k])
+        //@ decreases args.length - i
+        out.push(args[i]);
+        i = i + 1;
+    }
+    return out;
+}
+// pdd_spot: on Windows, to the sh pdd-kit selects, a script goes in the environment.
+//@ ensures \result === true
+function spotScriptViaVariable() {
+    return scriptViaVariable(true, true, ["-c", "echo \"$1\"", "C:\\x"]);
+}
+// pdd_spot: a start that isn't on Windows keeps its script on the command line.
+//@ ensures \result === false
+function spotKeptOffWindows() {
+    return scriptViaVariable(false, true, ["-c", "echo \"$1\"", "/x"]);
+}
+// pdd_spot: a start of another program keeps its arguments.
+//@ ensures \result === false
+function spotKeptForAnotherProgram() {
+    return scriptViaVariable(true, false, ["-c", "echo", "x"]);
+}
+// pdd_spot: an sh run with no -c script keeps its arguments.
+//@ ensures \result === false
+function spotKeptWithoutScript() {
+    return scriptViaVariable(true, true, ["-l", "x"]);
+}
+// pdd_spot: a path the script takes, shell syntax in its name, stays the first positional parameter, as given.
+//@ ensures \result === "C:\\Users\\x\\$(touch y);z"
+function spotPathStaysParameter() {
+    const args = argsAfterScript(["-c", "cd \"$1\"", "C:\\Users\\x\\$(touch y);z"]);
+    return args.length > 2 ? args[2] : "";
+}
+// pdd_spot: sh's own command line holds pdd-kit's script, never the one it is handed.
+//@ ensures \result === "set -- \"$PDD_KIT_SH_SCRIPT\" \"$0\" \"$@\"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c \"$@\""
+function spotOwnScriptOnly() {
+    const args = argsAfterScript(["-c", "rm -rf \"$1\"", "x"]);
+    return args.length > 1 ? args[1] : "";
+}
+return { scriptFromVariable, scriptViaVariable, argsAfterScript, spotScriptViaVariable, spotKeptOffWindows, spotKeptForAnotherProgram, spotKeptWithoutScript, spotPathStaysParameter, spotOwnScriptOnly };
+})();
+
+// program-environment-rules.ts
+const module_program_environment_rules = (() => {
+/**
+ * The decisions program-launch.ts makes about the environment every program pdd-kit starts gets, kept apart from the
+ * environment object and the spawn calls so that they are proved: which variable is a shell's startup state, which of
+ * PATH's spellings a program gets, and which variables a started program keeps as they are.
+ * program-launch.ts and path-program.ts read the environment's names, spell each as the platform compares it (upper
+ * case on Windows, as JavaScript's toUpperCase writes it, and as it is elsewhere), and build the child's environment
+ * from these answers, each variable they keep with its value untouched. What a started program's PATH becomes is
+ * path-folders.ts's proved absolutePathText.
+ *
+ * Value domain: any strings. The rules compare strings whole, test single characters against fixed text, and order
+ * only names spelled PATH, which are ASCII, so Lean's characters and Node's UTF-16 code units give the same answers;
+ * test/program-environment-rules-domain.test.ts holds them to the code they replace.
+ */
+/** Whether `c` ends a line where a regular expression's `.` stops: a line feed, a carriage return, U+2028 or U+2029. */
+function isLineEnd(c) {
+    // Note: a call is the rule itself, this one expression, which a test compares with what a regular expression's . stops at on every code unit.
+    //@ ensures \result === isLineEnd(c)
+    return c === "\n" || c === "\r" || c === "\u2028" || c === "\u2029";
+}
+/** Whether no character of `name` from `i` up to `end` ends a line: what `.+` matches there. */
+//@ pure
+function noLineEndFrom(name, i, end) {
+    //@ type i nat
+    //@ type end nat
+    //@ decreases end - i
+    if (i >= end)
+        return true;
+    if (isLineEnd(name.slice(i, i + 1)))
+        return false;
+    return noLineEndFrom(name, i + 1, end);
+}
+/** A shell's startup state as `/^BASH_FUNC_.+(%%|\(\))$/` and the three names read it: the rule shellState is held to. */
+//@ pure
+function startupState(name) {
+    return name === "BASH_ENV" || name === "SHELLOPTS" || name === "BASHOPTS" || (name.length >= 13 && name.slice(0, 10) === "BASH_FUNC_" && (name.slice(name.length - 2, name.length) === "%%" || name.slice(name.length - 2, name.length) === "()") && noLineEndFrom(name, 10, name.length - 2));
+}
+/**
+ * Whether the variable `name` is state bash reads when it starts, whatever it was started to run: BASH_ENV, a file it
+ * runs first; SHELLOPTS and BASHOPTS, options it turns on; and an exported function (`BASH_FUNC_git%%`, or
+ * `BASH_FUNC_git()` from older bash), which runs in place of the program of that name. bash started as sh reads the
+ * functions too. It reads `name` a character at a time where program-launch.ts matched `/^BASH_FUNC_.+(%%|\(\))$/`.
+ */
+function shellState(name) {
+    //@ type i nat
+    // A shell's startup state is exactly BASH_ENV, SHELLOPTS, BASHOPTS and each exported function: BASH_FUNC_, then a name with no line end, then %% or ()
+    //@ ensures \result === startupState(name)
+    if (name === "BASH_ENV" || name === "SHELLOPTS" || name === "BASHOPTS")
+        return true;
+    if (name.length < 13 || name.slice(0, 10) !== "BASH_FUNC_")
+        return false;
+    const last = name.length - 2;
+    const end = name.slice(last, name.length);
+    if (end !== "%%" && end !== "()")
+        return false;
+    let i = 10;
+    while (i < last) {
+        //@ invariant i <= last
+        //@ invariant noLineEndFrom(name, i, last) === noLineEndFrom(name, 10, last)
+        //@ done_with i === last || isLineEnd(name.slice(i, i + 1))
+        //@ decreases last - i
+        if (isLineEnd(name.slice(i, i + 1)))
+            break;
+        i = i + 1;
+    }
+    return i === last;
+}
+/**
+ * Which of an environment's variables is PATH, from `names` and `spelled`, each name as the platform compares it: of
+ * those spelled PATH, the first in sort order of their names, the one Node hands a child and a program is looked up
+ * in; -1 when none is.
+ */
+function pathIndex(names, spelled) {
+    //@ type i nat
+    //@ requires names.length === spelled.length
+    // Of PATH's spellings a program gets exactly one, the first in sort order, and when the environment spells none it gets no PATH from it
+    //@ ensures \result === -1 <==> forall(k: nat, k < spelled.length ==> spelled[k] !== "PATH")
+    //@ ensures \result >= 0 ==> (\result < spelled.length && spelled[\result] === "PATH" && forall(k: nat, k < names.length && spelled[k] === "PATH" ==> names[\result] <= names[k]))
+    // Note: of names spelled PATH that sort alike, the first place; an environment's names never repeat, so this decides nothing there.
+    //@ ensures \result >= 0 && \result < names.length ==> forall(k: nat, k < \result && k < names.length && spelled[k] === "PATH" ==> names[\result] < names[k])
+    //@ ensures \result >= -1
+    let at = -1;
+    let first = "";
+    let i = 0;
+    while (i < names.length) {
+        //@ invariant i <= names.length
+        //@ invariant at >= -1 && at < i
+        //@ invariant at === -1 <==> forall(k: nat, k < i ==> spelled[k] !== "PATH")
+        //@ invariant at >= 0 ==> (spelled[at] === "PATH" && first === names[at] && forall(k: nat, k < i && spelled[k] === "PATH" ==> first <= names[k]))
+        //@ invariant at >= 0 ==> forall(k: nat, k < at && spelled[k] === "PATH" ==> first < names[k])
+        //@ decreases names.length - i
+        const name = names[i];
+        if (spelled[i] === "PATH" && (at === -1 || name < first)) {
+            at = i;
+            first = name;
+        }
+        i = i + 1;
+    }
+    return at;
+}
+/** Whether a program pdd-kit starts keeps the variable spelled `spelled` as it is. */
+function programKeeps(spelled) {
+    // A program pdd-kit starts keeps every variable as it is but PATH, which it gets rewritten, and a shell's startup state, which it never gets
+    //@ ensures \result <==> (spelled !== "PATH" && !startupState(spelled))
+    return spelled !== "PATH" && !shellState(spelled);
+}
+/** Whether a program pdd-kit starts on Windows keeps the variable spelled `spelled`, in upper case, as it is. */
+function childKeeps(spelled) {
+    // On Windows a child keeps every variable as it is but PATH and NoDefaultCurrentDirectoryInExePath, which it gets once each, in any case
+    //@ ensures \result <==> (spelled !== "PATH" && spelled !== "NODEFAULTCURRENTDIRECTORYINEXEPATH")
+    return spelled !== "PATH" && spelled !== "NODEFAULTCURRENTDIRECTORYINEXEPATH";
+}
+// The spot functions of the rules whose contracts name startupState, each proved from the contracts above alone and
+// run by program-environment-rules.test.ts. They sit here: lsc writes an imported function's contract into another
+// module with its helpers unqualified and without their module, so such a spot in program-environment-rules.test.ts
+// can't build. The refuted spots there call these.
+// pdd_spot: an exported function, as bash 4.4 and later write it, is a shell's startup state.
+//@ ensures \result === true
+function spotShellStateFunction() {
+    return shellState("BASH_FUNC_git%%");
+}
+// pdd_spot: an exported function, as older bash writes it, is a shell's startup state too.
+//@ ensures \result === true
+function spotShellStateOlderFunction() {
+    return shellState("BASH_FUNC_git()");
+}
+// pdd_spot: BASH_ENV, a file bash runs first, is a shell's startup state.
+//@ ensures \result === true
+function spotShellStateEnv() {
+    return shellState("BASH_ENV");
+}
+// pdd_spot: SHELLOPTS, options bash turns on, is a shell's startup state.
+//@ ensures \result === true
+function spotShellStateShellOptions() {
+    return shellState("SHELLOPTS");
+}
+// pdd_spot: BASHOPTS, options bash turns on, is a shell's startup state.
+//@ ensures \result === true
+function spotShellStateBashOptions() {
+    return shellState("BASHOPTS");
+}
+// pdd_spot: an exported function needs a name.
+//@ ensures \result === false
+function spotShellStateNoName() {
+    return shellState("BASH_FUNC_%%");
+}
+// pdd_spot: a name with a line feed in it is no exported function.
+//@ ensures \result === false
+function spotShellStateLineFeed() {
+    return shellState("BASH_FUNC_a\nb%%");
+}
+// pdd_spot: a name with a carriage return in it is no exported function either.
+//@ ensures \result === false
+function spotShellStateReturn() {
+    return shellState("BASH_FUNC_a\rb()");
+}
+// pdd_spot: a name without the ending is no exported function.
+//@ ensures \result === false
+function spotShellStateNoEnding() {
+    return shellState("BASH_FUNC_git");
+}
+// pdd_spot: a name that only starts like BASH_ENV is no shell state.
+//@ ensures \result === false
+function spotShellStateLonger() {
+    return shellState("BASH_ENVX");
+}
+// pdd_spot: HOME is no shell state.
+//@ ensures \result === false
+function spotShellStateHome() {
+    return shellState("HOME");
+}
+// pdd_spot: a started program keeps HOME as it is.
+//@ ensures \result === true
+function spotProgramKeepsHome() {
+    return programKeeps("HOME");
+}
+// pdd_spot: a started program never keeps PATH as it is.
+//@ ensures \result === false
+function spotProgramDropsPath() {
+    return programKeeps("PATH");
+}
+// pdd_spot: a started program never gets an exported function.
+//@ ensures \result === false
+function spotProgramDropsFunction() {
+    return programKeeps("BASH_FUNC_ls%%");
+}
+return { isLineEnd, noLineEndFrom, startupState, shellState, pathIndex, programKeeps, childKeeps, spotShellStateFunction, spotShellStateOlderFunction, spotShellStateEnv, spotShellStateShellOptions, spotShellStateBashOptions, spotShellStateNoName, spotShellStateLineFeed, spotShellStateReturn, spotShellStateNoEnding, spotShellStateLonger, spotShellStateHome, spotProgramKeepsHome, spotProgramDropsPath, spotProgramDropsFunction };
+})();
+
+// backends/path-program.ts
+const module_backends_path_program = (() => {
+const { posixAbsoluteFolders, qualified, windowsAbsoluteFolders, windowsPathFolders } = module_backends_path_folders;
+const { pathIndex } = module_program_environment_rules;
+/**
+ * The one of `env`'s spellings of PATH a program started with it gets, and the one a program is looked up in: on
+ * Windows, where PATH's name has any case, the first in sort order, as Node hands it on (program-environment-rules.ts's
+ * `pathIndex`, with each name in upper case).
+ */
+function pathName(env, platform) {
+    const names = Object.keys(env);
+    const at = pathIndex(names, names.map(name => platform === "win32" ? name.toUpperCase() : name));
+    return at < 0 ? undefined : names[at];
+}
+/**
+ * The folders of `env`'s PATH that a program may come from, in their order: on Windows those that name their drive or
+ * share (see `qualified`; `\folder` names neither), of the PATH spelling a program started with `env` gets
+ * (`pathName`), elsewhere those that start with `/`. Never a relative or empty entry, which names a folder the command
+ * runs in.
+ */
+function absolutePathFolders(env = process.env, platform = process.platform) {
+    if (platform !== "win32")
+        return posixAbsoluteFolders(env.PATH ?? "");
+    const key = pathName(env, platform);
+    return windowsAbsoluteFolders(key === undefined ? "" : env[key] ?? "");
+}
+/**
+ * Where the program `name` is in `env`'s PATH, as a command run anywhere finds it, reading only `absolutePathFolders`,
+ * so a folder the command runs in can't put a program of its own in its place: the first executable file `name`, or
+ * `name.exe` on Windows. Undefined when there is none. Run it by the path this gives, never by its name: Windows looks
+ * in the current folder first for a name.
+ */
+function programOnPath(name, env = process.env, platform = process.platform) {
+    const paths = platform === "win32" ? win32 : posix;
+    const file = platform === "win32" ? `${name}.exe` : name;
+    for (const folder of absolutePathFolders(env, platform)) {
+        const path = paths.join(folder, file);
         try {
-            value = JSON.parse(line);
+            if (!statSync(path).isFile())
+                continue;
+            if (platform !== "win32")
+                accessSync(path, constants.X_OK);
+            return path;
         }
         catch {
-            problems.push(`line ${index + 1} isn't JSON: ${line.slice(0, 200)}`);
-            return;
+            continue;
         }
-        const { keys, shapes, texts } = fieldsOf(value);
-        const record = value;
-        const pair = keys.length === 1 && keys[0] === "states" ? fieldsOf(record.states) : { keys: [], shapes: [], texts: [] };
-        const stated = states.has(statedTheorem(pair.keys, pair.texts));
-        const kind = auditLineKind(keys, shapes, texts, pair.keys, pair.shapes, pair.texts, count !== undefined, stated);
-        if (kind === "module")
-            modules.push(texts[0]);
-        else if (kind === "count")
-            count = record.constants;
-        else if (kind === "states") {
-            const { theorem, def } = record.states;
-            states.set(theorem, def);
-        }
-        else if (kind === "constant")
-            constants.push(value);
-        else
-            problems.push(`line ${index + 1} isn't an audit record: ${line.slice(0, 200)}`);
-    });
-    if (count === undefined)
-        problems.push("the audit didn't finish: its closing count is missing");
-    else if (count !== constants.length)
-        problems.push(`the audit printed ${constants.length} constants but counted ${count}`);
-    const seen = new Set();
-    for (const { name } of constants) {
-        if (seen.has(name))
-            problems.push(`the audit printed ${name} twice`);
-        seen.add(name);
     }
-    for (const module of requested) {
-        if (!modules.includes(module))
-            problems.push(`${module} isn't one of this project's built modules, so the audit didn't read it`);
-    }
-    for (const theorem of states.keys()) {
-        if (!seen.has(theorem))
-            problems.push(`the audit says ${theorem} states ${states.get(theorem)}, but didn't print ${theorem}`);
-    }
-    return { modules, constants, problems, states };
+    return undefined;
 }
-return { isAuditedConstant, parseLeanAudit };
+/**
+ * Shell lines that keep only PATH's absolute folders, in their order, and export it, so every program the lines after
+ * them name, such as `git` or `lsc`, comes from one of those folders, never from a relative or empty entry that names a
+ * folder the command runs in. They use only the shell's own commands while PATH changes. With no absolute folder they
+ * stop: an empty PATH would search the current folder. Git for Windows' shell writes PATH with `/` folders too.
+ */
+const absolutePathLines = [
+    'path_left="${PATH:-}:"',
+    "path_kept=",
+    'while [ -n "$path_left" ]; do',
+    '  path_folder="${path_left%%:*}"',
+    '  path_left="${path_left#*:}"',
+    '  case "$path_folder" in /*) path_kept="${path_kept:+$path_kept:}$path_folder" ;; esac',
+    "done",
+    `[ -n "$path_kept" ] || { printf '%s\\n' "PATH names no absolute folder, so no program can be found outside the folder this runs in: nothing ran" >&2; exit 1; }`,
+    'PATH="$path_kept"',
+    "export PATH",
+    "unset path_left path_kept path_folder",
+];
+return { qualified, windowsPathFolders, pathName, absolutePathFolders, programOnPath, absolutePathLines };
 })();
 
-// shell-words.ts
-const module_shell_words = (() => {
+// backends/sh.ts
+const module_backends_sh = (() => {
+const { absolutePathFolders, qualified } = module_backends_path_program;
 /**
- * How `pdd-kit tool env` writes a path or a value so a shell reads it back unchanged, proved with LemmaScript.
- *
- * Each runtime function is a loop over the text's characters. The readers below are the specification: what a POSIX
- * shell and what PowerShell make of the words these functions write. The readers run only in this file's proofs and
- * tests.
+ * The sh every POSIX system has, Git for Windows' shell included, by the path that no PATH lookup can change: a command
+ * names it so, never `sh` alone, which a relative or empty PATH entry could find in the folder the command runs in.
  */
+const posixSh = "/bin/sh";
 /**
- * What a POSIX shell reads from `word`, starting at index `i`, as quote removal does: `'…'` keeps every character
- * inside it, `\c` outside quotes is the character `c` (but a backslash before a newline joins lines instead), `:` is
- * itself, and `"$PATH"` is the value `path` of PATH. `state` is 0 outside quotes, 1 inside single quotes and 2 after a
- * backslash; `acc` is what was read before `i`. It fails (`ok` false) for anything else: an unquoted space, `$`, `~`
- * or any other character a shell might expand or split, and a word that ends inside quotes or after a backslash.
+ * The sh that runs a backend's own command line, which is an sh script on every system: `posixSh` on Linux and macOS. On
+ * Windows, Git for Windows' sh.exe by its absolute path, never cmd: the one in the Git folder of the git.exe on PATH
+ * (Git's `cmd`, `bin` or `mingw64\bin` folder), else in Git's usual install folders. PATH is the spelling a program
+ * started with `env` gets (`absolutePathFolders`), so the sh is the same one `launchArgs` finds in that program's
+ * environment. Only a path that names its drive or its share counts, so a relative one is never found again in the
+ * folder the check runs in. Undefined on Windows with none.
  */
-//@ pure
-function readShFrom(word, i, state, acc, path) {
-    //@ type i nat
-    //@ decreases word.length - i
-    if (i >= word.length)
-        return state === 0 ? { ok: true, text: acc } : { ok: false, text: "" };
-    const c = word.slice(i, i + 1);
-    if (state === 1) {
-        if (c === "'")
-            return readShFrom(word, i + 1, 0, acc, path);
-        return readShFrom(word, i + 1, 1, acc + c, path);
+function shProgram(platform = process.platform, env = process.env, exists = existsSync) {
+    if (platform !== "win32")
+        return posixSh;
+    const roots = [];
+    for (const folder of absolutePathFolders(env, platform)) {
+        if (!exists(win32.join(folder, "git.exe")))
+            continue;
+        const parent = win32.dirname(folder);
+        const name = win32.basename(folder).toLowerCase();
+        if (name === "bin" && win32.basename(parent).toLowerCase() === "mingw64")
+            roots.push(win32.dirname(parent));
+        else if (name === "cmd" || name === "bin")
+            roots.push(parent);
     }
-    if (state === 2) {
-        if (c === "\n")
-            return { ok: false, text: "" };
-        return readShFrom(word, i + 1, 0, acc + c, path);
+    for (const programs of [env.ProgramW6432, env.ProgramFiles, env["ProgramFiles(x86)"]])
+        if (programs)
+            roots.push(win32.join(programs, "Git"));
+    if (env.LOCALAPPDATA)
+        roots.push(win32.join(env.LOCALAPPDATA, "Programs", "Git"));
+    for (const root of roots.filter(qualified)) {
+        for (const sh of [win32.join(root, "bin", "sh.exe"), win32.join(root, "usr", "bin", "sh.exe")])
+            if (exists(sh))
+                return sh;
     }
-    if (c === "'")
-        return readShFrom(word, i + 1, 1, acc, path);
-    if (c === "\\")
-        return readShFrom(word, i + 1, 2, acc, path);
-    if (c === ":")
-        return readShFrom(word, i + 1, 0, acc + ":", path);
-    if (word.slice(i, i + 7) === "\"$PATH\"")
-        return readShFrom(word, i + 7, 0, acc + path, path);
-    return { ok: false, text: "" };
+    return undefined;
 }
-/** What a POSIX shell reads from the whole of `word`, with `path` the value of PATH. */
-//@ pure
-function readShWord(word, path) {
-    // Note: a call is the reader itself, which the spot functions below rely on.
-    //@ ensures \result === readShWord(word, path)
-    return readShFrom(word, 0, 0, "", path);
+/** The argv that runs the command line `line` in sh, as `shProgram` finds it; undefined on a Windows with no sh. */
+function shArgv(line, platform = process.platform, env = process.env, exists = existsSync) {
+    const sh = shProgram(platform, env, exists);
+    return sh === undefined ? undefined : [sh, "-c", line];
 }
-/** The value an sh line `export PATH=…` gives PATH, when the shell's PATH was `path`. */
-//@ pure
-function readShPathLine(line, path) {
-    // Note: a call is the reader itself, which the spot functions below rely on.
-    //@ ensures \result === readShPathLine(line, path)
-    if (line.slice(0, 12) !== "export PATH=")
-        return { ok: false, text: "" };
-    return readShFrom(line, 12, 0, "", path);
-}
-/** PowerShell reads ‘ ’ ‚ ‛ as single quotes too. */
-//@ pure
-function isPowershellQuote(c) {
-    // Note: the call is the function itself, which the quoting loop's proof relies on.
-    //@ ensures \result === isPowershellQuote(c)
-    return c === "'" || c === "‘" || c === "’" || c === "‚" || c === "‛";
-}
-/**
- * What PowerShell makes of the expression `expr` from index `i`: single-quoted strings, where two quotes in a row are
- * the second of them, `[IO.Path]::PathSeparator` (the value `separator`) and `$env:PATH` (the value `path`), joined by
- * ` + `. `state` is 0 where a term starts, 1 inside a string and 2 after a term; `acc` is the value so far. It fails
- * (`ok` false) for anything else, and for an expression that doesn't end after a term.
- */
-//@ pure
-function readPowershellFrom(expr, i, state, acc, separator, path) {
-    //@ type i nat
-    //@ decreases expr.length - i
-    if (i >= expr.length)
-        return state === 2 ? { ok: true, text: acc } : { ok: false, text: "" };
-    const c = expr.slice(i, i + 1);
-    if (state === 1) {
-        if (isPowershellQuote(c)) {
-            const next = expr.slice(i + 1, i + 2);
-            if (isPowershellQuote(next))
-                return readPowershellFrom(expr, i + 2, 1, acc + next, separator, path);
-            return readPowershellFrom(expr, i + 1, 2, acc, separator, path);
-        }
-        return readPowershellFrom(expr, i + 1, 1, acc + c, separator, path);
-    }
-    if (state === 2) {
-        if (expr.slice(i, i + 3) === " + ")
-            return readPowershellFrom(expr, i + 3, 0, acc, separator, path);
-        return { ok: false, text: "" };
-    }
-    if (isPowershellQuote(c))
-        return readPowershellFrom(expr, i + 1, 1, acc, separator, path);
-    if (expr.slice(i, i + 24) === "[IO.Path]::PathSeparator")
-        return readPowershellFrom(expr, i + 24, 2, acc + separator, separator, path);
-    if (expr.slice(i, i + 9) === "$env:PATH")
-        return readPowershellFrom(expr, i + 9, 2, acc + path, separator, path);
-    return { ok: false, text: "" };
-}
-/** What PowerShell makes of the whole of `expr`. */
-//@ pure
-function readPowershellExpression(expr, separator, path) {
-    // Note: a call is the reader itself, which the spot functions below rely on.
-    //@ ensures \result === readPowershellExpression(expr, separator, path)
-    return readPowershellFrom(expr, 0, 0, "", separator, path);
-}
-/** The value a PowerShell line `$env:PATH = …` gives PATH, when the path separator is `separator` and PATH was `path`. */
-//@ pure
-function readPowershellPathLine(line, separator, path) {
-    // Note: a call is the reader itself, which the spot functions below rely on.
-    //@ ensures \result === readPowershellPathLine(line, separator, path)
-    if (line.slice(0, 12) !== "$env:PATH = ")
-        return { ok: false, text: "" };
-    return readPowershellFrom(line, 12, 0, "", separator, path);
-}
-/** The inside of `text`'s first `n` characters as sh quoting writes them: each `'` as `'\''`. */
-//@ pure
-function shQuotedPrefix(text, n) {
-    //@ type n nat
-    //@ decreases n
-    if (n === 0)
-        return "";
-    const c = text.slice(n - 1, n);
-    return shQuotedPrefix(text, n - 1) + (c === "'" ? "'\\''" : c);
-}
-/** The inside of `text`'s first `n` characters as PowerShell quoting writes them: each quote twice. */
-//@ pure
-function powershellQuotedPrefix(text, n) {
-    //@ type n nat
-    //@ decreases n
-    if (n === 0)
-        return "";
-    const c = text.slice(n - 1, n);
-    return powershellQuotedPrefix(text, n - 1) + (isPowershellQuote(c) ? c + c : c);
-}
-/** The first `k` folders of an sh PATH line, after `export PATH=`, as `shPathLine` writes them. */
-//@ pure
-function shPathPrefix(folders, k) {
-    //@ type k nat
-    //@ decreases k
-    if (k === 0)
-        return "export PATH=";
-    const folder = k <= folders.length ? folders[k - 1] : "";
-    return shPathPrefix(folders, k - 1) + (k > 1 ? ":" : "") + "'" + shQuotedPrefix(folder, folder.length) + "'";
-}
-/** The first `k` folders of a PowerShell PATH line, after `$env:PATH = `, as `powershellPathLine` writes them. */
-//@ pure
-function powershellPathPrefix(folders, k) {
-    //@ type k nat
-    //@ decreases k
-    if (k === 0)
-        return "$env:PATH = ";
-    const folder = k <= folders.length ? folders[k - 1] : "";
-    return powershellPathPrefix(folders, k - 1) + "'" + powershellQuotedPrefix(folder, folder.length) + "' + [IO.Path]::PathSeparator + ";
-}
-/** `text` as one sh word: inside single quotes, with each `'` written as `'\''`. */
-function shQuote(text) {
-    //@ type i nat
-    // The sh quoting turns each path or value into one sh word that sh reads back as exactly that text
-    //@ ensures forall(p: string, readShWord(\result, p).ok && readShWord(\result, p).text === text)
-    // Note: the exact word, which the PATH line's proof builds on.
-    //@ ensures \result === "'" + shQuotedPrefix(text, text.length) + "'"
-    let out = "'";
-    let i = 0;
-    while (i < text.length) {
-        //@ invariant i <= text.length
-        //@ invariant out === "'" + shQuotedPrefix(text, i)
-        //@ decreases text.length - i
-        const c = text.slice(i, i + 1);
-        if (c === "'")
-            out = out + "'\\''";
-        else
-            out = out + c;
-        i = i + 1;
-    }
-    return out + "'";
-}
-/** `text` as one PowerShell string: inside single quotes, with each quote written twice. */
-function powershellQuote(text) {
-    //@ type i nat
-    // The PowerShell quoting turns each path or value into one string that PowerShell reads back as exactly that text
-    //@ ensures forall(s: string, forall(p: string, readPowershellExpression(\result, s, p).ok && readPowershellExpression(\result, s, p).text === text))
-    // Note: the exact string, which the PATH line's proof builds on.
-    //@ ensures \result === "'" + powershellQuotedPrefix(text, text.length) + "'"
-    let out = "'";
-    let i = 0;
-    while (i < text.length) {
-        //@ invariant i <= text.length
-        //@ invariant out === "'" + powershellQuotedPrefix(text, i)
-        //@ decreases text.length - i
-        const c = text.slice(i, i + 1);
-        if (isPowershellQuote(c))
-            out = out + c + c;
-        else
-            out = out + c;
-        i = i + 1;
-    }
-    return out + "'";
-}
-/** The sh line that puts `folders` first on PATH, in order, before the PATH the shell had. */
-function shPathLine(folders) {
-    //@ type k nat
-    //@ requires folders.length > 0
-    // The PATH line puts the given folders first, in order, and keeps the PATH the shell had after them
-    //@ ensures forall(p: string, readShPathLine(\result, p).ok && readShPathLine(\result, p).text === folders.join(":") + ":" + p)
-    let out = "export PATH=";
-    let k = 0;
-    while (k < folders.length) {
-        //@ invariant k <= folders.length
-        //@ invariant out === shPathPrefix(folders, k)
-        //@ decreases folders.length - k
-        if (k > 0)
-            out = out + ":";
-        out = out + shQuote(folders[k]);
-        k = k + 1;
-    }
-    return out + ":\"$PATH\"";
-}
-/** The PowerShell line that puts `folders` first on PATH, in order, before the PATH the shell had. */
-function powershellPathLine(folders) {
-    //@ type k nat
-    //@ requires folders.length > 0
-    // The PATH line puts the given folders first, in order, and keeps the PATH the shell had after them
-    //@ ensures forall(s: string, forall(p: string, readPowershellPathLine(\result, s, p).ok && readPowershellPathLine(\result, s, p).text === folders.join(s) + s + p))
-    let out = "$env:PATH = ";
-    let k = 0;
-    while (k < folders.length) {
-        //@ invariant k <= folders.length
-        //@ invariant out === powershellPathPrefix(folders, k)
-        //@ decreases folders.length - k
-        out = out + powershellQuote(folders[k]) + " + [IO.Path]::PathSeparator + ";
-        k = k + 1;
-    }
-    return out + "$env:PATH";
-}
-// The spot functions: exact answers, each proved from the contracts above alone, and each run by shell-words.test.ts.
-// They sit here, beside the helpers their contracts name: lsc 0.6.6 writes an imported function's contract into another
-// module with those helpers unqualified and without their module, so a spot in shell-words.test.ts can't build.
-// pdd_spot: an apostrophe ends the quotes, adds an escaped apostrophe and starts them again.
-//@ ensures \result === "'it'\\''s'"
-function spotShQuoteApostrophe() {
-    return shQuote("it's");
-}
-// pdd_spot: an empty value is still one word, two quotes.
-//@ ensures \result === "''"
-function spotShQuoteEmpty() {
-    return shQuote("");
-}
-// pdd_spot: a right single quotation mark, which PowerShell reads as a quote, is written twice.
-//@ ensures \result === "'a’’b'"
-function spotPowershellQuoteSmartQuote() {
-    return powershellQuote("a’b");
-}
-// pdd_spot: sh reads the PATH line as the folders first, in order, then the PATH it had.
-//@ ensures \result === "/a b:/c:/usr/bin"
-function spotShPathLineOrder() {
-    const line = shPathLine(["/a b", "/c"]);
-    const reading = readShPathLine(line, "/usr/bin");
-    return reading.ok ? reading.text : "refused";
-}
-// pdd_spot: PowerShell reads its PATH line as the folders first, in order, each followed by the separator, then the PATH it had.
-//@ ensures \result === "C:/a;D:/b;C:/Windows"
-function spotPowershellPathLineOrder() {
-    const line = powershellPathLine(["C:/a", "D:/b"]);
-    const reading = readPowershellPathLine(line, ";", "C:/Windows");
-    return reading.ok ? reading.text : "refused";
-}
-// pdd_spot: sh reads a quoted value with an apostrophe and a space back exactly.
-//@ ensures \result === "a'b c"
-function spotShQuoteRoundTrip() {
-    const word = shQuote("a'b c");
-    const reading = readShWord(word, "/p");
-    return reading.ok ? reading.text : "refused";
-}
-// pdd_spot: PowerShell reads a quoted value with smart quotes back exactly.
-//@ ensures \result === "O‘Neil’s"
-function spotPowershellQuoteRoundTrip() {
-    const word = powershellQuote("O‘Neil’s");
-    const reading = readPowershellExpression(word, ";", "C:/x");
-    return reading.ok ? reading.text : "refused";
-}
-// pdd_spot: one folder is enough for an sh PATH line.
-//@ ensures \result === "/x:/usr/bin"
-function spotShPathLineOneFolder() {
-    const line = shPathLine(["/x"]);
-    const reading = readShPathLine(line, "/usr/bin");
-    return reading.ok ? reading.text : "refused";
-}
-// pdd_spot: one folder is enough for a PowerShell PATH line.
-//@ ensures \result === "C:/x;C:/Windows"
-function spotPowershellPathLineOneFolder() {
-    const line = powershellPathLine(["C:/x"]);
-    const reading = readPowershellPathLine(line, ";", "C:/Windows");
-    return reading.ok ? reading.text : "refused";
-}
-// pdd_spot: the sh reader refuses an unquoted space, which a shell would split on.
-//@ ensures \result === false
-function spotShReaderRefusesSpace() {
-    return readShWord("a b", "").ok;
-}
-// pdd_spot: the sh PATH line reader refuses a line that sets another variable.
-//@ ensures \result === false
-function spotShPathLineReaderRefusesOtherLine() {
-    return readShPathLine("export PATHS='/x'", "/usr/bin").ok;
-}
-// pdd_spot: the PowerShell PATH line reader refuses a line that sets another variable.
-//@ ensures \result === false
-function spotPowershellPathLineReaderRefusesOtherLine() {
-    return readPowershellPathLine("$env:PATHS = '/x'", ";", "C:/Windows").ok;
-}
-// pdd_spot: the sh reader reads a quoted word, a colon and "$PATH" as the shell does.
-//@ ensures \result === "x:/p"
-function spotShReaderPath() {
-    return readShWord("'x':\"$PATH\"", "/p").text;
-}
-return { readShFrom, readShWord, readShPathLine, isPowershellQuote, readPowershellFrom, readPowershellExpression, readPowershellPathLine, shQuotedPrefix, powershellQuotedPrefix, shPathPrefix, powershellPathPrefix, shQuote, powershellQuote, shPathLine, powershellPathLine, spotShQuoteApostrophe, spotShQuoteEmpty, spotPowershellQuoteSmartQuote, spotShPathLineOrder, spotPowershellPathLineOrder, spotShQuoteRoundTrip, spotPowershellQuoteRoundTrip, spotShPathLineOneFolder, spotPowershellPathLineOneFolder, spotShReaderRefusesSpace, spotShPathLineReaderRefusesOtherLine, spotPowershellPathLineReaderRefusesOtherLine, spotShReaderPath };
+return { posixSh, shProgram, shArgv };
 })();
 
-// backends/layout.ts
-const module_backends_layout = (() => {
-const { shQuote } = module_shell_words;
-const modelSuffix = ".model";
-const modelRoot = `<owner>/<Unit>${modelSuffix}`;
+// backends/windows-folder.ts
+const module_backends_windows_folder = (() => {
 /**
- * Where the earlier layout kept a backend's files, `verified/<backend id>`. A project that still has it is read and
- * verified there, but nothing new is created under it.
+ * Where Windows' own programs are. It imports only Node's own modules, since the committed Verus gate carries it.
  */
-const legacyRoot = (id) => `verified/${id}`;
-const crosscheckCommand = (field, folder, ...fallbacks) => ({
-    argv: ["sh", "-c", [
-            `for d in ${[folder, ...fallbacks].map(shQuote).join(" ")}; do [ -d "$d" ] && break; done`,
-            'CDPATH= cd -- "$d" || exit 1',
-            `exec node -e ${shQuote(`const { ${field}: [command, ...args] } = JSON.parse(require('node:fs').readFileSync('manifest.json', 'utf8')); process.exit(require('node:child_process').spawnSync(command, args, { stdio: 'inherit' }).status ?? 1)`)}`,
-        ].join("\n")],
-});
-/** Where an in-place backend's contract for a unit goes: on the function itself, in the unit's own source file. */
-const unitSource = "<the unit's own source file>";
-/** An in-place backend's root: the crate, package, library or project the unit's code is in, by its placeholder (`<crate>`, `<package>`, ...). */
-const isUnitPackage = (root) => /^<[a-z]+>$/.test(root);
-return { modelSuffix, modelRoot, legacyRoot, crosscheckCommand, unitSource, isUnitPackage };
+/**
+ * Windows' own programs' folder, `System32` in SystemRoot as `env` names it, in any spelling of its name; undefined
+ * when SystemRoot isn't an absolute folder on a drive letter, `X:\…`: a UNC path (`\\server\share`), a device or
+ * namespace path (`\\?\`, `\\.\`), a relative one, one with a `.` or `..` part or a `/`, and one holding `;` or `"`,
+ * which PATH would read as more than one folder, are never it. pdd-kit takes it from the caller's own environment, as
+ * it takes PATH: whoever can set it already runs programs as the caller. Every pdd-kit start of a Windows program finds
+ * the folder here.
+ */
+function windowsFolder(env) {
+    const name = Object.keys(env).filter(key => key.toUpperCase() === "SYSTEMROOT").sort()[0];
+    const root = name === undefined ? undefined : env[name];
+    if (root === undefined || !/^[A-Za-z]:\\[^\\]/.test(root) || /[;"/]/.test(root))
+        return undefined;
+    // Windows' own reading of the path takes out each `.` and `..` part and each doubled `\`: one it changes had them.
+    if (win32.normalize(root) !== root)
+        return undefined;
+    return win32.join(root, "System32");
+}
+return { windowsFolder };
+})();
+
+// program-launch.ts
+const module_program_launch = (() => {
+const { absolutePathText } = module_backends_path_folders;
+const { argsAfterScript, scriptViaVariable } = module_launch_args_rules;
+const { pathName, programOnPath, qualified } = module_backends_path_program;
+const { shProgram } = module_backends_sh;
+const { windowsFolder } = module_backends_windows_folder;
+const { childKeeps, programKeeps } = module_program_environment_rules;
+/** The environment variable that carries an `sh -c` script to sh on Windows (`launchArgs`). */
+const scriptVariable = "PDD_KIT_SH_SCRIPT";
+/**
+ * The arguments and environment a start gives `file`, the program the door starts. They are `args` and `env` as
+ * given, except for an `sh -c` script on Windows when `file` is the sh pdd-kit runs its scripts in, the Git for Windows
+ * sh `shProgram` selects. Every other program keeps its arguments. Git for Windows' sh, an MSYS2 program, rebuilds its
+ * arguments from the single command line Windows passes it, and reads a quoted word as a glob pattern (msys2-runtime's
+ * `build_argv` and `globify`, winsup/cygwin/dcrt0.cc). That keeps at most 8,191 characters (MAXPATHLEN in
+ * winsup/cygwin/glob.cc) and turns each `\\` not before a `"` into one backslash, so pulse-c's check, longer than that,
+ * reached sh cut short. The script goes to sh in an environment variable instead, which Windows passes whole, as the
+ * only variable of that name in any case, and sh runs `scriptFromVariable`. The script, and every program it runs, sees
+ * the same environment, `$0` and arguments as anywhere else. Which starts move their script, and the arguments sh then
+ * gets, are the proved rules of launch-args-rules.ts, which holds `scriptFromVariable` too: every argument after the
+ * script reaches sh as the same positional parameter, never as text sh runs.
+ */
+function launchArgs(file, args, env, platform = process.platform, exists) {
+    const sh = platform === "win32" ? shProgram(platform, env, exists) : undefined;
+    const toSh = sh !== undefined && win32.normalize(file).toLowerCase() === win32.normalize(sh).toLowerCase();
+    if (!scriptViaVariable(platform === "win32", toSh, [...args]))
+        return { args: [...args], env };
+    const others = Object.entries(env).filter(([name]) => name.toUpperCase() !== scriptVariable);
+    return { args: argsAfterScript([...args]), env: { ...Object.fromEntries(others), [scriptVariable]: args[1] } };
+}
+/** Why a launch started nothing, when {@link resolveProgram} or {@link commandProgram} found no program for `program`. */
+const notOnPath = (program) => `${program} isn't in any absolute folder of PATH, so it wasn't started`;
+/**
+ * `env` for a program pdd-kit starts. On Windows it sets NoDefaultCurrentDirectoryInExePath, which Microsoft documents
+ * for this: a program that looks up another by its bare name, as cmd.exe does for each command of a .cmd or .bat file
+ * (`node` in npm's shims), then searches PATH only, never first the folder it runs in, which can hold a program of the
+ * same name. pdd-kit's plugin launchers and installer set it for the same reason. Its PATH keeps only the folders that
+ * name their drive or share, as `resolveProgram` reads it: the variable keeps the search out of the folder only where
+ * PATH doesn't name it, and a relative entry names a folder wherever the program runs. `absolutePathText` writes them,
+ * so the child's PATH reads back as exactly those folders. Each of the two is kept once (program-environment-rules.ts's
+ * `childKeeps`): of PATH's spellings, the one {@link pathName} picks, which Node hands a child on Windows. A PATH with
+ * no such folder, or none at all, becomes Windows' own folder (`windowsFolder`, else `C:\\Windows\\System32`): an empty
+ * or missing PATH names the folder a shell such as Git for Windows' sh runs in, and Node hands a child with none the
+ * parent's own.
+ */
+function childEnv(env = process.env, platform = process.platform) {
+    if (platform !== "win32")
+        return env;
+    const path = pathName(env, platform) ?? "Path";
+    const others = Object.entries(env).filter(([name]) => childKeeps(name.toUpperCase()));
+    const text = absolutePathText(env[path] ?? "", true);
+    return { ...Object.fromEntries(others), [path]: text !== "" ? text : windowsFolder(env) ?? "C:\\Windows\\System32", NoDefaultCurrentDirectoryInExePath: "1" };
+}
+/**
+ * Sets {@link childEnv}'s variable in `env`, pdd-kit's own environment unless another is given. Node's own search for a
+ * program pdd-kit starts by a bare name reads it from there, so on Windows that search then skips the folder pdd-kit
+ * runs in too, and so does every program that inherits the environment. The `pdd-kit` command sets it first.
+ */
+function searchPathOnly(env = process.env, platform = process.platform) {
+    if (platform !== "win32")
+        return;
+    for (const name of Object.keys(env))
+        if (name.toUpperCase() === "NODEFAULTCURRENTDIRECTORYINEXEPATH")
+            delete env[name];
+    env.NoDefaultCurrentDirectoryInExePath = "1";
+}
+const absolute = (path, platform) => platform === "win32" ? qualified(path) : path.startsWith("/");
+/**
+ * The program `command` names: itself when it is an absolute path on `platform`, else the program of that name where
+ * PATH's absolute folders in `env` have it (see programOnPath), with or without `.exe` on Windows. Undefined when they
+ * have none, and for a relative path, such as `./git` or `bin/git`, which names a file in the folder a command runs in.
+ */
+function resolveProgram(command, env = process.env, platform = process.platform) {
+    if (absolute(command, platform))
+        return command;
+    if (command === "" || /[\\/]/.test(command) || (platform === "win32" && command.includes(":")))
+        return undefined;
+    const path = pathName(env, platform);
+    const name = platform === "win32" ? command.replace(/\.exe$/i, "") : command;
+    return programOnPath(name, path === undefined ? {} : { [path]: env[path] }, platform);
+}
+/**
+ * The program a command's first word names, as a command run in `cwd` starts it: an absolute path as it is; a relative
+ * path such as `./gradlew` after `cwd`, as written, which the command's caller named, so the file system reads it as
+ * it would from `cwd`; and a bare name from PATH's absolute folders in `env` ({@link resolveProgram}), never from
+ * `cwd`. Undefined when those folders hold none, for a Windows
+ * path that names a drive but no folder on it (`C:tools\x.exe`), which Windows reads from that drive's own current
+ * folder rather than `cwd`, and when the path from `cwd` still names no drive.
+ */
+function commandProgram(command, cwd, env = process.env, platform = process.platform) {
+    if (absolute(command, platform) || !(platform === "win32" ? /[\\/:]/.test(command) : command.includes("/")))
+        return resolveProgram(command, env, platform);
+    if (platform === "win32" && /^[A-Za-z]:(?![\\/])/.test(command))
+        return undefined;
+    const path = platform === "win32" ? win32.resolve(cwd, command) : followed(cwd, command);
+    return absolute(path, platform) ? path : undefined;
+}
+/**
+ * `command` after `cwd`, joined as written, never normalized: the file system reads the whole path when the program
+ * starts, so a `..` after a link goes up from where the link led, as it would from `cwd`, and a trailing `/` still
+ * names a folder.
+ */
+function followed(cwd, command) {
+    return `${posix.isAbsolute(cwd) ? cwd : `${process.cwd()}/${cwd}`}/${command}`;
+}
+/** `path` as a program to start: a tool pdd-kit installed, or a file it placed. Refused unless it is absolute on `platform`. */
+function programAt(path, platform = process.platform) {
+    if (!absolute(path, platform))
+        throw new TypeError(`pdd-kit starts a program only by an absolute path, not ${JSON.stringify(path)}`);
+    return path;
+}
+/** The Node that runs pdd-kit. */
+const thisNode = programAt(process.execPath);
+/**
+ * The environment a program pdd-kit starts gets: PATH keeps only its absolute folders, in their order, as the shell
+ * lines pdd-kit writes do (absolutePathLines), so a program the started one looks up by its bare name can't come from
+ * the folder it runs in either. `absolutePathText` writes them, so PATH reads back as exactly those folders; with none,
+ * PATH is left out and the system's own default applies. Of PATH's spellings on Windows, the one {@link pathName} picks
+ * is read and kept, the one a program is looked up in. A shell's startup state (program-environment-rules.ts's
+ * `shellState`: BASH_ENV, SHELLOPTS, BASHOPTS and each exported function) is left out, so a shell it starts runs what it
+ * is given and nothing else; every other variable is kept as it is (`programKeeps`), its name compared in upper case
+ * on Windows. On Windows it also gets {@link childEnv}'s variable, which keeps cmd.exe's lookups out of the current
+ * folder.
+ */
+function programEnvironment(env = process.env, platform = process.platform) {
+    const spelled = (name) => platform === "win32" ? name.toUpperCase() : name;
+    const kept = Object.fromEntries(Object.entries(env).filter(([name]) => programKeeps(spelled(name))));
+    const path = pathName(env, platform);
+    if (path === undefined)
+        return childEnv(kept, platform);
+    const text = absolutePathText(env[path] ?? "", platform === "win32");
+    if (text !== "")
+        kept[path] = text;
+    return childEnv(kept, platform);
+}
+/** Windows' command interpreter by an absolute path: ComSpec when it names one, else cmd.exe in SystemRoot's System32. */
+function commandInterpreter(env) {
+    const named = (wanted) => Object.entries(env).find(([name]) => name.toUpperCase() === wanted)?.[1];
+    const comSpec = named("COMSPEC");
+    if (comSpec !== undefined && qualified(comSpec))
+        return comSpec;
+    return win32.join(windowsFolder(env) ?? "C:\\Windows\\System32", "cmd.exe");
+}
+/**
+ * How `program` starts with `args` on `platform`: as itself, except for a .cmd or .bat file on Windows, which only
+ * cmd.exe runs. cmd reads its own command line, so it gets one as is: `/d /v:off /s /c` and the whole command in quotes.
+ * A word of letters, digits and `_ . - + @ # $ ~ : / \` alone goes as it is, since the batch file sees a word's quotes
+ * too, as in `%1`; any other word, an empty one or one with a space, `,`, `;`, `=`, `(` or `)` among others, is in
+ * quotes of its own, where neither cmd nor the batch file's own arguments split it. A word cmd could read as more than
+ * a word is refused rather than escaped: one with a
+ * quote, `%`, `!`, `^`, `&`, `|`, `<`, `>` or a line break, or a trailing backslash, which a program reading its
+ * arguments the C runtime's way takes as escaping the closing quote. bash starts only with --norc and --noprofile as its
+ * first two arguments, where no option before them can take one as its value: Debian's and Ubuntu's bash runs ~/.bashrc
+ * first when it isn't interactive but its stdin is a socket, as Node's default stdio is, or SSH_CLIENT is set. On
+ * Windows a name is read as Windows reads it, without trailing dots and spaces.
+ */
+function invocation(program, args, env = process.env, platform = process.platform) {
+    if (!absolute(program, platform))
+        throw new TypeError(`pdd-kit starts a program only by an absolute path, not ${JSON.stringify(program)}`);
+    const name = platform === "win32" ? win32.basename(program).toLowerCase().replace(/[. ]+$/, "") : posix.basename(program);
+    if ((platform === "win32" ? name.replace(/\.(exe|com)$/, "") : name) === "bash" && !(args.slice(0, 2).includes("--norc") && args.slice(0, 2).includes("--noprofile"))) {
+        throw new TypeError("bash starts only with --norc and --noprofile as its first two arguments: without them a bash started with a socket for stdin, or in an SSH session, runs the person's ~/.bashrc first");
+    }
+    if (platform !== "win32" || !/\.(cmd|bat)$/.test(name))
+        return { file: program, args: [...args], verbatim: false };
+    const words = [program, ...args];
+    const unsafe = words.find(word => /["%!^&|<>\r\n]|\\$/.test(word));
+    if (unsafe !== undefined) {
+        throw new TypeError(`cmd.exe could read ${JSON.stringify(unsafe)} as more than one word, so ${win32.basename(program)} wasn't started: a word handed to a .cmd or .bat file has no quote, %, !, ^, &, |, <, >, line break or trailing backslash`);
+    }
+    const word = (text) => /^[\w.\-+@#$~:/\\]+$/.test(text) ? text : `"${text}"`;
+    return { file: commandInterpreter(env), args: ["/d", "/v:off", "/s", "/c", `"${words.map(word).join(" ")}"`], verbatim: true };
+}
+/**
+ * The options a start runs with: the caller's, with the environment {@link programEnvironment} gives, no shell, and
+ * Windows' quoting as {@link invocation} decided it. On Windows, the sh pdd-kit selects gets an `sh -c` script as
+ * {@link launchArgs} passes it. A shell, a different argv[0] or a caller's own quoting is refused, since each would
+ * change what was checked: a program reads its name from argv[0], as bash does to act as sh.
+ */
+function prepared(program, args, options) {
+    if (options.shell)
+        throw new TypeError("pdd-kit never starts a program through a shell: start the shell itself as the program");
+    if (options.argv0 !== undefined)
+        throw new TypeError("pdd-kit starts a program under its own name: argv0 isn't taken");
+    if (options.windowsVerbatimArguments !== undefined)
+        throw new TypeError("the door decides how Windows hands a program its arguments: windowsVerbatimArguments isn't taken");
+    const launch = launchArgs(program, args, programEnvironment(options.env ?? process.env, process.platform));
+    const started = invocation(program, launch.args, launch.env);
+    return { file: started.file, args: started.args, options: { ...options, env: launch.env, shell: false, windowsVerbatimArguments: started.verbatim } };
+}
+function spawnProgram(program, args, options = {}) {
+    const started = prepared(program, args, options);
+    return spawn(started.file, started.args, started.options);
+}
+function spawnProgramSync(program, args, options = {}) {
+    const started = prepared(program, args, options);
+    return spawnSync(started.file, started.args, started.options);
+}
+/** child_process.execFile of `program`, started as {@link spawnProgram} starts it, with its output as text. */
+function execProgram(program, args, options, callback) {
+    const started = prepared(program, args, options);
+    return execFile(started.file, started.args, { ...started.options, encoding: "utf8" }, callback);
+}
+function execProgramSync(program, args, options = {}) {
+    const started = prepared(program, args, options);
+    return execFileSync(started.file, started.args, started.options);
+}
+return { launchArgs, notOnPath, childEnv, searchPathOnly, resolveProgram, commandProgram, programAt, thisNode, programEnvironment, invocation, spawnProgram, spawnProgramSync, execProgram, execProgramSync };
+})();
+
+// trust/ledger-record-rules.ts
+const module_trust_ledger_record_rules = (() => {
+/**
+ * `ledger` with the obligation `fact` recorded: something the account has to check, of its kind and key, enumerated
+ * from its source; and, when that source isn't one the ledger holds, `unknown`, the line refusing it.
+ */
+function withObligation(fact, ledger, unknown) {
+    // Recording an obligation adds it with the kind, key and source given, so only evidence of that kind and key covers it, and a refusal exactly when its source wasn't given
+    //@ ensures \result.obligations === ledger.obligations.concat([fact])
+    //@ ensures ledger.sources.includes(fact.source) ==> \result.refusals === ledger.refusals
+    //@ ensures !ledger.sources.includes(fact.source) ==> \result.refusals === ledger.refusals.concat([unknown])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.evidence === ledger.evidence && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    const refusals = !ledger.sources.includes(fact.source) ? ledger.refusals.concat([unknown]) : ledger.refusals;
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations.concat([fact]), evidence: ledger.evidence, refusals: refusals, unread: ledger.unread, incomplete: ledger.incomplete };
+}
+/** `ledger` with evidence recorded: what the tools' own output shows was checked, of `fact`'s kind and key, seen at its where. */
+function withEvidence(fact, ledger) {
+    // Recording evidence adds it with the kind and key given and no source, so it covers only an obligation of that kind and key, whatever source the obligation came from
+    //@ ensures \result.evidence === ledger.evidence.concat([{ kind: fact.kind, key: fact.key, source: "", where: fact.where }])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.refusals === ledger.refusals && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    const recorded = { kind: fact.kind, key: fact.key, source: "", where: fact.where };
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence.concat([recorded]), refusals: ledger.refusals, unread: ledger.unread, incomplete: ledger.incomplete };
+}
+/** `ledger` with `name` recorded as a source the account was given: added at the end, unless the ledger holds it. */
+function withSource(name, ledger) {
+    // Recording a source adds it at the end only when the ledger doesn't hold it, so each source is recorded once
+    //@ ensures \result.sources.includes(name)
+    //@ ensures ledger.sources.includes(name) ==> \result === ledger
+    //@ ensures !ledger.sources.includes(name) ==> \result.sources === ledger.sources.concat([name])
+    //@ ensures \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.refusals === ledger.refusals && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    // Note: a ledger whose sources are each recorded once keeps them so.
+    //@ ensures forall(i: nat, forall(j: nat, i < j && j < ledger.sources.length ==> ledger.sources[i] !== ledger.sources[j])) ==> forall(i: nat, forall(j: nat, i < j && j < \result.sources.length ==> \result.sources[i] !== \result.sources[j]))
+    if (!ledger.sources.includes(name)) {
+        return { sources: ledger.sources.concat([name]), empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals, unread: ledger.unread, incomplete: ledger.incomplete };
+    }
+    return ledger;
+}
+/**
+ * `ledger` with the source `name` declared to hold nothing to check, by its obligation source; and, when `name` isn't a
+ * source the ledger holds, `unknown`, the line refusing it.
+ */
+function withNothingToCheck(name, ledger, unknown) {
+    // Note: the declaration accounts for the source as ledger-rules' accountedFor reads it, and refuses a source the account wasn't given, as an obligation does.
+    //@ ensures \result.empty === ledger.empty.concat([name])
+    //@ ensures ledger.sources.includes(name) ==> \result.refusals === ledger.refusals
+    //@ ensures !ledger.sources.includes(name) ==> \result.refusals === ledger.refusals.concat([unknown])
+    //@ ensures \result.sources === ledger.sources && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    const refusals = !ledger.sources.includes(name) ? ledger.refusals.concat([unknown]) : ledger.refusals;
+    return { sources: ledger.sources, empty: ledger.empty.concat([name]), obligations: ledger.obligations, evidence: ledger.evidence, refusals: refusals, unread: ledger.unread, incomplete: ledger.incomplete };
+}
+/** `ledger` with `line`, a problem the account found, recorded as a refusal. */
+function withRefusal(line, ledger) {
+    // Recording a refusal, an unread record or an incomplete read adds its line and changes nothing else, so it only adds a problem and never removes one
+    //@ ensures \result.refusals === ledger.refusals.concat([line])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals.concat([line]), unread: ledger.unread, incomplete: ledger.incomplete };
+}
+/** `ledger` with `line`, a tool record the account can't read, recorded as unread. */
+function withUnread(line, ledger) {
+    // Recording a refusal, an unread record or an incomplete read adds its line and changes nothing else, so it only adds a problem and never removes one
+    //@ ensures \result.unread === ledger.unread.concat([line])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.refusals === ledger.refusals && \result.incomplete === ledger.incomplete
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals, unread: ledger.unread.concat([line]), incomplete: ledger.incomplete };
+}
+/** `ledger` with `line`, a source the account couldn't read whole, recorded as incomplete. */
+function withIncomplete(line, ledger) {
+    // Recording a refusal, an unread record or an incomplete read adds its line and changes nothing else, so it only adds a problem and never removes one
+    //@ ensures \result.incomplete === ledger.incomplete.concat([line])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.refusals === ledger.refusals && \result.unread === ledger.unread
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals, unread: ledger.unread, incomplete: ledger.incomplete.concat([line]) };
+}
+return { withObligation, withEvidence, withSource, withNothingToCheck, withRefusal, withUnread, withIncomplete };
+})();
+
+// trust/ledger-rules.ts
+const module_trust_ledger_rules = (() => {
+/**
+ * The decision behind every trust account's verdict, on plain data. An account records the inputs it was given
+ * (sources), what it had to check in them (obligations), what the tools' own output shows was checked (evidence), what
+ * it found wrong (refusals), the tool records it couldn't read (unread) and the sources it couldn't read whole
+ * (incomplete). It is justified only on positive evidence for every obligation, with every source accounted for:
+ * noticing nothing wrong is never enough. ledger.ts prints the lines; this file only decides, so LemmaScript proves it.
+ */
+/** Whether `among` holds a fact of `fact`'s kind and key. */
+function hasMatch(fact, among) {
+    //@ type k nat
+    // Note: the match rule itself, by kind and key, so a proof that imports this file can apply it.
+    //@ ensures \result <==> exists(j: nat, j < among.length && among[j].kind === fact.kind && among[j].key === fact.key)
+    let found = false;
+    let k = 0;
+    while (k < among.length) {
+        //@ invariant k <= among.length
+        //@ invariant found <==> exists(j: nat, j < k && among[j].kind === fact.kind && among[j].key === fact.key)
+        //@ decreases among.length - k
+        if (among[k].kind === fact.kind && among[k].key === fact.key)
+            found = true;
+        k = k + 1;
+    }
+    return found;
+}
+/** How many of `facts` have no fact of their kind and key in `among`. */
+function unmatchedCount(facts, among) {
+    //@ type i nat
+    // Note: a count, never negative, that is 0 exactly when every fact has a match, which problemCount's proof uses.
+    //@ ensures \result >= 0
+    //@ ensures \result === 0 <==> forall(m: nat, m < facts.length ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
+    let count = 0;
+    let i = 0;
+    while (i < facts.length) {
+        //@ invariant i <= facts.length
+        //@ invariant count >= 0
+        //@ invariant count === 0 <==> forall(m: nat, m < i ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
+        //@ decreases facts.length - i
+        if (!hasMatch(facts[i], among))
+            count = count + 1;
+        i = i + 1;
+    }
+    return count;
+}
+/** Whether the source `name` is accounted for: an obligation was enumerated from it, or `empty` lists it. */
+function accountedFor(name, obligations, empty) {
+    //@ type k nat
+    //@ type d nat
+    // Note: the rule itself, so a proof that imports this file can apply it.
+    //@ ensures \result <==> (exists(j: nat, j < obligations.length && obligations[j].source === name) || exists(d: nat, d < empty.length && empty[d] === name))
+    let found = false;
+    let k = 0;
+    while (k < obligations.length) {
+        //@ invariant k <= obligations.length
+        //@ invariant found <==> exists(j: nat, j < k && obligations[j].source === name)
+        //@ decreases obligations.length - k
+        if (obligations[k].source === name)
+            found = true;
+        k = k + 1;
+    }
+    let listed = false;
+    let d = 0;
+    while (d < empty.length) {
+        //@ invariant d <= empty.length
+        //@ invariant listed <==> exists(e: nat, e < d && empty[e] === name)
+        //@ decreases empty.length - d
+        if (empty[d] === name)
+            listed = true;
+        d = d + 1;
+    }
+    return found || listed;
+}
+/** How many of `sources` aren't accounted for. */
+function unaccountedCount(sources, obligations, empty) {
+    //@ type i nat
+    // Note: a count, never negative, that is 0 exactly when every source is accounted for, which problemCount's proof uses.
+    //@ ensures \result >= 0
+    //@ ensures \result === 0 <==> forall(s: nat, s < sources.length ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
+    let count = 0;
+    let i = 0;
+    while (i < sources.length) {
+        //@ invariant i <= sources.length
+        //@ invariant count >= 0
+        //@ invariant count === 0 <==> forall(s: nat, s < i ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
+        //@ decreases sources.length - i
+        if (!accountedFor(sources[i], obligations, empty))
+            count = count + 1;
+        i = i + 1;
+    }
+    return count;
+}
+/**
+ * How many problems the account's verdict names: each refusal, unread record and incomplete source, a missing set of
+ * sources, each source not accounted for, each obligation with no evidence of its kind and key, and each piece of
+ * evidence with no obligation.
+ */
+function problemCount(ledger) {
+    // Note: a count, never negative, which the verdict's last line names.
+    //@ ensures \result >= 0
+    // A trust account counts no problem when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
+    //@ ensures \result === 0 <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
+    let missing = 0;
+    if (ledger.sources.length === 0)
+        missing = 1;
+    const unaccounted = unaccountedCount(ledger.sources, ledger.obligations, ledger.empty);
+    const uncovered = unmatchedCount(ledger.obligations, ledger.evidence);
+    const stray = unmatchedCount(ledger.evidence, ledger.obligations);
+    return ledger.refusals.length + ledger.unread.length + ledger.incomplete.length + missing + unaccounted + uncovered + stray;
+}
+/** Whether the account is justified: it has no problem at all. */
+function justified(ledger) {
+    // A trust account is justified when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
+    //@ ensures \result <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
+    return problemCount(ledger) === 0;
+}
+return { hasMatch, unmatchedCount, accountedFor, unaccountedCount, problemCount, justified };
+})();
+
+// workflows/lib/printed-path.ts
+const module_workflows_lib_printed_path = (() => {
+/**
+ * How an account prints a path a project chose, and text a tool wrote. It imports nothing, since the committed trust
+ * gates carry it.
+ */
+/**
+ * A path as an account prints it: as it is, unless it holds a control character a terminal acts on (C0, DEL or C1) or
+ * starts with `"`. Then it is quoted as JSON writes a string, with DEL and each C1 control written as `\u00XX` too, so a
+ * name can't drive the terminal, and no two paths print alike.
+ */
+function printedPath(path) {
+    if (!/^"|[\u0000-\u001f\u007f-\u009f]/.test(path))
+        return path;
+    return JSON.stringify(path).replace(/[\u007f-\u009f]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+/**
+ * Text a tool wrote, in a log or its output, as a refusal or an account prints it: each C0 or C1 control as `\u{…}`,
+ * since a terminal acts on it (ESC and U+009B start a sequence, a newline starts a line the tool never wrote). DEL is
+ * left as it is: it starts no sequence, and JSON.stringify, which names a character a reader refuses, leaves it so too.
+ */
+const printedText = (text) => text.replace(/[\u0000-\u001f\u0080-\u009f]/g, char => `\\u{${char.charCodeAt(0).toString(16)}}`);
+/**
+ * The tail of what a tool wrote, as a refusal, an account or a message prints it: its line breaks (a line feed, or a
+ * carriage return right before one, as Windows ends a line) and tabs as they are, so a compiler's lines stay lines, and
+ * every other C0 or C1 control as `\u{…}`, as printedText writes it, since a terminal acts on it (ESC and U+009B start a
+ * sequence, any other carriage return writes over a line). DEL is left as it is, as printedText leaves it.
+ */
+const printedTail = (text) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u0080-\u009f]|\r(?!\n)/g, char => `\\u{${char.charCodeAt(0).toString(16)}}`);
+return { printedPath, printedText, printedTail };
+})();
+
+// trust/ledger.ts
+const module_trust_ledger = (() => {
+/**
+ * The ledger a trust account fills as it reads, and the verdict it ends with. An account records each input it was
+ * given (a source), each obligation it has to check, which names the source it was enumerated from, and each piece of
+ * evidence the tools' own output shows; each problem it finds, each tool record it can't read and each source it can't
+ * read whole, printing their lines as it goes. The verdict adds a line for a missing set of sources, each source not
+ * accounted for, each obligation with no evidence and each piece of evidence with no obligation, then the last line,
+ * which ledger-rules.ts decides: `trust account: justified` only on positive evidence for every obligation, with every
+ * source accounted for. A ledger's facts are private to it, so only this module adds to them or reads them, and only a
+ * ledger this module made can be judged. Each record goes through ledger-record-rules.ts, which says what it adds. It
+ * imports only those two rule files, so the committed trust gate can carry it.
+ */
+const { withEvidence, withIncomplete, withNothingToCheck, withObligation, withRefusal, withSource, withUnread } = module_trust_ledger_record_rules;
+const { accountedFor, hasMatch, justified, problemCount } = module_trust_ledger_rules;
+const { printedPath } = module_workflows_lib_printed_path;
+/** The last line of an account that holds, which the prove command and CI read. */
+const justifiedLine = "trust account: justified";
+/** The line for an obligation no evidence covers. */
+const uncoveredLine = (fact) => `UNPROVEN   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
+/**
+ * An entry a reader couldn't read, as an account prints it: without the control sequences and characters a terminal acts
+ * on (an ESC or 8-bit CSI sequence whole, then each C0 or C1 control and DEL), and at most 300 code points, ending in `…`
+ * when cut, so a line a tool printed can neither drive the terminal nor flood the account.
+ */
+function displayed(entry) {
+    // One pass that keeps at most 300 code points and stops at the 301st, so an entry's size never sets what it allocates.
+    const csi = /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/y;
+    let shown = "";
+    let kept = 0;
+    for (let at = 0; at < entry.length;) {
+        csi.lastIndex = at;
+        if (csi.test(entry)) {
+            at = csi.lastIndex;
+            continue;
+        }
+        const point = entry.codePointAt(at);
+        const width = point > 0xffff ? 2 : 1;
+        if (point > 0x1f && (point < 0x7f || point > 0x9f)) {
+            if (kept === 300)
+                return `${shown}…`;
+            shown += entry.slice(at, at + width);
+            kept++;
+        }
+        at += width;
+    }
+    return shown;
+}
+/** The line refusing a source the account wasn't given, which an obligation or a declaration named. */
+const unknownLine = (name) => `UNKNOWN    ${name}: not a source the account was given`;
+/** The line for evidence that covers no obligation. */
+const strayLine = (fact) => `STRAY      ${fact.where}  ${fact.kind} ${fact.key}: evidence for nothing the account had to check`;
+/** One trust account's ledger. A new one has no source, so nothing it could be justified on. */
+class TrustLedger {
+    #facts = { sources: [], empty: [], obligations: [], evidence: [], refusals: [], unread: [], incomplete: [] };
+    /**
+     * Records `name`, an input the account was given, which it must account for: by an obligation enumerated from it, or
+     * by its obligation source's word that it holds nothing to check. A name given again is recorded once.
+     */
+    source(name) {
+        this.#facts = withSource(name, this.#facts);
+    }
+    /**
+     * Records something the account has to check, enumerated from the source `from`: `kind` names what checks it, `key`
+     * which one, so that evidence of the same kind and key, and only that, covers it; `where` is only shown. A source the
+     * account wasn't given is a problem, and the line naming it comes back for the account to print.
+     */
+    obligation(from, kind, key, where) {
+        const line = unknownLine(from);
+        const known = this.#facts.sources.includes(from);
+        this.#facts = withObligation({ kind, key, source: from, where }, this.#facts, line);
+        return known ? undefined : line;
+    }
+    /** Records what the tools' own output shows was checked, for the obligation of the same kind and key. */
+    evidence(kind, key, where) {
+        this.#facts = withEvidence({ kind, key, source: "", where }, this.#facts);
+    }
+    /** Records a problem the account found, and gives back `line`, its line, for the account to print. */
+    refusal(line) {
+        this.#facts = withRefusal(line, this.#facts);
+        return line;
+    }
+    /** Records a tool record the account can't read, and gives back `line`, its line, for the account to print. */
+    unread(line) {
+        this.#facts = withUnread(line, this.#facts);
+        return line;
+    }
+    /** Records a source the account couldn't read whole, and gives back `line`, its line, for the account to print. */
+    incomplete(line) {
+        this.#facts = withIncomplete(line, this.#facts);
+        return line;
+    }
+    /**
+     * The records a tool-output reader read, after recording each record it couldn't read as unread, its line, `UNREAD`
+     * and `subject` before the reader's own words, added to `lines` for the account to print.
+     */
+    records(read, subject, lines) {
+        return this.readWhole(read, subject, lines).records;
+    }
+    /**
+     * What a tool-output reader read, whole but for the entries it couldn't read, for a reader whose result holds more than
+     * its records: each such entry is recorded as unread, its line, `UNREAD` and `subject` before the reader's own words as
+     * an account can show them (`displayed`), added to `lines` for the account to print, and the rest of the result comes
+     * back without them, so no account can count or fold them into another reason, with `complete`, whether there was
+     * none: a caller that must not build on a reading in part stops on it.
+     */
+    readWhole(read, subject, lines) {
+        const { unread, ...rest } = read;
+        for (const entry of unread)
+            lines.push(this.unread(`UNREAD     ${subject}: ${displayed(entry)}`));
+        return { ...rest, complete: unread.length === 0 };
+    }
+    /**
+     * Says that the obligation source read all of the source `name` and found nothing in it to check. Only that source
+     * calls it, after reading everything: a read that fails records the source as incomplete instead. A source the account
+     * wasn't given is a problem, and the line naming it comes back for the account to print.
+     */
+    nothingToCheck(name) {
+        const line = unknownLine(name);
+        const known = this.#facts.sources.includes(name);
+        this.#facts = withNothingToCheck(name, this.#facts, line);
+        return known ? undefined : line;
+    }
+    /**
+     * The lines the verdict adds after the account's own, ending with its last line, and whether the account holds: a
+     * line for a missing set of sources, each source not accounted for, each obligation no evidence of its kind and key
+     * covers, and each piece of evidence that covers no obligation, then `trust account: justified` only when the ledger
+     * has no problem at all, else how many. An account compared with a trust list (`against`, the list's file, as Verus's
+     * earlier layout keeps one) ends `trust account: matches <file>` where it holds, else `trust account: DIFFERS from <file>`.
+     */
+    verdict(against) {
+        const facts = this.#facts;
+        const lines = [];
+        if (facts.sources.length === 0)
+            lines.push("EMPTY      the account was given nothing to check: an account with no source proves nothing");
+        for (const name of facts.sources)
+            if (!accountedFor(name, facts.obligations, facts.empty))
+                lines.push(`SKIPPED    ${name}: no obligation was enumerated from it, and nothing says it holds none`);
+        for (const fact of facts.obligations)
+            if (!hasMatch(fact, facts.evidence))
+                lines.push(uncoveredLine(fact));
+        for (const fact of facts.evidence)
+            if (!hasMatch(fact, facts.obligations))
+                lines.push(strayLine(fact));
+        const holds = justified(facts);
+        if (against !== undefined)
+            lines.push(holds ? `trust account: matches ${printedPath(against)}` : `trust account: DIFFERS from ${printedPath(against)}`);
+        else
+            lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
+        return { lines, justified: holds };
+    }
+}
+return { justifiedLine, TrustLedger };
 })();
 
 // path-rules.ts
@@ -711,38 +1534,6 @@ function spotBackslashParentOnWindows() {
 return { slashedPrefix, fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashNameOnPosix, spotBackslashParentOnWindows };
 })();
 
-// workflows/lib/printed-path.ts
-const module_workflows_lib_printed_path = (() => {
-/**
- * How an account prints a path a project chose, and text a tool wrote. It imports nothing, since the committed trust
- * gates carry it.
- */
-/**
- * A path as an account prints it: as it is, unless it holds a control character a terminal acts on (C0, DEL or C1) or
- * starts with `"`. Then it is quoted as JSON writes a string, with DEL and each C1 control written as `\u00XX` too, so a
- * name can't drive the terminal, and no two paths print alike.
- */
-function printedPath(path) {
-    if (!/^"|[\u0000-\u001f\u007f-\u009f]/.test(path))
-        return path;
-    return JSON.stringify(path).replace(/[\u007f-\u009f]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
-}
-/**
- * Text a tool wrote, in a log or its output, as a refusal or an account prints it: each C0 or C1 control as `\u{…}`,
- * since a terminal acts on it (ESC and U+009B start a sequence, a newline starts a line the tool never wrote). DEL is
- * left as it is: it starts no sequence, and JSON.stringify, which names a character a reader refuses, leaves it so too.
- */
-const printedText = (text) => text.replace(/[\u0000-\u001f\u0080-\u009f]/g, char => `\\u{${char.charCodeAt(0).toString(16)}}`);
-/**
- * The tail of what a tool wrote, as a refusal, an account or a message prints it: its line breaks (a line feed, or a
- * carriage return right before one, as Windows ends a line) and tabs as they are, so a compiler's lines stay lines, and
- * every other C0 or C1 control as `\u{…}`, as printedText writes it, since a terminal acts on it (ESC and U+009B start a
- * sequence, any other carriage return writes over a line). DEL is left as it is, as printedText leaves it.
- */
-const printedTail = (text) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u0080-\u009f]|\r(?!\n)/g, char => `\\u{${char.charCodeAt(0).toString(16)}}`);
-return { printedPath, printedText, printedTail };
-})();
-
 // workflows/lib/repository-paths.ts
 const module_workflows_lib_repository_paths = (() => {
 /**
@@ -805,6 +1596,56 @@ function pathFrom(root, path) {
  */
 const shownPath = (root, path) => printedPath(repositoryPath(root, path) ?? pathFrom(root, path));
 return { realPathAsStored, repositoryPath, pathFrom, shownPath };
+})();
+
+// backends/gobra-kit/pin-data.ts
+const module_backends_gobra_kit_pin_data = (() => {
+// Pure pin data for Gobra's tools. It imports nothing, so the committed trust gate can carry it.
+/**
+ * The Gobra commit pinned for Go verification, built into a platform-independent fat jar (`gobra.jar`) with `sbt
+ * assembly` and run on the shared Temurin JRE 21 (`java-kit/pins.ts`). `antlr` and `sbt` are the pinned build-time
+ * tools `scripts/tools/gobra/build.sh` checks by SHA-256 before assembling `gobra.jar`.
+ */
+const gobraPin = {
+    tool: "gobra",
+    version: "baa53cceb32035d0edf36bad9f132a92a16d8d06",
+    commit: "baa53cceb32035d0edf36bad9f132a92a16d8d06",
+    repository: "https://github.com/viperproject/gobra.git",
+    javaRelease: 21,
+    antlr: {
+        version: "4.13.1",
+        url: "https://www.antlr.org/download/antlr-4.13.1-complete.jar",
+        sha256: "bc13a9c57a8dd7d5196888211e5ede657cb64a3ce968608697e4f668251a8487",
+    },
+    sbt: {
+        version: "1.13.0",
+        url: "https://github.com/sbt/sbt/releases/download/v1.13.0/sbt-1.13.0.tgz",
+        sha256: "06806805ffd26232727326216766ed4793b549f8c1e6ffeef2e610db7245b698",
+    },
+};
+const z3Release = "https://github.com/Z3Prover/z3/releases/download/z3-4.16.0";
+/**
+ * The Z3 release Gobra's Silicon backend is tested against (4.16.0, commit `ddb49568d3520e99799e364fb22f35fc67d887b1`).
+ * Each platform archive is checked by its GitHub Release SHA-256 before staging `bin/z3`.
+ */
+const gobraZ3Pin = {
+    tool: "gobra-z3",
+    version: "4.16.0",
+    commit: "ddb49568d3520e99799e364fb22f35fc67d887b1",
+    archives: {
+        "linux-x64": { url: `${z3Release}/z3-4.16.0-x64-glibc-2.39.zip`, sha256: "7288c49a5bd6dbafd7b0b0d1f65956b91672da24b08f09242919af159be3418e" },
+        "linux-arm64": { url: `${z3Release}/z3-4.16.0-arm64-glibc-2.38.zip`, sha256: "87fcd963d3eecb0f12cf1c3ef0ad74e84a3a7bd3caed5d94445645ef94ae6274" },
+        "darwin-arm64": { url: `${z3Release}/z3-4.16.0-arm64-osx-15.7.3.zip`, sha256: "41828fa07d5cb77bfaee326e8e6dac074f26329c09c633f9e66012bb917cf8ae" },
+        "darwin-x64": { url: `${z3Release}/z3-4.16.0-x64-osx-15.7.3.zip`, sha256: "d95519c4f3ed9393bb5f996e514c8f177bb148989bdfc32e95587f0307c4e7b0" },
+        "win32-x64": { url: `${z3Release}/z3-4.16.0-x64-win.zip`, sha256: "de4d813e47202394a093547dbdb5699ee076529aa853463e007539775cd7e836" },
+    },
+};
+/** Shared Temurin JRE tool name and version, kept in sync with `java-kit/pins.ts` (tested in `gobra-pins.test.ts`). */
+const gobraJavaPin = {
+    tool: "temurin-jre",
+    version: "21.0.13.1+2",
+};
+return { gobraPin, gobraZ3Pin, gobraJavaPin };
 })();
 
 // backends/trust-kit/c-rules.ts
@@ -2438,6 +3279,112 @@ function spotAgreedCommentLine() {
 return { trigraphChar, newlineLength, blanksLength, backslashLength, spliceWith, spliceLength, splicesFrom, trigraphAt, logicalChar, charLength, logicalNext, isWordChar, isDigitChar, isHexChar, prevAfter, wordBefore, unsettledBefore, unsettledChars, lineEndFrom, blockEndFrom, quoteCloseFrom, numberStep, numberEndFrom, isDelimiterChar, delimiterEndFrom, findFrom, rawQuoteAt, startStops, separatedNumber, stopsAt, plainKind, plainSpan, directiveEndFrom, cSpan, commentsFrom, maskFrom, readComments, readMask, isoC17, gnuC17, isoC23, gnuC23, spotURawPrefix, spotUpperURawPrefix, spotLRawPrefix, spotRawAfterIdentifier, spotSpaceDelimiter, spotAtDelimiterGcc, spotAtDelimiterClang, spotBacktickDelimiterGcc, spotBacktickDelimiterClang, spotTabVtFfSplice, spotTabVtFfBareOnly, spotMidLineHashNotDirective, spotTrigraphDirective, spotNoTrigraphDirective, spotDigitAfterLetter, spotDotDigitNumber, spotExponentSign, spotBlanksToTextEnd, spotNewlineToken, spotSpliceAtTextEnd, spotCrLfOneCharacter, spotCrLfSplice, spotNumberStopsAtQuote, spotTildeDelimiter, spotRawStringHidesComment, spotNoRawStringInIsoC, spotPrefixedRawString, spotSplicedRawPrefix, spotRefusedDelimiter, spotDollarDelimiterGcc, spotDollarDelimiterClang, spotMultiCharConstant, spotDigitSeparator, spotNoDigitSeparator, spotGnu17NoDigitSeparator, spotTrigraphEscape, spotTrigraphSplice, spotSpacedSplice, spotBareSpliceOnly, spotLfCrSpliceClang, spotLfCrSpliceGcc, spotDigraphDirective, spotBlockBeforeHash, spotLoneCarriageReturn, spotMaskedCode, spotMaskedComments, spotDollarBeforeRaw, spotNonAsciiBeforeRaw, spotBraceBeforeRaw, spotUcnBeforeRaw, spotPartUcnBeforeRaw, spotNonAsciiInNumber, spotDollarInNumber, spotUcnInNumber, spotUcnBeforeNumber, spotNoStopInC17, spotStopInDirective, spotDotNumberStops, spotLongUcnBeforeRaw, spotLongUcnInNumber, spotNamedUcnInNumber, spotBackslashBeforeURaw, spotBackslashBeforeUpperURaw, spotStopInDirectiveLiteral, spotNoRawStringInIsoC23, spotUnclosedRawEnd, spotStopToken, blanksRun, spliceAt, splicesRun, nextLogical, blockEnd, quoteClose, numberEnd, findText, lineEnd, rawQuote, stopAt, kindAt, spanPlain, directiveEnd, spanAt, readCText, agreeMask, agreeStarts, readingOf, allBlank, agreeReadings, lineBreaks, commentLines, spotCommentLineAfterCrLf, spotAgreedRawStringHidesComment, spotAgreedComment, spotAgreedCodeBlanksLiteral, spotAgreedUncommentedKeepsLiteral, spotAgreedCommentLine };
 })();
 
+// backends/trust-kit/go-lex.ts
+const module_backends_trust_kit_go_lex = (() => {
+/**
+ * Lexical masking for Go sources according to the Go Language Specification:
+ * - `//` line comments end at LF (`\n`), never U+2028/U+2029.
+ * - `/* ... *\/` block comments do not nest.
+ * - `` `...` `` raw string literals span multiple lines and have NO backslash escapes (so `` `\` `` closes at the second backtick).
+ * - `"..."` interpreted strings and `'...'` rune literals support `\` escapes and end at their closing quote or LF.
+ * - `#` does not open a preprocessor directive.
+ *
+ * Imports nothing, so the committed trust gate can bundle it cleanly.
+ */
+/**
+ * Masks `text` (assumed LF-normalized) into `code` (comments and literal contents blanked to spaces, newlines kept),
+ * `uncommented` (only comments blanked to spaces, newlines kept), and every `//` line comment with its 1-based line.
+ */
+function maskGoSource(text) {
+    const codeChars = [];
+    const plainChars = [];
+    const comments = [];
+    let line = 1;
+    let i = 0;
+    const pushBlank = (slice, target) => {
+        for (let k = 0; k < slice.length; k++)
+            target.push(slice[k] === "\n" ? "\n" : " ");
+    };
+    while (i < text.length) {
+        const ch = text[i];
+        const next = text[i + 1];
+        if (ch === "/" && next === "/") {
+            const start = i;
+            const startLine = line;
+            while (i < text.length && text[i] !== "\n")
+                i++;
+            const raw = text.slice(start, i);
+            pushBlank(raw, codeChars);
+            pushBlank(raw, plainChars);
+            comments.push({ line: startLine, text: raw });
+            continue;
+        }
+        if (ch === "/" && next === "*") {
+            const start = i;
+            i += 2;
+            while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) {
+                if (text[i] === "\n")
+                    line++;
+                i++;
+            }
+            if (i < text.length)
+                i += 2;
+            const raw = text.slice(start, i);
+            pushBlank(raw, codeChars);
+            pushBlank(raw, plainChars);
+            continue;
+        }
+        if (ch === "`") {
+            const start = i;
+            i++;
+            while (i < text.length && text[i] !== "`") {
+                if (text[i] === "\n")
+                    line++;
+                i++;
+            }
+            if (i < text.length)
+                i++;
+            const lit = text.slice(start, i);
+            codeChars.push("`");
+            const closed = lit.length > 1 && lit.endsWith("`");
+            pushBlank(lit.slice(1, closed ? -1 : undefined), codeChars);
+            if (closed)
+                codeChars.push("`");
+            plainChars.push(lit);
+            continue;
+        }
+        if (ch === '"' || ch === "'") {
+            const quote = ch;
+            const start = i;
+            i++;
+            while (i < text.length && text[i] !== quote && text[i] !== "\n") {
+                if (text[i] === "\\" && i + 1 < text.length)
+                    i += 2;
+                else
+                    i++;
+            }
+            if (i < text.length && text[i] === quote)
+                i++;
+            const lit = text.slice(start, i);
+            codeChars.push(quote);
+            const closed = lit.length > 1 && lit.endsWith(quote);
+            pushBlank(lit.slice(1, closed ? -1 : undefined), codeChars);
+            if (closed)
+                codeChars.push(quote);
+            plainChars.push(lit);
+            continue;
+        }
+        if (ch === "\n")
+            line++;
+        codeChars.push(ch);
+        plainChars.push(ch);
+        i++;
+    }
+    return { code: codeChars.join(""), uncommented: plainChars.join(""), comments };
+}
+return { maskGoSource };
+})();
+
 // backends/trust-kit/trust-mask-rules.ts
 const module_backends_trust_kit_trust_mask_rules = (() => {
 /**
@@ -3674,6 +4621,7 @@ const module_backends_trust_kit_sites = (() => {
  */
 const { shownPath } = module_workflows_lib_repository_paths;
 const { agreeReadings, commentLines } = module_backends_trust_kit_c_rules;
+const { maskGoSource } = module_backends_trust_kit_go_lex;
 const { attributeLineFlags, maskText } = module_backends_trust_kit_trust_mask_rules;
 const { anchorIndex, blockStart, commentOnlyLine, isTrustedText, siteOrder, siteStanding, strayComments, strayInSource } = module_backends_trust_kit_site_rules;
 /** The text of `source` as it is written: each line with the line end it is written with, byte for byte. */
@@ -3685,6 +4633,8 @@ function maskSource(text, language) {
         const lines = commentLines(text, agreed.starts);
         return { code: agreed.code, uncommented: agreed.uncommented, comments: agreed.starts.map((start, index) => ({ line: lines[index], text: text.slice(start, agreed.ends[index]) })) };
     }
+    if (language === "go")
+        return maskGoSource(text);
     const masked = maskText(text, language !== "typescript", language === "csharp");
     const comments = masked.starts.map((start, index) => ({ line: masked.lines[index], text: text.slice(start, masked.ends[index]) }));
     return { code: masked.code, uncommented: masked.uncommented, comments };
@@ -3790,6 +4740,1549 @@ function matchTrusted(sites, sources, owned, root) {
     return { lines, problems };
 }
 return { writtenText, maskSource, readSourceText, isTrusted, blockTop, trustedBetween, matchTrusted };
+})();
+
+// backends/gobra/annotations.ts
+const module_backends_gobra_annotations = (() => {
+/**
+ * Lexes a Go source according to the Go lexical spec: `//` line comments, non-nested `/* ... *\/` block comments,
+ * `"..."` interpreted strings, `` `...` `` multi-line raw strings (no escapes), and `'...'` rune literals.
+ */
+function scanGoSource(rawText) {
+    const text = rawText.replace(/\r\n?/g, "\n");
+    const codeChars = [];
+    const uncommentedChars = [];
+    const comments = [];
+    let line = 1;
+    let i = 0;
+    const pushBlank = (slice, target) => {
+        for (let k = 0; k < slice.length; k++)
+            target.push(slice[k] === "\n" ? "\n" : " ");
+    };
+    while (i < text.length) {
+        const ch = text[i];
+        const next = text[i + 1];
+        if (ch === "/" && next === "/") {
+            const start = i;
+            const startLine = line;
+            while (i < text.length && text[i] !== "\n")
+                i++;
+            const raw = text.slice(start, i);
+            pushBlank(raw, codeChars);
+            pushBlank(raw, uncommentedChars);
+            const annotation = raw.startsWith("//@");
+            comments.push({ line: startLine, kind: "line", annotation, raw, body: annotation ? raw.slice(3) : "" });
+            continue;
+        }
+        if (ch === "/" && next === "*") {
+            const start = i;
+            const startLine = line;
+            i += 2;
+            while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) {
+                if (text[i] === "\n")
+                    line++;
+                i++;
+            }
+            if (i < text.length)
+                i += 2;
+            const raw = text.slice(start, i);
+            pushBlank(raw, codeChars);
+            pushBlank(raw, uncommentedChars);
+            const annotation = raw.startsWith("/*@") && raw.endsWith("@*/") && raw.length >= 6;
+            comments.push({ line: startLine, kind: "block", annotation, raw, body: annotation ? raw.slice(3, -3) : "" });
+            continue;
+        }
+        if (ch === "`") {
+            const start = i;
+            i++;
+            while (i < text.length && text[i] !== "`") {
+                if (text[i] === "\n")
+                    line++;
+                i++;
+            }
+            if (i < text.length)
+                i++;
+            const lit = text.slice(start, i);
+            codeChars.push("`");
+            pushBlank(lit.slice(1, lit.endsWith("`") ? -1 : undefined), codeChars);
+            if (lit.length > 1 && lit.endsWith("`"))
+                codeChars.push("`");
+            uncommentedChars.push(lit);
+            continue;
+        }
+        if (ch === '"' || ch === "'") {
+            const quote = ch;
+            const start = i;
+            i++;
+            while (i < text.length && text[i] !== quote && text[i] !== "\n") {
+                if (text[i] === "\\" && i + 1 < text.length)
+                    i += 2;
+                else
+                    i++;
+            }
+            if (i < text.length && text[i] === quote)
+                i++;
+            const lit = text.slice(start, i);
+            codeChars.push(quote);
+            pushBlank(lit.slice(1, lit.endsWith(quote) ? -1 : undefined), codeChars);
+            if (lit.length > 1 && lit.endsWith(quote))
+                codeChars.push(quote);
+            uncommentedChars.push(lit);
+            continue;
+        }
+        if (ch === "\n")
+            line++;
+        codeChars.push(ch);
+        uncommentedChars.push(ch);
+        i++;
+    }
+    return { code: codeChars.join(""), uncommented: uncommentedChars.join(""), comments };
+}
+/** Contract clause keywords whose expressions state a function or method's contract. */
+const contractClausePattern = /^\s*(?:requires|ensures|preserves)\b(.*)$/;
+/** Extracts Gobra contract clause expressions (`requires`, `ensures`, `preserves`) from `text`. */
+function gobraContractClauses(text) {
+    const { comments } = scanGoSource(text);
+    const clauses = [];
+    for (const comment of comments) {
+        if (!comment.annotation)
+            continue;
+        for (const part of comment.body.split("\n")) {
+            const match = contractClausePattern.exec(part);
+            if (match?.[1]?.trim())
+                clauses.push(match[1].trim());
+        }
+    }
+    return clauses;
+}
+/**
+ * Finds lines in a Go or Gobra source that carry assumption, escape, or cheat-catalogue markers for `report` to show
+ * an agent. Never a verdict on its own.
+ */
+function gobraMarkers(text) {
+    const normalized = text.replace(/\r\n?/g, "\n");
+    const rawLines = normalized.split("\n");
+    const markers = [];
+    for (let index = 0; index < rawLines.length; index++) {
+        const lineText = rawLines[index];
+        if (lineText.includes("##(")) {
+            markers.push({ line: index + 1, marker: "in-file Gobra CLI directive ##(...)", text: lineText.trim() });
+        }
+    }
+    const { code, uncommented, comments } = scanGoSource(normalized);
+    for (const comment of comments) {
+        if (!comment.annotation)
+            continue;
+        const bodyLines = comment.body.split("\n");
+        for (let offset = 0; offset < bodyLines.length; offset++) {
+            const part = bodyLines[offset];
+            const lineNo = comment.line + offset;
+            const trimmed = (rawLines[lineNo - 1] ?? part).trim();
+            if (/\bassume\b/.test(part))
+                markers.push({ line: lineNo, marker: "assume", text: trimmed });
+            if (/\binhale\b/.test(part))
+                markers.push({ line: lineNo, marker: "inhale", text: trimmed });
+            if (/\btrusted\b/.test(part))
+                markers.push({ line: lineNo, marker: "trusted", text: trimmed });
+            if (/\baxiom\b/.test(part))
+                markers.push({ line: lineNo, marker: "axiom", text: trimmed });
+            if (/\boutline\b/.test(part))
+                markers.push({ line: lineNo, marker: "outline", text: trimmed });
+            if (/\bbackend\s*\[/.test(part))
+                markers.push({ line: lineNo, marker: "backend[...]", text: trimmed });
+        }
+    }
+    const codeLines = code.split("\n");
+    const uncommentedLines = uncommented.split("\n");
+    for (let index = 0; index < codeLines.length; index++) {
+        const lineNo = index + 1;
+        const trimmed = (rawLines[index] ?? "").trim();
+        if (/\bfloat(?:32|64)\b/.test(codeLines[index])) {
+            markers.push({ line: lineNo, marker: "float32/float64", text: trimmed });
+        }
+        const un = uncommentedLines[index] ?? "";
+        if (/(?:^|\s)import\s+"C"|^\s*"C"\s*$/.test(un)) {
+            markers.push({ line: lineNo, marker: 'import "C" (cgo)', text: trimmed });
+        }
+        if (/(?:^|\s)import\s+(?:[A-Za-z_.]\w*\s+)?"unsafe"|^\s*(?:[A-Za-z_.]\w*\s+)?"unsafe"\s*$/.test(un)) {
+            markers.push({ line: lineNo, marker: 'import "unsafe"', text: trimmed });
+        }
+    }
+    return markers;
+}
+return { scanGoSource, gobraContractClauses, gobraMarkers };
+})();
+
+// backends/gobra/soundness.ts
+const module_backends_gobra_soundness = (() => {
+const { scanGoSource } = module_backends_gobra_annotations;
+/**
+ * Checks a Go or Gobra file for constructs that the pinned Gobra accepts unsoundly or can use to bypass verification:
+ * - Raw `##(...)` in-file CLI directives (`Gobra.scala:266`), which can pass `--noVerify` and exit 0.
+ * - `outline(...)` blocks (`OverflowChecksTransform.scala:142`), whose bodies skip `--overflow`.
+ * - `float32` / `float64` (`FloatEncoding.scala:32-40`), encoded as uninterpreted Viper ints where `NaN == NaN`.
+ * - `backend[...]` Viper backend annotations (`GobraParser.g4:198`).
+ * - `import "C"` (`cgo`) and `import "unsafe"`.
+ * - `assume` and `inhale` statements in Gobra annotations.
+ */
+function gobraSoundnessProblems(file, rawText) {
+    const normalized = rawText.replace(/\r\n?/g, "\n");
+    const rawLines = normalized.split("\n");
+    const problems = [];
+    for (let index = 0; index < rawLines.length; index++) {
+        if (rawLines[index].includes("##(")) {
+            problems.push({
+                file,
+                line: index + 1,
+                kind: "directive",
+                message: `${file}:${index + 1}: contains raw Gobra in-file CLI directive ##(...), which can inject flags such as --noVerify and skip verification`,
+            });
+        }
+    }
+    const { code, uncommented, comments } = scanGoSource(normalized);
+    for (const comment of comments) {
+        if (!comment.annotation)
+            continue;
+        const bodyLines = comment.body.split("\n");
+        for (let offset = 0; offset < bodyLines.length; offset++) {
+            const part = bodyLines[offset];
+            const line = comment.line + offset;
+            if (/\boutline\b/.test(part)) {
+                problems.push({
+                    file,
+                    line,
+                    kind: "outline",
+                    message: `${file}:${line}: uses Gobra outline(...), whose body bypasses --overflow checking in the pinned Gobra`,
+                });
+            }
+            if (/\bbackend\s*\[/.test(part)) {
+                problems.push({
+                    file,
+                    line,
+                    kind: "backend-annotation",
+                    message: `${file}:${line}: uses Gobra backend[...] annotation, which passes unchecked pragmas to Viper`,
+                });
+            }
+            if (/\bassume\b/.test(part)) {
+                problems.push({
+                    file,
+                    line,
+                    kind: "assume",
+                    message: `${file}:${line}: uses Gobra assume, which introduces an unproven assumption`,
+                });
+            }
+            if (/\binhale\b/.test(part)) {
+                problems.push({
+                    file,
+                    line,
+                    kind: "inhale",
+                    message: `${file}:${line}: uses Gobra inhale, which introduces unproven permissions or facts`,
+                });
+            }
+        }
+    }
+    const codeLines = code.split("\n");
+    const uncommentedLines = uncommented.split("\n");
+    for (let index = 0; index < codeLines.length; index++) {
+        const line = index + 1;
+        if (/\bfloat(?:32|64)\b/.test(codeLines[index])) {
+            problems.push({
+                file,
+                line,
+                kind: "float",
+                message: `${file}:${line}: uses float32/float64, which the pinned Gobra encodes as uninterpreted Int (so NaN == NaN proves true)`,
+            });
+        }
+        const un = uncommentedLines[index] ?? "";
+        if (/(?:^|\s)import\s+"C"|^\s*"C"\s*$/.test(un)) {
+            problems.push({
+                file,
+                line,
+                kind: "cgo",
+                message: `${file}:${line}: imports "C" (cgo), which Gobra does not verify`,
+            });
+        }
+        if (/(?:^|\s)import\s+(?:[A-Za-z_.]\w*\s+)?"unsafe"|^\s*(?:[A-Za-z_.]\w*\s+)?"unsafe"\s*$/.test(un)) {
+            problems.push({
+                file,
+                line,
+                kind: "unsafe",
+                message: `${file}:${line}: imports "unsafe", which breaks Gobra's memory model`,
+            });
+        }
+    }
+    return problems;
+}
+return { gobraSoundnessProblems };
+})();
+
+// backends/gobra/stats.ts
+const module_backends_gobra_stats = (() => {
+/** Extracts Gobra error lines from combined output for refusal reasons and summaries. */
+function gobraErrorLines(output) {
+    const lines = output.replace(/\r\n?/g, "\n").split("\n");
+    const errors = [];
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (line.includes("Error at:") || line.includes("ERROR viper.gobra.") || line.includes("Exception:") || line.includes("LogicException")) {
+            errors.push(line.trim());
+            const next = lines[i + 1]?.trim();
+            if (line.includes("Error at:") && next && !next.startsWith("0") && !next.startsWith("1") && !next.startsWith("2")) {
+                errors.push(next);
+            }
+        }
+    }
+    return errors;
+}
+/** Parses `stats.json` written by Gobra's `--gobraDirectory`. */
+function parseGobraStats(text) {
+    const parsed = JSON.parse(text);
+    if (!Array.isArray(parsed))
+        throw new Error("Gobra stats.json is not a JSON array");
+    return parsed;
+}
+return { gobraErrorLines, parseGobraStats };
+})();
+
+// backends/gobra/unit.ts
+const module_backends_gobra_unit = (() => {
+/** Whether `path` is a Go or Gobra file that Gobra reads as input. */
+const isGoFile = (path) => /\.(?:go|gobra)$/i.test(path);
+/** Whether `path` is a production Go source file (neither a `_test.go` file nor a `.gobra` spec file). */
+const isGoSource = (path) => /\.go$/i.test(path) && !/_test\.go$/i.test(path);
+/** Whether `path` is a PDD Kit SPOT file (`*_spots_test.go`), verified by Gobra without importing `testing`. */
+const isGoSpotFile = (path) => /_spots_test\.go$/i.test(path);
+/** Whether `path` is a PDD Kit refuted SPOT file (`*_refute_*.go`), guarded by `//go:build pdd_refute_<name>`. */
+const isGoRefuteFile = (path) => /_refute_[^/\\]*\.go$/i.test(path);
+/** The nearest folder at or above `file` (stopping at `stop`) that holds `go.mod`, or `stop` when none does. */
+function goModuleRoot(file, stop) {
+    const top = resolve(stop);
+    let dir = dirname(resolve(top, file));
+    while (dir.startsWith(top)) {
+        if (existsSync(join(dir, "go.mod")))
+            return dir;
+        const parent = dirname(dir);
+        if (parent === dir)
+            break;
+        dir = parent;
+    }
+    return top;
+}
+/** The module path declared by `go.mod` in `moduleRoot`, or `""` when absent or unreadable. */
+function goModuleName(moduleRoot) {
+    try {
+        const text = readFileSync(join(moduleRoot, "go.mod"), "utf8");
+        const match = /^\s*module\s+("([^"]+)"|(\S+))/m.exec(text);
+        return match?.[2] ?? match?.[3] ?? "";
+    }
+    catch {
+        return "";
+    }
+}
+/** Every `.go` and `.gobra` file belonging to `unit` (including SPOT files when present), deduplicated in order. */
+function gobraUnitFiles(unit) {
+    const seen = new Set();
+    const out = [];
+    for (const file of [...unit.files, ...(unit.spots ?? [])]) {
+        if (!isGoFile(file) || seen.has(file))
+            continue;
+        seen.add(file);
+        out.push(file);
+    }
+    return out;
+}
+return { isGoFile, isGoSource, isGoSpotFile, isGoRefuteFile, goModuleRoot, goModuleName, gobraUnitFiles };
+})();
+
+// backends/gobra/trust.ts
+const module_backends_gobra_trust = (() => {
+/**
+ * Gobra's trust gate, which `pdd-kit tool gobra trust` and the committed `.github/pdd-kit/trust-gate.mjs` run so local
+ * proofs and CI decide alike. It checks:
+ *
+ * - Soundness hazards in every input file (`##(...)` in-file CLI directives, `outline(...)`, `backend[...]`,
+ *   `float32`/`float64`, `import "C"`, `import "unsafe"`, `assume`, and `inhale`), refusing them regardless of any
+ *   `// TRUSTED:` comment.
+ * - Every `//@ trusted` / `/*@ ... trusted ... @*\/` annotation, bodyless top-level `func` declaration, and domain
+ *   `axiom` carries its own `// TRUSTED: <why>` comment directly above it, and no `// TRUSTED:` comment sits on
+ *   nothing (`matchTrusted`).
+ * - Gobra's own `stats.json` (run with `--overflow --noassumeInjectivityOnInhale --checkConsistency`) exits 0 with no
+ *   errors, accounts for every declared function and method, and reports `verified: true` and `success: true` on every
+ *   non-trusted, non-abstract member with a body.
+ * - Stock Go package parity (`go list -json` and `go build`) confirms every verified `.go` file is compiled by the host
+ *   build, `*_spots_test.go` files are part of `TestGoFiles`, `CgoFiles` is empty, and the package builds cleanly.
+ * - Positive SPOTs (`// pdd_spot`) are verified cleanly without being `trusted`, and sibling refuted SPOTs
+ *   (`*_refute_*.go` with `//go:build pdd_refute_<name>`) fail Gobra verification.
+ *
+ * Imports only Node built-ins and trust-kit-safe modules so the committed `trust-gate.mjs` can bundle it.
+ */
+const { commandProgram, notOnPath, resolveProgram, spawnProgram } = module_program_launch;
+const { TrustLedger } = module_trust_ledger;
+const { shownPath } = module_workflows_lib_repository_paths;
+const { gobraJavaPin, gobraPin, gobraZ3Pin } = module_backends_gobra_kit_pin_data;
+const { matchTrusted, readSourceText } = module_backends_trust_kit_sites;
+const { scanGoSource } = module_backends_gobra_annotations;
+const { gobraSoundnessProblems } = module_backends_gobra_soundness;
+const { gobraErrorLines, parseGobraStats } = module_backends_gobra_stats;
+const { goModuleName, goModuleRoot, isGoRefuteFile, isGoSpotFile } = module_backends_gobra_unit;
+/** Node's own process runner, as the committed trust gate runs external tools. */
+const spawnRun = (argv, cwd, env) => new Promise(done => {
+    const file = commandProgram(argv[0], cwd, env ?? process.env);
+    if (file === undefined)
+        return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
+    const child = spawnProgram(file, argv.slice(1), { cwd, env: env ?? process.env, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", chunk => { stdout += String(chunk); });
+    child.stderr.on("data", chunk => { stderr += String(chunk); });
+    child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
+    child.on("close", code => done({ code, stdout, stderr }));
+});
+/** Resolves the pinned Temurin JRE, `gobra.jar`, and `gobra-z3` inside `PDD_KIT_TOOLS_HOME`. */
+function resolvePinnedGobraTools(env = process.env) {
+    const toolsHome = env.PDD_KIT_TOOLS_HOME || join(homedir(), ".pdd-kit", "tools");
+    const jreDir = join(toolsHome, gobraJavaPin.tool, gobraJavaPin.version);
+    const java = existsSync(join(jreDir, "bin", "java"))
+        ? join(jreDir, "bin", "java")
+        : existsSync(join(jreDir, "bin", "java.exe"))
+            ? join(jreDir, "bin", "java.exe")
+            : undefined;
+    if (!java)
+        return `pinned Temurin JRE ${gobraJavaPin.version} is missing in ${jreDir}: run the Gobra backend's install command first`;
+    const jar = join(toolsHome, gobraPin.tool, gobraPin.version, "gobra.jar");
+    if (!existsSync(jar))
+        return `pinned gobra.jar (${gobraPin.version}) is missing at ${jar}: run the Gobra backend's install command first`;
+    const z3Dir = join(toolsHome, gobraZ3Pin.tool, gobraZ3Pin.version, "bin");
+    const z3 = existsSync(join(z3Dir, "z3"))
+        ? join(z3Dir, "z3")
+        : existsSync(join(z3Dir, "z3.exe"))
+            ? join(z3Dir, "z3.exe")
+            : undefined;
+    if (!z3)
+        return `pinned gobra-z3 ${gobraZ3Pin.version} is missing in ${z3Dir}: run the Gobra backend's install command first`;
+    return { java, jar, z3 };
+}
+/** First non-comment, non-blank code line at or after `fromLine` (1-based), stopping at a blank line. */
+function nextCodeLine(source, fromLine) {
+    for (let line = fromLine; line <= source.code.length; line++) {
+        const code = source.code[line - 1] ?? "";
+        if (code.trim().length > 0)
+            return line;
+        if (!source.inBlock[line - 1])
+            return undefined;
+    }
+    return undefined;
+}
+/**
+ * Finds top-level `func` declarations in Go `code` (comments and string/rune contents already blanked to spaces)
+ * along with their 1-based line number and whether they lack a `{ ... }` body.
+ */
+function scanGoTopLevelFuncs(codeLines) {
+    const joined = codeLines.join("\n");
+    const funcs = [];
+    let braceDepth = 0;
+    let line = 1;
+    let i = 0;
+    while (i < joined.length) {
+        const ch = joined[i];
+        if (ch === "\n") {
+            line++;
+            i++;
+            continue;
+        }
+        if (ch === "{") {
+            braceDepth++;
+            i++;
+            continue;
+        }
+        if (ch === "}") {
+            if (braceDepth > 0)
+                braceDepth--;
+            i++;
+            continue;
+        }
+        if (braceDepth === 0 && ch === "f" && joined.slice(i, i + 4) === "func") {
+            const prev = i > 0 ? joined[i - 1] : "\n";
+            const next = joined[i + 4] ?? "";
+            if (!/[A-Za-z0-9_]/.test(prev) && (next === " " || next === "\t" || next === "(")) {
+                const declLine = line;
+                let k = i + 4;
+                const skipWs = () => {
+                    while (k < joined.length && (joined[k] === " " || joined[k] === "\t"))
+                        k++;
+                };
+                const skipBalanced = (open, close) => {
+                    let depth = 0;
+                    while (k < joined.length) {
+                        if (joined[k] === "\n")
+                            line++;
+                        if (joined[k] === open)
+                            depth++;
+                        else if (joined[k] === close) {
+                            depth--;
+                            if (depth === 0) {
+                                k++;
+                                return;
+                            }
+                        }
+                        k++;
+                    }
+                };
+                skipWs();
+                // Optional receiver: `func (r *T) Name(...)`
+                if (joined[k] === "(") {
+                    skipBalanced("(", ")");
+                    skipWs();
+                }
+                const nameMatch = /^[A-Za-z_][A-Za-z0-9_]*/.exec(joined.slice(k));
+                if (nameMatch) {
+                    const name = nameMatch[0];
+                    k += name.length;
+                    // Scan signature until `{` (body) or newline/semicolon at paren/bracket depth 0 (bodyless).
+                    let parenDepth = 0;
+                    let bracketDepth = 0;
+                    let bodyless = true;
+                    while (k < joined.length) {
+                        const c = joined[k];
+                        if (c === "(")
+                            parenDepth++;
+                        else if (c === ")" && parenDepth > 0)
+                            parenDepth--;
+                        else if (c === "[")
+                            bracketDepth++;
+                        else if (c === "]" && bracketDepth > 0)
+                            bracketDepth--;
+                        else if (parenDepth === 0 && bracketDepth === 0) {
+                            if (c === "{") {
+                                bodyless = false;
+                                braceDepth++;
+                                k++;
+                                break;
+                            }
+                            if (c === "\n") {
+                                line++;
+                                k++;
+                                break;
+                            }
+                            if (c === ";") {
+                                k++;
+                                break;
+                            }
+                        }
+                        if (c === "\n")
+                            line++;
+                        k++;
+                    }
+                    funcs.push({ name, line: declLine, bodyless });
+                    i = k;
+                    continue;
+                }
+            }
+        }
+        i++;
+    }
+    return funcs;
+}
+/** Finds functions directly marked with a `// pdd_spot` line comment in `source`. */
+function scanPositiveSpots(source, funcs) {
+    const byLine = new Map();
+    for (const fn of funcs)
+        byLine.set(fn.line, fn);
+    const spots = [];
+    for (const comment of source.comments) {
+        if (!/^\/\/\s*pdd_spot\b/.test(comment.text.trim()))
+            continue;
+        const targetLine = nextCodeLine(source, comment.line + 1);
+        const fn = targetLine !== undefined ? byLine.get(targetLine) : undefined;
+        if (fn)
+            spots.push({ name: fn.name, line: fn.line });
+    }
+    return spots;
+}
+/** Builds Gobra CLI arguments for verifying `files` with `--overflow`, `--noassumeInjectivityOnInhale`, and `--checkConsistency`. */
+function gobraArgv(tools, files, moduleRoot, moduleName, statsDir) {
+    const argv = [
+        tools.java,
+        "-Xss128m",
+        "-Dfile.encoding=UTF-8",
+        "-jar",
+        tools.jar,
+        "--backend",
+        "SILICON",
+        "--z3Exe",
+        tools.z3,
+        "--overflow",
+        "--noassumeInjectivityOnInhale",
+        "--checkConsistency",
+        "--include",
+        moduleRoot,
+    ];
+    if (moduleName)
+        argv.push("--module", moduleName);
+    if (statsDir)
+        argv.push("--gobraDirectory", statsDir);
+    argv.push("-i", ...files);
+    return argv;
+}
+/** Returns a clean child environment without `JAVA_TOOL_OPTIONS` or `Z3_EXE`. */
+function cleanGobraEnv() {
+    const env = { ...process.env };
+    delete env.JAVA_TOOL_OPTIONS;
+    delete env.Z3_EXE;
+    return env;
+}
+/** Extracts the unqualified Go function or method name from Gobra's package/receiver-qualified `stats.json` `name`. */
+function memberShortName(member) {
+    const withoutPkg = member.pkg && member.name.startsWith(`${member.pkg}.`)
+        ? member.name.slice(member.pkg.length + 1)
+        : member.name;
+    const dot = withoutPkg.lastIndexOf(".");
+    return dot >= 0 ? withoutPkg.slice(dot + 1) : withoutPkg;
+}
+/** Runs `gobra`'s full trust gate over `options.files` and returns the formatted ledger account and verdict. */
+async function gobraTrust(options) {
+    const root = resolve(options.root);
+    const files = options.files.map(file => resolve(file));
+    const show = (path) => shownPath(root, path);
+    const run = options.run ?? spawnRun;
+    const ledger = new TrustLedger();
+    const lines = [];
+    const fail = (line) => { lines.push(ledger.refusal(line)); };
+    const sources = new Map();
+    const funcsByFile = new Map();
+    const spotsByFile = new Map();
+    const sites = [];
+    let trustedAnnotationCount = 0;
+    let bodylessDeclCount = 0;
+    for (const file of files) {
+        const shown = show(file);
+        ledger.source(shown);
+        const text = await readFile(file, "utf8").catch(() => undefined);
+        if (text === undefined) {
+            lines.push(ledger.incomplete(`PROBLEM    ${shown} can't be read`));
+            continue;
+        }
+        const source = readSourceText(file, text, "go");
+        sources.set(file, source);
+        // 1. Unconditional soundness refusals (no // TRUSTED: can excuse these).
+        for (const problem of gobraSoundnessProblems(shown, text)) {
+            fail(`UNSOUND    ${problem.message}`);
+        }
+        // 2. Scan top-level functions and positive SPOTs.
+        const funcs = scanGoTopLevelFuncs(source.code);
+        funcsByFile.set(file, funcs);
+        spotsByFile.set(file, scanPositiveSpots(source, funcs));
+        // 3. Scan Gobra annotations for `trusted` and domain `axiom` sites.
+        const trustedDeclLines = new Set();
+        const scanned = scanGoSource(text);
+        for (const comment of scanned.comments) {
+            if (!comment.annotation)
+                continue;
+            const bodyLines = comment.body.split("\n");
+            for (let offset = 0; offset < bodyLines.length; offset++) {
+                const part = bodyLines[offset];
+                const lineNo = comment.line + offset;
+                if (/\btrusted\b/.test(part)) {
+                    trustedAnnotationCount++;
+                    const declLine = nextCodeLine(source, lineNo);
+                    if (declLine !== undefined)
+                        trustedDeclLines.add(declLine);
+                    sites.push({
+                        label: "//@ trusted, which Gobra skips verifying",
+                        source,
+                        anchors: declLine !== undefined ? [declLine, lineNo] : [lineNo],
+                    });
+                }
+                if (/^\s*axiom\b/.test(part)) {
+                    sites.push({
+                        label: "Gobra domain axiom, which Gobra assumes without proof",
+                        source,
+                        anchors: comment.kind === "block" ? [comment.line, lineNo] : [lineNo],
+                    });
+                }
+            }
+        }
+        // 4. Bodyless top-level Go declarations (e.g. external stubs without `//@ trusted`).
+        for (const fn of funcs) {
+            if (!fn.bodyless || trustedDeclLines.has(fn.line))
+                continue;
+            bodylessDeclCount++;
+            sites.push({
+                label: `bodyless Go declaration ${fn.name}, which Gobra takes on trust`,
+                source,
+                anchors: [fn.line],
+            });
+        }
+    }
+    // 5. Obtain Gobra output + stats.json (from --stats or by running pinned Gobra).
+    let stats;
+    let toolsForRefute = options.tools;
+    const moduleRoot = files.length ? goModuleRoot(files[0], root) : root;
+    const moduleName = goModuleName(moduleRoot);
+    if (options.statsPath !== undefined) {
+        const rawStats = await readFile(resolve(options.statsPath), "utf8").catch(() => undefined);
+        if (rawStats === undefined) {
+            lines.push(ledger.incomplete(`GOBRA      ${show(resolve(options.statsPath))} can't be read`));
+        }
+        else {
+            try {
+                stats = parseGobraStats(rawStats);
+            }
+            catch (error) {
+                lines.push(ledger.unread(`UNREAD     ${show(resolve(options.statsPath))}: ${error instanceof Error ? error.message : String(error)}`));
+            }
+        }
+        if (options.logPath !== undefined) {
+            const logText = await readFile(resolve(options.logPath), "utf8").catch(() => undefined);
+            if (logText === undefined) {
+                lines.push(ledger.incomplete(`GOBRA      ${show(resolve(options.logPath))} can't be read`));
+            }
+            else {
+                for (const err of gobraErrorLines(logText))
+                    fail(`GOBRA      ${err}`);
+            }
+        }
+    }
+    else if (files.length > 0) {
+        const resolvedTools = options.tools ?? resolvePinnedGobraTools();
+        if (typeof resolvedTools === "string") {
+            lines.push(ledger.incomplete(`GOBRA      ${resolvedTools}`));
+        }
+        else {
+            toolsForRefute = resolvedTools;
+            const statsDir = await mkdtemp(join(tmpdir(), "pdd-kit-gobra-trust-"));
+            try {
+                const argv = gobraArgv(resolvedTools, files, moduleRoot, moduleName, statsDir);
+                const result = await run(argv, moduleRoot, cleanGobraEnv());
+                const output = `${result.stdout}${result.stderr}`;
+                if (result.code !== 0) {
+                    const errs = gobraErrorLines(output);
+                    fail(`GOBRA      exited ${result.code ?? "null"}${errs.length ? `: ${errs[0]}` : ""}`);
+                }
+                else {
+                    for (const err of gobraErrorLines(output))
+                        fail(`GOBRA      ${err}`);
+                }
+                const rawStats = await readFile(join(statsDir, "stats.json"), "utf8").catch(() => undefined);
+                if (rawStats === undefined) {
+                    lines.push(ledger.incomplete("GOBRA      Gobra wrote no stats.json"));
+                }
+                else {
+                    try {
+                        stats = parseGobraStats(rawStats);
+                    }
+                    catch (error) {
+                        lines.push(ledger.unread(`UNREAD     stats.json: ${error instanceof Error ? error.message : String(error)}`));
+                    }
+                }
+            }
+            finally {
+                await rm(statsDir, { recursive: true, force: true });
+            }
+        }
+    }
+    // 6. Account for stats.json members, declared functions, and positive SPOTs.
+    const filesWithObligations = new Set();
+    const statsByName = new Map();
+    if (stats !== undefined) {
+        const totalDeclared = [...funcsByFile.values()].reduce((acc, list) => acc + list.length, 0);
+        if (stats.length === 0 && totalDeclared > 0) {
+            fail("GOBRA      stats.json contains 0 members: Gobra verified nothing");
+        }
+        let statsTrustedCount = 0;
+        let statsAbstractFuncCount = 0;
+        for (const member of stats) {
+            const shortName = memberShortName(member);
+            const bucket = statsByName.get(shortName) ?? [];
+            bucket.push(member);
+            statsByName.set(shortName, bucket);
+            // Map member to the input file declaring its name, or the first input file when Gobra reports a synthesized/package member.
+            let ownerFile = files[0];
+            for (const [file, funcs] of funcsByFile) {
+                if (funcs.some(fn => fn.name === shortName)) {
+                    ownerFile = file;
+                    break;
+                }
+            }
+            const ownerShown = show(ownerFile);
+            filesWithObligations.add(ownerFile);
+            const err = ledger.obligation(ownerShown, "gobra-member", member.id, `${ownerShown} (${member.name})`);
+            if (err)
+                lines.push(err);
+            if (member.trusted) {
+                statsTrustedCount++;
+                lines.push(`trusted    ${member.id}  (${member.nodeType})`);
+                ledger.evidence("gobra-member", member.id, `${ownerShown} (trusted)`);
+                continue;
+            }
+            if (member.abstract) {
+                if (member.nodeType === "FunctionDeclaration" || member.nodeType === "MethodDeclaration") {
+                    statsAbstractFuncCount++;
+                }
+                lines.push(`abstract   ${member.id}  (${member.nodeType})`);
+                ledger.evidence("gobra-member", member.id, `${ownerShown} (abstract)`);
+                continue;
+            }
+            const vms = member.viperMembers ?? [];
+            const failed = vms.filter(vm => !vm.success);
+            const skipped = vms.filter(vm => vm.hasBody && !vm.verified);
+            const isCallable = member.nodeType === "FunctionDeclaration" || member.nodeType === "MethodDeclaration";
+            if (failed.length > 0) {
+                fail(`FAILED     ${member.id}  ${failed.map(vm => vm.name).join(", ")} did not verify cleanly`);
+            }
+            else if (skipped.length > 0) {
+                fail(`UNVERIFIED ${member.id}  ${skipped.map(vm => vm.name).join(", ")} had hasBody=true with verified=false (verification was skipped)`);
+            }
+            else if (vms.length === 0 || (isCallable && !vms.some(vm => vm.verified))) {
+                fail(`UNVERIFIED ${member.id}  stats.json holds no verified Viper member for it`);
+            }
+            else {
+                lines.push(`verified   ${member.id}  (${member.nodeType})`);
+                ledger.evidence("gobra-member", member.id, `${ownerShown} (verified)`);
+            }
+        }
+        // Ensure stats.json never reports more trusted/abstract declarations than our source scan anchored for // TRUSTED:.
+        if (statsTrustedCount > trustedAnnotationCount) {
+            sites.push({
+                label: `Gobra stats.json reports ${statsTrustedCount} trusted member(s), but source scan found only ${trustedAnnotationCount} //@ trusted marker(s)`,
+                anchors: [],
+            });
+        }
+        if (statsAbstractFuncCount > bodylessDeclCount + trustedAnnotationCount) {
+            sites.push({
+                label: `Gobra stats.json reports ${statsAbstractFuncCount} abstract function/method(s) not matched to a bodyless declaration`,
+                anchors: [],
+            });
+        }
+        // Verify every declared top-level function in input files appeared in stats.json.
+        for (const [file, funcs] of funcsByFile) {
+            const shown = show(file);
+            for (const fn of funcs) {
+                if (statsByName.has(fn.name))
+                    continue;
+                filesWithObligations.add(file);
+                const err = ledger.obligation(shown, "declared-func", `${shown}:${fn.name}`, `${shown}:${fn.line}`);
+                if (err)
+                    lines.push(err);
+            }
+        }
+        // Verify every positive // pdd_spot function was verified cleanly and is not trusted/abstract.
+        for (const [file, spots] of spotsByFile) {
+            const shown = show(file);
+            for (const spot of spots) {
+                const matches = statsByName.get(spot.name) ?? [];
+                const verifiedClean = matches.some(m => !m.trusted && !m.abstract && m.viperMembers.length > 0 && m.viperMembers.every(vm => vm.success && (!vm.hasBody || vm.verified)));
+                if (!verifiedClean) {
+                    fail(`SPOT       ${shown}:${spot.line}  pdd_spot ${spot.name} was not verified cleanly by Gobra`);
+                }
+                else {
+                    lines.push(`spot       ${shown}:${spot.line}  ${spot.name} verified`);
+                }
+            }
+        }
+        for (const file of files) {
+            if (!sources.has(file) || filesWithObligations.has(file))
+                continue;
+            const err = ledger.nothingToCheck(show(file));
+            if (err)
+                lines.push(err);
+        }
+    }
+    // 7. Match // TRUSTED: comments against every trust site and reject strays.
+    const trust = matchTrusted(sites, [...sources.values()], options.owned ?? (() => true), root);
+    for (const line of trust.lines) {
+        lines.push(/^(?:MISSING|STRAY) /.test(line) ? ledger.refusal(line) : line);
+    }
+    // 8. Check Go build parity (`go list -json` + `go build`) per package directory.
+    const pkgFiles = new Map();
+    for (const file of files) {
+        if (!file.endsWith(".go") || isGoRefuteFile(file))
+            continue;
+        const dir = dirname(file);
+        const list = pkgFiles.get(dir) ?? [];
+        list.push(file);
+        pkgFiles.set(dir, list);
+    }
+    if (!options.noBuild && pkgFiles.size > 0) {
+        const goBin = options.run ? "go" : resolveProgram("go");
+        if (goBin === undefined) {
+            lines.push(ledger.incomplete("GO         go is not on PATH, so build parity with stock Go could not be checked"));
+        }
+        else {
+            for (const [dir, dirFiles] of pkgFiles) {
+                const listed = await run([goBin, "list", "-json", "."], dir, cleanGobraEnv());
+                if (listed.code !== 0) {
+                    fail(`DRIFT      go list -json failed in ${show(dir)}: ${(listed.stderr || listed.stdout).trim().split("\n")[0] ?? `exit ${listed.code}`}`);
+                    continue;
+                }
+                let pkg;
+                try {
+                    pkg = JSON.parse(listed.stdout);
+                }
+                catch (error) {
+                    lines.push(ledger.unread(`UNREAD     go list -json in ${show(dir)}: ${error instanceof Error ? error.message : String(error)}`));
+                    continue;
+                }
+                if (pkg.Error?.Err) {
+                    fail(`DRIFT      go list reported an error in ${show(dir)}: ${pkg.Error.Err}`);
+                    continue;
+                }
+                if ((pkg.CgoFiles ?? []).length > 0) {
+                    fail(`UNSOUND    ${show(dir)} compiles CgoFiles (${pkg.CgoFiles.join(", ")}), which Gobra does not verify`);
+                }
+                const goSet = new Set(pkg.GoFiles ?? []);
+                const testSet = new Set(pkg.TestGoFiles ?? []);
+                for (const file of dirFiles) {
+                    const base = basename(file);
+                    if (isGoSpotFile(file)) {
+                        if (!testSet.has(base))
+                            fail(`DRIFT      ${show(file)} is not in go list TestGoFiles for ${show(dir)}`);
+                    }
+                    else if (!goSet.has(base)) {
+                        fail(`DRIFT      ${show(file)} is not in go list GoFiles for ${show(dir)}: stock go build does not compile it`);
+                    }
+                }
+                const built = await run([goBin, "build", "."], dir, cleanGobraEnv());
+                if (built.code !== 0) {
+                    fail(`DRIFT      go build failed in ${show(dir)}: ${(built.stderr || built.stdout).trim().split("\n")[0] ?? `exit ${built.code}`}`);
+                }
+                else {
+                    lines.push(`built      ${show(dir)}  go list and go build match the verified Go files`);
+                }
+            }
+        }
+    }
+    // 9. Check sibling refuted SPOT files (`*_refute_*.go` with `//go:build pdd_refute_<name>`).
+    if (!options.noRefute && pkgFiles.size > 0 && (toolsForRefute !== undefined || options.run !== undefined)) {
+        const tools = toolsForRefute ?? resolvePinnedGobraTools();
+        for (const [dir, dirFiles] of pkgFiles) {
+            const entries = await readdir(dir).catch(() => []);
+            const refutes = entries.filter(name => isGoRefuteFile(name)).sort().map(name => join(dir, name));
+            for (const refuteFile of refutes) {
+                const refuteShown = show(refuteFile);
+                ledger.source(refuteShown);
+                const refuteText = await readFile(refuteFile, "utf8").catch(() => undefined);
+                if (refuteText === undefined) {
+                    lines.push(ledger.incomplete(`REFUTE     ${refuteShown} can't be read`));
+                    continue;
+                }
+                if (!/^\/\/go:build\s+pdd_refute_[A-Za-z0-9_]+\b/m.test(refuteText)) {
+                    fail(`REFUTE     ${refuteShown} is missing a //go:build pdd_refute_<name> build tag`);
+                }
+                for (const problem of gobraSoundnessProblems(refuteShown, refuteText)) {
+                    fail(`REFUTE     ${problem.message}`);
+                }
+                const obErr = ledger.obligation(refuteShown, "refuted-spot", refuteShown, refuteShown);
+                if (obErr)
+                    lines.push(obErr);
+                if (typeof tools === "string") {
+                    lines.push(ledger.incomplete(`REFUTE     ${tools}`));
+                    continue;
+                }
+                const argv = gobraArgv(tools, [...dirFiles, refuteFile], moduleRoot, moduleName, undefined);
+                const result = await run(argv, moduleRoot, cleanGobraEnv());
+                if (result.code === 0) {
+                    fail(`REFUTE     ${refuteShown} verified cleanly, but a refuted SPOT must fail verification`);
+                }
+                else if (result.code === null) {
+                    lines.push(ledger.incomplete(`REFUTE     could not start Gobra on ${refuteShown}: ${result.stderr.trim()}`));
+                }
+                else {
+                    lines.push(`refuted    ${refuteShown}  Gobra rejected it as required`);
+                    ledger.evidence("refuted-spot", refuteShown, "rejected by Gobra");
+                }
+            }
+        }
+    }
+    const verdict = ledger.verdict();
+    lines.push(...verdict.lines);
+    return { text: lines.join("\n"), ok: verdict.justified };
+}
+return { resolvePinnedGobraTools, scanGoTopLevelFuncs, gobraTrust };
+})();
+
+// backends/lean-kit/audit-rules.ts
+const module_backends_lean_kit_audit_rules = (() => {
+/**
+ * The rules pdd-kit reads the Lean audit program's records by, and judges each audited constant by, as functions of
+ * plain values. The caller parses each line as JSON and passes in what it found: an object's own keys, the JSON shape of
+ * each value (`null`, `boolean`, `integer`, `number`, `string`, `strings` for an array of strings only, `array` or
+ * `object`), and the text of each string value.
+ */
+/** Whether `axiom` is one of Lean's three standard axioms. */
+function isStandardAxiom(axiom) {
+    //@ ensures \result <==> (axiom === "propext" || axiom === "Classical.choice" || axiom === "Quot.sound")
+    return axiom === "propext" || axiom === "Classical.choice" || axiom === "Quot.sound";
+}
+/** Whether `axiom` is one a proof brings in when it trusts compiled evaluation, as `native_decide` and `Lean.ofReduceBool` do. */
+function isNativeAxiom(axiom) {
+    //@ ensures \result <==> (axiom === "Lean.ofReduceBool" || axiom === "Lean.ofReduceNat" || axiom === "Lean.trustCompiler" || axiom.indexOf("native_decide") >= 0)
+    return axiom === "Lean.ofReduceBool" || axiom === "Lean.ofReduceNat" || axiom === "Lean.trustCompiler" || axiom.indexOf("native_decide") >= 0;
+}
+/** Whether the trust gate lets a proof rest on `axiom`, given the axioms lsc wrote for the externs it assumes. */
+function isAllowedAxiom(axiom, externAxioms) {
+    // The trust gate lets a proof rest on an axiom only when it is one of Lean's three standard axioms or one lsc wrote for an extern, and never on sorryAx or a native-code axiom
+    //@ ensures \result <==> (isStandardAxiom(axiom) || (externAxioms.includes(axiom) && axiom !== "sorryAx" && !isNativeAxiom(axiom)))
+    return isStandardAxiom(axiom) || (externAxioms.includes(axiom) && axiom !== "sorryAx" && !isNativeAxiom(axiom));
+}
+/**
+ * Whether the trust gate accepts an audited constant: its axioms, its kind, whether it is an axiom lsc wrote for an
+ * extern, and whether it carries `@[extern]` or `@[implemented_by]`.
+ */
+function passesGate(axioms, externAxioms, kind, externAxiom, extern, implementedBy) {
+    //@ type i nat
+    // The trust gate accepts a constant only when every axiom it rests on is allowed, it is no axiom lsc didn't write, and it carries no @[extern] or @[implemented_by]
+    //@ ensures \result <==> (forall(k: nat, k < axioms.length ==> isAllowedAxiom(axioms[k], externAxioms)) && !(kind === "axiom" && !externAxiom) && !extern && !implementedBy)
+    let passes = !(kind === "axiom" && !externAxiom) && !extern && !implementedBy;
+    let i = 0;
+    while (i < axioms.length) {
+        //@ invariant i <= axioms.length
+        //@ invariant passes <==> (forall(k: nat, k < i ==> isAllowedAxiom(axioms[k], externAxioms)) && !(kind === "axiom" && !externAxiom) && !extern && !implementedBy)
+        //@ decreases axioms.length - i
+        if (!isAllowedAxiom(axioms[i], externAxioms))
+            passes = false;
+        i = i + 1;
+    }
+    return passes;
+}
+/**
+ * Whether the axiom report leaves an audited constant unmarked: its axioms, its kind, whether its declaration is in the
+ * source, and whether it carries `@[extern]` or `@[implemented_by]`.
+ */
+function isUnmarked(axioms, kind, declared, extern, implementedBy) {
+    //@ type i nat
+    // The axiom report leaves a constant unmarked only when it rests on standard axioms alone, declares no axiom or opaque, and carries no @[extern] or @[implemented_by]
+    //@ ensures \result <==> (forall(k: nat, k < axioms.length ==> isStandardAxiom(axioms[k])) && !(declared && (kind === "axiom" || kind === "opaque")) && !extern && !implementedBy)
+    let unmarked = !(declared && (kind === "axiom" || kind === "opaque")) && !extern && !implementedBy;
+    let i = 0;
+    while (i < axioms.length) {
+        //@ invariant i <= axioms.length
+        //@ invariant unmarked <==> (forall(k: nat, k < i ==> isStandardAxiom(axioms[k])) && !(declared && (kind === "axiom" || kind === "opaque")) && !extern && !implementedBy)
+        //@ decreases axioms.length - i
+        if (!isStandardAxiom(axioms[i]))
+            unmarked = false;
+        i = i + 1;
+    }
+    return unmarked;
+}
+/** Whether `kind` is one of the kinds of constant the audit prints. */
+function isAuditKind(kind) {
+    //@ ensures \result <==> (kind === "theorem" || kind === "def" || kind === "axiom" || kind === "opaque" || kind === "inductive" || kind === "constructor" || kind === "recursor" || kind === "quot")
+    return kind === "theorem" || kind === "def" || kind === "axiom" || kind === "opaque" || kind === "inductive" || kind === "constructor" || kind === "recursor" || kind === "quot";
+}
+/** Whether a value of JSON shape `shape`, and text `text` when it is a string, is one the audit prints for `field`. */
+function fieldFits(field, shape, text) {
+    //@ ensures \result <==> (((field === "name" || field === "user_name" || field === "module") && shape === "string" && text.length > 0) || (field === "kind" && shape === "string" && isAuditKind(text)) || ((field === "declared" || field === "extern") && shape === "boolean") || ((field === "levels" || field === "type_uses" || field === "value_uses" || field === "axioms") && shape === "strings") || (field === "type" && shape === "string") || ((field === "value" || field === "implemented_by") && (shape === "null" || shape === "string")))
+    return ((field === "name" || field === "user_name" || field === "module") && shape === "string" && text.length > 0)
+        || (field === "kind" && shape === "string" && isAuditKind(text))
+        || ((field === "declared" || field === "extern") && shape === "boolean")
+        || ((field === "levels" || field === "type_uses" || field === "value_uses" || field === "axioms") && shape === "strings")
+        || (field === "type" && shape === "string")
+        || ((field === "value" || field === "implemented_by") && (shape === "null" || shape === "string"));
+}
+/** Whether an object with own keys `keys`, value shapes `shapes` and texts `texts` is exactly one audit record. */
+function isAuditRecord(keys, shapes, texts) {
+    //@ type i nat
+    //@ requires keys.length === shapes.length && keys.length === texts.length
+    // The audit reader takes a line as a constant only when it has exactly the audit's thirteen fields, each with the shape the audit prints it in
+    //@ ensures \result <==> (keys.length === 13 && keys.includes("name") && keys.includes("user_name") && keys.includes("module") && keys.includes("kind") && keys.includes("declared") && keys.includes("levels") && keys.includes("type") && keys.includes("value") && keys.includes("type_uses") && keys.includes("value_uses") && keys.includes("extern") && keys.includes("implemented_by") && keys.includes("axioms") && forall(k: nat, k < keys.length ==> fieldFits(keys[k], shapes[k], texts[k])))
+    let fits = keys.length === 13 && keys.includes("name") && keys.includes("user_name") && keys.includes("module") && keys.includes("kind")
+        && keys.includes("declared") && keys.includes("levels") && keys.includes("type") && keys.includes("value") && keys.includes("type_uses")
+        && keys.includes("value_uses") && keys.includes("extern") && keys.includes("implemented_by") && keys.includes("axioms");
+    let i = 0;
+    while (i < keys.length) {
+        //@ invariant i <= keys.length
+        //@ invariant fits <==> (keys.length === 13 && keys.includes("name") && keys.includes("user_name") && keys.includes("module") && keys.includes("kind") && keys.includes("declared") && keys.includes("levels") && keys.includes("type") && keys.includes("value") && keys.includes("type_uses") && keys.includes("value_uses") && keys.includes("extern") && keys.includes("implemented_by") && keys.includes("axioms") && forall(k: nat, k < i ==> fieldFits(keys[k], shapes[k], texts[k])))
+        //@ decreases keys.length - i
+        if (!fieldFits(keys[i], shapes[i], texts[i]))
+            fits = false;
+        i = i + 1;
+    }
+    return fits;
+}
+/** Whether a `states` object with own keys `keys`, value shapes `shapes` and texts `texts` names exactly a theorem and the def it states. */
+function isStatesPair(keys, shapes, texts) {
+    //@ requires keys.length === shapes.length && keys.length === texts.length
+    //@ ensures \result <==> (keys.length === 2 && keys.includes("theorem") && keys.includes("def") && shapes[0] === "string" && shapes[1] === "string" && texts[0].length > 0 && texts[1].length > 0)
+    return keys.length === 2 && keys.includes("theorem") && keys.includes("def") && shapes[0] === "string" && shapes[1] === "string"
+        && texts[0].length > 0 && texts[1].length > 0;
+}
+/**
+ * The name of the theorem in a `states` pair the caller has already checked with isStatesPair: the text of its
+ * `theorem` key, its first key or its second. It validates nothing; anything but two keys and two texts gives "".
+ */
+function statedTheorem(keys, texts) {
+    //@ ensures \result === (keys.length === 2 && texts.length === 2 ? (keys[0] === "theorem" ? texts[0] : texts[1]) : "")
+    if (keys.length !== 2 || texts.length !== 2)
+        return "";
+    return keys[0] === "theorem" ? texts[0] : texts[1];
+}
+/**
+ * What one line of the audit's output is, from its object's own keys, value shapes and texts, and for a `states` line
+ * those of its `states` object: `module`, `count` (the closing count, unless one was read before), `states` (unless
+ * `stated`: the reader already holds a pair for the theorem it names), `constant`, or `problem`.
+ */
+function auditLineKind(keys, shapes, texts, pairKeys, pairShapes, pairTexts, counted, stated) {
+    //@ requires keys.length === shapes.length && keys.length === texts.length && pairKeys.length === pairShapes.length && pairKeys.length === pairTexts.length
+    //@ ensures \result === "module" <==> (keys.length === 1 && keys[0] === "module" && shapes[0] === "string")
+    //@ ensures \result === "count" <==> (keys.length === 1 && keys[0] === "constants" && shapes[0] === "integer" && !counted)
+    //@ ensures \result === "states" <==> (keys.length === 1 && keys[0] === "states" && isStatesPair(pairKeys, pairShapes, pairTexts) && !stated)
+    //@ ensures \result === "constant" <==> (keys.length === 13 && keys.includes("name") && keys.includes("user_name") && keys.includes("module") && keys.includes("kind") && keys.includes("declared") && keys.includes("levels") && keys.includes("type") && keys.includes("value") && keys.includes("type_uses") && keys.includes("value_uses") && keys.includes("extern") && keys.includes("implemented_by") && keys.includes("axioms") && forall(k: nat, k < keys.length ==> fieldFits(keys[k], shapes[k], texts[k])))
+    // The audit reader takes a line as a module, the first count, a theorem's first states pair or a constant only in exactly that record's shape, and as a problem otherwise
+    //@ ensures \result === "module" || \result === "count" || \result === "states" || \result === "constant" || \result === "problem"
+    if (keys.length === 1 && keys[0] === "module" && shapes[0] === "string")
+        return "module";
+    if (keys.length === 1 && keys[0] === "constants" && shapes[0] === "integer" && !counted)
+        return "count";
+    if (keys.length === 1 && keys[0] === "states" && isStatesPair(pairKeys, pairShapes, pairTexts) && !stated)
+        return "states";
+    if (isAuditRecord(keys, shapes, texts))
+        return "constant";
+    return "problem";
+}
+return { isStandardAxiom, isNativeAxiom, isAllowedAxiom, passesGate, isUnmarked, isAuditKind, fieldFits, isAuditRecord, isStatesPair, statedTheorem, auditLineKind };
+})();
+
+// backends/lean-kit/audit-records.ts
+const module_backends_lean_kit_audit_records = (() => {
+/**
+ * The records pdd-kit's Lean audit program (PddKitAudit.lean) prints, read without any package beyond Node's own, so the
+ * committed trust gate reads them as `pdd-kit tool lemmascript report --axioms` does.
+ */
+const { auditLineKind, isAuditRecord, statedTheorem } = module_backends_lean_kit_audit_rules;
+/** The JSON shape of a parsed value, as the audit rules name it. */
+function shapeOf(value) {
+    if (value === null)
+        return "null";
+    if (typeof value === "boolean")
+        return "boolean";
+    if (typeof value === "number")
+        return Number.isInteger(value) ? "integer" : "number";
+    if (typeof value === "string")
+        return "string";
+    if (Array.isArray(value))
+        return value.every(entry => typeof entry === "string") ? "strings" : "array";
+    return "object";
+}
+/** A parsed value's own keys, the shape of each value and the text of each string value, as the audit rules read an object; nothing for any other value. */
+function fieldsOf(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value))
+        return { keys: [], shapes: [], texts: [] };
+    const record = value;
+    const keys = Object.keys(record);
+    return { keys, shapes: keys.map(key => shapeOf(record[key])), texts: keys.map(key => typeof record[key] === "string" ? record[key] : "") };
+}
+/** Whether `value` is exactly one audit record: every field of {@link AuditedConstant}, each of its type, and no other. */
+function isAuditedConstant(value) {
+    const { keys, shapes, texts } = fieldsOf(value);
+    return isAuditRecord(keys, shapes, texts);
+}
+/**
+ * Reads the audit program's output. A line that isn't one of its records, a missing or wrong closing count, a name
+ * printed twice, an asked-for module that isn't the project's (its .olean isn't under `.lake/build`), or a `states`
+ * line for a theorem the audit didn't print is a problem. `states` maps each theorem `<f>.spec` to the def
+ * `<f>.spec_triple` that Lean's kernel finds it states.
+ */
+function parseLeanAudit(stdout, requested) {
+    const modules = [];
+    const constants = [];
+    const problems = [];
+    const states = new Map();
+    let count;
+    stdout.split("\n").forEach((line, index) => {
+        if (!line.trim())
+            return;
+        let value;
+        try {
+            value = JSON.parse(line);
+        }
+        catch {
+            problems.push(`line ${index + 1} isn't JSON: ${line.slice(0, 200)}`);
+            return;
+        }
+        const { keys, shapes, texts } = fieldsOf(value);
+        const record = value;
+        const pair = keys.length === 1 && keys[0] === "states" ? fieldsOf(record.states) : { keys: [], shapes: [], texts: [] };
+        const stated = states.has(statedTheorem(pair.keys, pair.texts));
+        const kind = auditLineKind(keys, shapes, texts, pair.keys, pair.shapes, pair.texts, count !== undefined, stated);
+        if (kind === "module")
+            modules.push(texts[0]);
+        else if (kind === "count")
+            count = record.constants;
+        else if (kind === "states") {
+            const { theorem, def } = record.states;
+            states.set(theorem, def);
+        }
+        else if (kind === "constant")
+            constants.push(value);
+        else
+            problems.push(`line ${index + 1} isn't an audit record: ${line.slice(0, 200)}`);
+    });
+    if (count === undefined)
+        problems.push("the audit didn't finish: its closing count is missing");
+    else if (count !== constants.length)
+        problems.push(`the audit printed ${constants.length} constants but counted ${count}`);
+    const seen = new Set();
+    for (const { name } of constants) {
+        if (seen.has(name))
+            problems.push(`the audit printed ${name} twice`);
+        seen.add(name);
+    }
+    for (const module of requested) {
+        if (!modules.includes(module))
+            problems.push(`${module} isn't one of this project's built modules, so the audit didn't read it`);
+    }
+    for (const theorem of states.keys()) {
+        if (!seen.has(theorem))
+            problems.push(`the audit says ${theorem} states ${states.get(theorem)}, but didn't print ${theorem}`);
+    }
+    return { modules, constants, problems, states };
+}
+return { isAuditedConstant, parseLeanAudit };
+})();
+
+// shell-words.ts
+const module_shell_words = (() => {
+/**
+ * How `pdd-kit tool env` writes a path or a value so a shell reads it back unchanged, proved with LemmaScript.
+ *
+ * Each runtime function is a loop over the text's characters. The readers below are the specification: what a POSIX
+ * shell and what PowerShell make of the words these functions write. The readers run only in this file's proofs and
+ * tests.
+ */
+/**
+ * What a POSIX shell reads from `word`, starting at index `i`, as quote removal does: `'…'` keeps every character
+ * inside it, `\c` outside quotes is the character `c` (but a backslash before a newline joins lines instead), `:` is
+ * itself, and `"$PATH"` is the value `path` of PATH. `state` is 0 outside quotes, 1 inside single quotes and 2 after a
+ * backslash; `acc` is what was read before `i`. It fails (`ok` false) for anything else: an unquoted space, `$`, `~`
+ * or any other character a shell might expand or split, and a word that ends inside quotes or after a backslash.
+ */
+//@ pure
+function readShFrom(word, i, state, acc, path) {
+    //@ type i nat
+    //@ decreases word.length - i
+    if (i >= word.length)
+        return state === 0 ? { ok: true, text: acc } : { ok: false, text: "" };
+    const c = word.slice(i, i + 1);
+    if (state === 1) {
+        if (c === "'")
+            return readShFrom(word, i + 1, 0, acc, path);
+        return readShFrom(word, i + 1, 1, acc + c, path);
+    }
+    if (state === 2) {
+        if (c === "\n")
+            return { ok: false, text: "" };
+        return readShFrom(word, i + 1, 0, acc + c, path);
+    }
+    if (c === "'")
+        return readShFrom(word, i + 1, 1, acc, path);
+    if (c === "\\")
+        return readShFrom(word, i + 1, 2, acc, path);
+    if (c === ":")
+        return readShFrom(word, i + 1, 0, acc + ":", path);
+    if (word.slice(i, i + 7) === "\"$PATH\"")
+        return readShFrom(word, i + 7, 0, acc + path, path);
+    return { ok: false, text: "" };
+}
+/** What a POSIX shell reads from the whole of `word`, with `path` the value of PATH. */
+//@ pure
+function readShWord(word, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readShWord(word, path)
+    return readShFrom(word, 0, 0, "", path);
+}
+/** The value an sh line `export PATH=…` gives PATH, when the shell's PATH was `path`. */
+//@ pure
+function readShPathLine(line, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readShPathLine(line, path)
+    if (line.slice(0, 12) !== "export PATH=")
+        return { ok: false, text: "" };
+    return readShFrom(line, 12, 0, "", path);
+}
+/** PowerShell reads ‘ ’ ‚ ‛ as single quotes too. */
+//@ pure
+function isPowershellQuote(c) {
+    // Note: the call is the function itself, which the quoting loop's proof relies on.
+    //@ ensures \result === isPowershellQuote(c)
+    return c === "'" || c === "‘" || c === "’" || c === "‚" || c === "‛";
+}
+/**
+ * What PowerShell makes of the expression `expr` from index `i`: single-quoted strings, where two quotes in a row are
+ * the second of them, `[IO.Path]::PathSeparator` (the value `separator`) and `$env:PATH` (the value `path`), joined by
+ * ` + `. `state` is 0 where a term starts, 1 inside a string and 2 after a term; `acc` is the value so far. It fails
+ * (`ok` false) for anything else, and for an expression that doesn't end after a term.
+ */
+//@ pure
+function readPowershellFrom(expr, i, state, acc, separator, path) {
+    //@ type i nat
+    //@ decreases expr.length - i
+    if (i >= expr.length)
+        return state === 2 ? { ok: true, text: acc } : { ok: false, text: "" };
+    const c = expr.slice(i, i + 1);
+    if (state === 1) {
+        if (isPowershellQuote(c)) {
+            const next = expr.slice(i + 1, i + 2);
+            if (isPowershellQuote(next))
+                return readPowershellFrom(expr, i + 2, 1, acc + next, separator, path);
+            return readPowershellFrom(expr, i + 1, 2, acc, separator, path);
+        }
+        return readPowershellFrom(expr, i + 1, 1, acc + c, separator, path);
+    }
+    if (state === 2) {
+        if (expr.slice(i, i + 3) === " + ")
+            return readPowershellFrom(expr, i + 3, 0, acc, separator, path);
+        return { ok: false, text: "" };
+    }
+    if (isPowershellQuote(c))
+        return readPowershellFrom(expr, i + 1, 1, acc, separator, path);
+    if (expr.slice(i, i + 24) === "[IO.Path]::PathSeparator")
+        return readPowershellFrom(expr, i + 24, 2, acc + separator, separator, path);
+    if (expr.slice(i, i + 9) === "$env:PATH")
+        return readPowershellFrom(expr, i + 9, 2, acc + path, separator, path);
+    return { ok: false, text: "" };
+}
+/** What PowerShell makes of the whole of `expr`. */
+//@ pure
+function readPowershellExpression(expr, separator, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readPowershellExpression(expr, separator, path)
+    return readPowershellFrom(expr, 0, 0, "", separator, path);
+}
+/** The value a PowerShell line `$env:PATH = …` gives PATH, when the path separator is `separator` and PATH was `path`. */
+//@ pure
+function readPowershellPathLine(line, separator, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readPowershellPathLine(line, separator, path)
+    if (line.slice(0, 12) !== "$env:PATH = ")
+        return { ok: false, text: "" };
+    return readPowershellFrom(line, 12, 0, "", separator, path);
+}
+/** The inside of `text`'s first `n` characters as sh quoting writes them: each `'` as `'\''`. */
+//@ pure
+function shQuotedPrefix(text, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    const c = text.slice(n - 1, n);
+    return shQuotedPrefix(text, n - 1) + (c === "'" ? "'\\''" : c);
+}
+/** The inside of `text`'s first `n` characters as PowerShell quoting writes them: each quote twice. */
+//@ pure
+function powershellQuotedPrefix(text, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    const c = text.slice(n - 1, n);
+    return powershellQuotedPrefix(text, n - 1) + (isPowershellQuote(c) ? c + c : c);
+}
+/** The first `k` folders of an sh PATH line, after `export PATH=`, as `shPathLine` writes them. */
+//@ pure
+function shPathPrefix(folders, k) {
+    //@ type k nat
+    //@ decreases k
+    if (k === 0)
+        return "export PATH=";
+    const folder = k <= folders.length ? folders[k - 1] : "";
+    return shPathPrefix(folders, k - 1) + (k > 1 ? ":" : "") + "'" + shQuotedPrefix(folder, folder.length) + "'";
+}
+/** The first `k` folders of a PowerShell PATH line, after `$env:PATH = `, as `powershellPathLine` writes them. */
+//@ pure
+function powershellPathPrefix(folders, k) {
+    //@ type k nat
+    //@ decreases k
+    if (k === 0)
+        return "$env:PATH = ";
+    const folder = k <= folders.length ? folders[k - 1] : "";
+    return powershellPathPrefix(folders, k - 1) + "'" + powershellQuotedPrefix(folder, folder.length) + "' + [IO.Path]::PathSeparator + ";
+}
+/** `text` as one sh word: inside single quotes, with each `'` written as `'\''`. */
+function shQuote(text) {
+    //@ type i nat
+    // The sh quoting turns each path or value into one sh word that sh reads back as exactly that text
+    //@ ensures forall(p: string, readShWord(\result, p).ok && readShWord(\result, p).text === text)
+    // Note: the exact word, which the PATH line's proof builds on.
+    //@ ensures \result === "'" + shQuotedPrefix(text, text.length) + "'"
+    let out = "'";
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant out === "'" + shQuotedPrefix(text, i)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (c === "'")
+            out = out + "'\\''";
+        else
+            out = out + c;
+        i = i + 1;
+    }
+    return out + "'";
+}
+/** `text` as one PowerShell string: inside single quotes, with each quote written twice. */
+function powershellQuote(text) {
+    //@ type i nat
+    // The PowerShell quoting turns each path or value into one string that PowerShell reads back as exactly that text
+    //@ ensures forall(s: string, forall(p: string, readPowershellExpression(\result, s, p).ok && readPowershellExpression(\result, s, p).text === text))
+    // Note: the exact string, which the PATH line's proof builds on.
+    //@ ensures \result === "'" + powershellQuotedPrefix(text, text.length) + "'"
+    let out = "'";
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant out === "'" + powershellQuotedPrefix(text, i)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (isPowershellQuote(c))
+            out = out + c + c;
+        else
+            out = out + c;
+        i = i + 1;
+    }
+    return out + "'";
+}
+/** The sh line that puts `folders` first on PATH, in order, before the PATH the shell had. */
+function shPathLine(folders) {
+    //@ type k nat
+    //@ requires folders.length > 0
+    // The PATH line puts the given folders first, in order, and keeps the PATH the shell had after them
+    //@ ensures forall(p: string, readShPathLine(\result, p).ok && readShPathLine(\result, p).text === folders.join(":") + ":" + p)
+    let out = "export PATH=";
+    let k = 0;
+    while (k < folders.length) {
+        //@ invariant k <= folders.length
+        //@ invariant out === shPathPrefix(folders, k)
+        //@ decreases folders.length - k
+        if (k > 0)
+            out = out + ":";
+        out = out + shQuote(folders[k]);
+        k = k + 1;
+    }
+    return out + ":\"$PATH\"";
+}
+/** The PowerShell line that puts `folders` first on PATH, in order, before the PATH the shell had. */
+function powershellPathLine(folders) {
+    //@ type k nat
+    //@ requires folders.length > 0
+    // The PATH line puts the given folders first, in order, and keeps the PATH the shell had after them
+    //@ ensures forall(s: string, forall(p: string, readPowershellPathLine(\result, s, p).ok && readPowershellPathLine(\result, s, p).text === folders.join(s) + s + p))
+    let out = "$env:PATH = ";
+    let k = 0;
+    while (k < folders.length) {
+        //@ invariant k <= folders.length
+        //@ invariant out === powershellPathPrefix(folders, k)
+        //@ decreases folders.length - k
+        out = out + powershellQuote(folders[k]) + " + [IO.Path]::PathSeparator + ";
+        k = k + 1;
+    }
+    return out + "$env:PATH";
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by shell-words.test.ts.
+// They sit here, beside the helpers their contracts name: lsc 0.6.6 writes an imported function's contract into another
+// module with those helpers unqualified and without their module, so a spot in shell-words.test.ts can't build.
+// pdd_spot: an apostrophe ends the quotes, adds an escaped apostrophe and starts them again.
+//@ ensures \result === "'it'\\''s'"
+function spotShQuoteApostrophe() {
+    return shQuote("it's");
+}
+// pdd_spot: an empty value is still one word, two quotes.
+//@ ensures \result === "''"
+function spotShQuoteEmpty() {
+    return shQuote("");
+}
+// pdd_spot: a right single quotation mark, which PowerShell reads as a quote, is written twice.
+//@ ensures \result === "'a’’b'"
+function spotPowershellQuoteSmartQuote() {
+    return powershellQuote("a’b");
+}
+// pdd_spot: sh reads the PATH line as the folders first, in order, then the PATH it had.
+//@ ensures \result === "/a b:/c:/usr/bin"
+function spotShPathLineOrder() {
+    const line = shPathLine(["/a b", "/c"]);
+    const reading = readShPathLine(line, "/usr/bin");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: PowerShell reads its PATH line as the folders first, in order, each followed by the separator, then the PATH it had.
+//@ ensures \result === "C:/a;D:/b;C:/Windows"
+function spotPowershellPathLineOrder() {
+    const line = powershellPathLine(["C:/a", "D:/b"]);
+    const reading = readPowershellPathLine(line, ";", "C:/Windows");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: sh reads a quoted value with an apostrophe and a space back exactly.
+//@ ensures \result === "a'b c"
+function spotShQuoteRoundTrip() {
+    const word = shQuote("a'b c");
+    const reading = readShWord(word, "/p");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: PowerShell reads a quoted value with smart quotes back exactly.
+//@ ensures \result === "O‘Neil’s"
+function spotPowershellQuoteRoundTrip() {
+    const word = powershellQuote("O‘Neil’s");
+    const reading = readPowershellExpression(word, ";", "C:/x");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: one folder is enough for an sh PATH line.
+//@ ensures \result === "/x:/usr/bin"
+function spotShPathLineOneFolder() {
+    const line = shPathLine(["/x"]);
+    const reading = readShPathLine(line, "/usr/bin");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: one folder is enough for a PowerShell PATH line.
+//@ ensures \result === "C:/x;C:/Windows"
+function spotPowershellPathLineOneFolder() {
+    const line = powershellPathLine(["C:/x"]);
+    const reading = readPowershellPathLine(line, ";", "C:/Windows");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: the sh reader refuses an unquoted space, which a shell would split on.
+//@ ensures \result === false
+function spotShReaderRefusesSpace() {
+    return readShWord("a b", "").ok;
+}
+// pdd_spot: the sh PATH line reader refuses a line that sets another variable.
+//@ ensures \result === false
+function spotShPathLineReaderRefusesOtherLine() {
+    return readShPathLine("export PATHS='/x'", "/usr/bin").ok;
+}
+// pdd_spot: the PowerShell PATH line reader refuses a line that sets another variable.
+//@ ensures \result === false
+function spotPowershellPathLineReaderRefusesOtherLine() {
+    return readPowershellPathLine("$env:PATHS = '/x'", ";", "C:/Windows").ok;
+}
+// pdd_spot: the sh reader reads a quoted word, a colon and "$PATH" as the shell does.
+//@ ensures \result === "x:/p"
+function spotShReaderPath() {
+    return readShWord("'x':\"$PATH\"", "/p").text;
+}
+return { readShFrom, readShWord, readShPathLine, isPowershellQuote, readPowershellFrom, readPowershellExpression, readPowershellPathLine, shQuotedPrefix, powershellQuotedPrefix, shPathPrefix, powershellPathPrefix, shQuote, powershellQuote, shPathLine, powershellPathLine, spotShQuoteApostrophe, spotShQuoteEmpty, spotPowershellQuoteSmartQuote, spotShPathLineOrder, spotPowershellPathLineOrder, spotShQuoteRoundTrip, spotPowershellQuoteRoundTrip, spotShPathLineOneFolder, spotPowershellPathLineOneFolder, spotShReaderRefusesSpace, spotShPathLineReaderRefusesOtherLine, spotPowershellPathLineReaderRefusesOtherLine, spotShReaderPath };
+})();
+
+// backends/layout.ts
+const module_backends_layout = (() => {
+const { shQuote } = module_shell_words;
+const modelSuffix = ".model";
+const modelRoot = `<owner>/<Unit>${modelSuffix}`;
+/**
+ * Where the earlier layout kept a backend's files, `verified/<backend id>`. A project that still has it is read and
+ * verified there, but nothing new is created under it.
+ */
+const legacyRoot = (id) => `verified/${id}`;
+const crosscheckCommand = (field, folder, ...fallbacks) => ({
+    argv: ["sh", "-c", [
+            `for d in ${[folder, ...fallbacks].map(shQuote).join(" ")}; do [ -d "$d" ] && break; done`,
+            'CDPATH= cd -- "$d" || exit 1',
+            `exec node -e ${shQuote(`const { ${field}: [command, ...args] } = JSON.parse(require('node:fs').readFileSync('manifest.json', 'utf8')); process.exit(require('node:child_process').spawnSync(command, args, { stdio: 'inherit' }).status ?? 1)`)}`,
+        ].join("\n")],
+});
+/** Where an in-place backend's contract for a unit goes: on the function itself, in the unit's own source file. */
+const unitSource = "<the unit's own source file>";
+/** An in-place backend's root: the crate, package, library or project the unit's code is in, by its placeholder (`<crate>`, `<package>`, ...). */
+const isUnitPackage = (root) => /^<[a-z]+>$/.test(root);
+return { modelSuffix, modelRoot, legacyRoot, crosscheckCommand, unitSource, isUnitPackage };
 })();
 
 // backends/verus/platform-rules.ts
@@ -4879,1033 +7372,6 @@ function readLeanCommands(stdout) {
 return { readLeanCommands };
 })();
 
-// backends/path-folders.ts
-const module_backends_path_folders = (() => {
-/**
- * Which of PATH's folders a program may come from, read from PATH's text, kept apart from the environment and the file
- * system so that it is proved, and how a child's PATH is written back from such folders. The runtime functions scan
- * with loops; the readers below them are their specification, which runs only in this file's proofs and tests.
- * JavaScript counts a text in UTF-16 code units and the proof counts it in code points; the folders come out the same
- * either way, since every character the rules look at (`;`, `"`, `:`, `/`, `\`, a drive letter and JavaScript's trim
- * spaces) is one code unit.
- */
-/** Whether `c` is one of the characters JavaScript's trim takes off a text's ends: its white space and line ends. */
-function isTrimSpace(c) {
-    // Note: a call is the rule itself, this one expression, which a test compares with JavaScript's trim on every code unit.
-    //@ ensures \result === isTrimSpace(c)
-    return c === "\t" || c === "\n" || c === "\u000b" || c === "\u000c" || c === "\r" || c === " " || c === "\u00a0" || c === "\u1680" || (c.length === 1 && c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
-}
-/** Where `text`'s first character from `start` on that isn't a trim space is, or `text`'s length when there is none. */
-//@ pure
-function firstKept(text, start) {
-    //@ type start nat
-    //@ decreases text.length - start
-    if (start < text.length && isTrimSpace(text.slice(start, start + 1)))
-        return firstKept(text, start + 1);
-    return start;
-}
-/** Where `text`'s last character before `end` that isn't a trim space ends, going no lower than `start`. */
-//@ pure
-function lastKept(text, start, end) {
-    //@ type end nat
-    //@ decreases end
-    if (end > 0 && end > start && isTrimSpace(text.slice(end - 1, end)))
-        return lastKept(text, start, end - 1);
-    return end;
-}
-/** `text` with the trim spaces taken off both ends, one at a time, as JavaScript's trim does: the reader `trimmed` is held to. */
-//@ pure
-function trimSpec(text) {
-    return text.slice(firstKept(text, 0), lastKept(text, firstKept(text, 0), text.length));
-}
-/** `text` with the trim spaces taken off both ends, as JavaScript's trim does. */
-function trimmed(text) {
-    //@ type start nat
-    //@ type end nat
-    //@ ensures \result === trimSpec(text)
-    let start = 0;
-    while (start < text.length) {
-        //@ invariant start <= text.length
-        //@ invariant firstKept(text, start) === firstKept(text, 0)
-        //@ done_with firstKept(text, 0) === start
-        //@ decreases text.length - start
-        if (!isTrimSpace(text.slice(start, start + 1)))
-            break;
-        start = start + 1;
-    }
-    let end = text.length;
-    while (end > start) {
-        //@ invariant start === firstKept(text, 0) && start <= end && end <= text.length
-        //@ invariant lastKept(text, start, end) === lastKept(text, start, text.length)
-        //@ done_with lastKept(text, start, text.length) === end
-        //@ decreases end
-        if (!isTrimSpace(text.slice(end - 1, end)))
-            break;
-        end = end - 1;
-    }
-    return text.slice(start, end);
-}
-/** `folders` with `folder`, trimmed, after them, unless the trimmed folder is empty. */
-//@ pure
-function keptFolder(folders, folder) {
-    if (trimSpec(folder) === "")
-        return folders;
-    return [...folders, trimSpec(folder)];
-}
-/**
- * How Windows reads `path`, PATH's text, from its character `i` on, when `quoted` says a double quote is open, `folder`
- * is the folder read so far and `folders` the folders before it: `;` ends a folder except inside double quotes, the
- * quotes are no part of a folder, and each folder is trimmed and kept only when that leaves something.
- */
-//@ pure
-function readWindowsFrom(path, i, quoted, folder, folders) {
-    //@ type i nat
-    //@ decreases path.length - i
-    if (i >= path.length)
-        return keptFolder(folders, folder);
-    const c = path.slice(i, i + 1);
-    if (c === "\"")
-        return readWindowsFrom(path, i + 1, !quoted, folder, folders);
-    if (c === ";" && !quoted)
-        return readWindowsFrom(path, i + 1, quoted, "", keptFolder(folders, folder));
-    return readWindowsFrom(path, i + 1, quoted, folder + c, folders);
-}
-/** PATH's folders as Windows reads them: `;` ends one, except inside double quotes, which are no part of a folder. */
-function windowsPathFolders(path) {
-    //@ type i nat
-    //@ ensures \result === readWindowsFrom(path, 0, false, "", [])
-    const folders = [];
-    let folder = "";
-    let quoted = false;
-    let i = 0;
-    while (i < path.length) {
-        //@ invariant i <= path.length
-        //@ invariant readWindowsFrom(path, i, quoted, folder, folders) === readWindowsFrom(path, 0, false, "", [])
-        //@ decreases path.length - i
-        const c = path.slice(i, i + 1);
-        if (c === "\"")
-            quoted = !quoted;
-        else if (c === ";" && !quoted) {
-            const kept = trimmed(folder);
-            if (kept !== "")
-                folders.push(kept);
-            folder = "";
-        }
-        else
-            folder = folder + c;
-        i = i + 1;
-    }
-    const last = trimmed(folder);
-    if (last !== "")
-        folders.push(last);
-    return folders;
-}
-/** How a POSIX shell splits `path`, PATH's text, from its character `i` on, with `folder` read so far and `folders` before it: `:` ends one. */
-//@ pure
-function readPosixFrom(path, i, folder, folders) {
-    //@ type i nat
-    //@ decreases path.length - i
-    if (i >= path.length)
-        return [...folders, folder];
-    const c = path.slice(i, i + 1);
-    if (c === ":")
-        return readPosixFrom(path, i + 1, "", [...folders, folder]);
-    return readPosixFrom(path, i + 1, folder + c, folders);
-}
-/** PATH's folders as a POSIX shell splits them at each `:`, empty ones included. */
-function posixPathFolders(path) {
-    //@ type i nat
-    //@ ensures \result === readPosixFrom(path, 0, "", [])
-    const folders = [];
-    let folder = "";
-    let i = 0;
-    while (i < path.length) {
-        //@ invariant i <= path.length
-        //@ invariant readPosixFrom(path, i, folder, folders) === readPosixFrom(path, 0, "", [])
-        //@ decreases path.length - i
-        const c = path.slice(i, i + 1);
-        if (c === ":") {
-            folders.push(folder);
-            folder = "";
-        }
-        else
-            folder = folder + c;
-        i = i + 1;
-    }
-    folders.push(folder);
-    return folders;
-}
-/** Whether `c` is a separator in a Windows path: `\` or `/`. */
-function isSeparator(c) {
-    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
-    //@ ensures \result <==> (c === "\\" || c === "/")
-    return c === "\\" || c === "/";
-}
-/** Whether `c` is one ASCII letter, a drive's name. */
-function isDriveLetter(c) {
-    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
-    //@ ensures \result <==> (c.length === 1 && ((c >= "A" && c <= "Z") || (c >= "a" && c <= "z")))
-    return c.length === 1 && ((c >= "A" && c <= "Z") || (c >= "a" && c <= "z"));
-}
-/** Whether a Windows path names its drive (`C:\`) or its server and share (`\\server\share`), so no folder resolves it again. */
-function qualified(path) {
-    //@ ensures \result <==> ((isDriveLetter(path.slice(0, 1)) && path.slice(1, 2) === ":" && isSeparator(path.slice(2, 3))) || (isSeparator(path.slice(0, 1)) && isSeparator(path.slice(1, 2)) && exists(j: nat, 3 <= j && isSeparator(path.slice(j, j + 1)) && forall(k: nat, 2 <= k && k < j ==> !isSeparator(path.slice(k, k + 1))) && path.slice(j + 1, j + 2) !== "" && !isSeparator(path.slice(j + 1, j + 2)))))
-    if (isDriveLetter(path.slice(0, 1)) && path.slice(1, 2) === ":" && isSeparator(path.slice(2, 3)))
-        return true;
-    if (!isSeparator(path.slice(0, 1)) || !isSeparator(path.slice(1, 2)))
-        return false;
-    const rest = path.slice(2, path.length);
-    const backslash = rest.indexOf("\\");
-    const slash = rest.indexOf("/");
-    const first = backslash < 0 ? slash : slash < 0 ? backslash : backslash < slash ? backslash : slash;
-    if (first < 1)
-        return false;
-    const share = rest.slice(first + 1, first + 2);
-    return share !== "" && !isSeparator(share);
-}
-/** Whether a POSIX folder is absolute: it starts with `/`. */
-function rooted(folder) {
-    // Note: the rule itself, so a proof that imports this file can apply it to a given folder.
-    //@ ensures \result <==> folder.slice(0, 1) === "/"
-    return folder.slice(0, 1) === "/";
-}
-/** The folders of `folders` that name their drive or share, in their order. */
-//@ pure
-function keptQualified(folders) {
-    return folders.filter(qualified);
-}
-/** The folders of `folders` that start with `/`, in their order. */
-//@ pure
-function keptRooted(folders) {
-    return folders.filter(rooted);
-}
-/** The folders of a Windows PATH a program may come from: those that name their drive or share, in PATH's order. */
-function windowsAbsoluteFolders(path) {
-    // The PATH rule takes a folder from PATH only when it is absolute by the platform's rule, keeps PATH's order, and keeps a quoted semicolon inside its folder
-    //@ ensures \result === keptQualified(readWindowsFrom(path, 0, false, "", []))
-    // Note: each folder it gives names its drive or share, the condition the folders have to meet.
-    //@ ensures forall(k: nat, k < \result.length ==> qualified(\result[k]))
-    return windowsPathFolders(path).filter(qualified);
-}
-/** The folders of a POSIX PATH a program may come from: those that start with `/`, in PATH's order. */
-function posixAbsoluteFolders(path) {
-    // Note: the POSIX side of the PATH rule.
-    //@ ensures \result === keptRooted(readPosixFrom(path, 0, "", []))
-    //@ ensures forall(k: nat, k < \result.length ==> rooted(\result[k]))
-    return posixPathFolders(path).filter(rooted);
-}
-/** Whether `folder` reads back as itself from a Windows PATH: it has something, no double quote, and no trim space at either end. */
-function plainFolder(folder) {
-    // Note: the rule itself, so a proof that imports this file can apply it to a given folder.
-    //@ ensures \result <==> (folder.length > 0 && folder.indexOf("\"") < 0 && !isTrimSpace(folder.slice(0, 1)) && !isTrimSpace(folder.slice(folder.length - 1, folder.length)))
-    return folder.length > 0 && folder.indexOf("\"") < 0 && !isTrimSpace(folder.slice(0, 1)) && !isTrimSpace(folder.slice(folder.length - 1, folder.length));
-}
-/** `folder` as a Windows PATH writes it: in double quotes when it holds `;`, as it is otherwise. */
-function quotedFolder(folder) {
-    // Note: the rule itself, so a proof that imports this file can apply it to a given folder.
-    //@ ensures \result === (folder.indexOf(";") >= 0 ? "\"" + folder + "\"" : folder)
-    return folder.indexOf(";") >= 0 ? "\"" + folder + "\"" : folder;
-}
-/** The text the Windows writer gives for `folders`: each folder as quotedFolder writes it, joined by `;`. */
-//@ pure
-function windowsText(folders) {
-    //@ decreases folders.length
-    if (folders.length === 0)
-        return "";
-    if (folders.length === 1)
-        return quotedFolder(folders[0]);
-    return quotedFolder(folders[0]) + ";" + windowsText(folders.slice(1));
-}
-/**
- * The text of a Windows PATH that holds exactly `folders`, in their order: each folder that holds `;` in double quotes,
- * and the folders joined by `;`. childEnv and programEnvironment in program-launch.ts write a child's PATH with it.
- */
-function windowsPathText(folders) {
-    // The PATH writer encodes folders as a Windows PATH that reads back as exactly those folders, in their order, when each folder is plain
-    //@ ensures forall(k: nat, k < folders.length ==> plainFolder(folders[k])) ==> readWindowsFrom(\result, 0, false, "", []) === folders
-    // Note: the encoding itself, so a caller can tell the text it gets.
-    //@ ensures \result === windowsText(folders)
-    return folders.map(folder => (folder.indexOf(";") >= 0 ? "\"" + folder + "\"" : folder)).join(";");
-}
-/** The text the POSIX writer gives for `folders`: the folders joined by `:`. */
-//@ pure
-function posixText(folders) {
-    //@ decreases folders.length
-    if (folders.length === 0)
-        return "";
-    if (folders.length === 1)
-        return folders[0];
-    return folders[0] + ":" + posixText(folders.slice(1));
-}
-/**
- * The text of a POSIX PATH that holds exactly `folders`, in their order, joined by `:`. programEnvironment in
- * program-launch.ts writes a child's PATH with it. An empty list encodes to `""`: a caller with no admissible folder
- * left refuses to look a program up on PATH at all, since an empty PATH, or none, still lets a bare name be found.
- */
-function posixPathText(folders) {
-    // Note: the POSIX side of the PATH writer: every folder, and nothing else, read back in order.
-    //@ ensures folders.length > 0 && forall(k: nat, k < folders.length ==> rooted(folders[k]) && folders[k].indexOf(":") < 0) ==> readPosixFrom(\result, 0, "", []) === folders
-    // Note: the encoding itself, so a caller can tell the text it gets.
-    //@ ensures \result === posixText(folders)
-    return folders.join(":");
-}
-/**
- * The PATH a program pdd-kit starts gets from `path`, PATH's text, on Windows when `windows` and elsewhere otherwise:
- * its absolute folders (`windowsAbsoluteFolders`, `posixAbsoluteFolders`), in their order, as the PATH writer writes
- * them, so the program reads back exactly those folders; "" when there are none, and then programEnvironment in
- * program-launch.ts leaves PATH out, and childEnv gives Windows' own folder instead.
- */
-function absolutePathText(path, windows) {
-    // A started program's PATH reads back as exactly PATH's absolute folders, in their order, whenever there is one
-    //@ ensures windows ==> readWindowsFrom(\result, 0, false, "", []) === keptQualified(readWindowsFrom(path, 0, false, "", []))
-    //@ ensures !windows && keptRooted(readPosixFrom(path, 0, "", [])).length > 0 ==> readPosixFrom(\result, 0, "", []) === keptRooted(readPosixFrom(path, 0, "", []))
-    // A started program's PATH is empty, and so left out, exactly when PATH has no absolute folder
-    //@ ensures \result === "" <==> (windows ? keptQualified(readWindowsFrom(path, 0, false, "", [])).length === 0 : keptRooted(readPosixFrom(path, 0, "", [])).length === 0)
-    // Note: the text itself, so a caller can tell the text it gets.
-    //@ ensures \result === (windows ? windowsText(keptQualified(readWindowsFrom(path, 0, false, "", []))) : posixText(keptRooted(readPosixFrom(path, 0, "", []))))
-    return windows ? windowsPathText(windowsAbsoluteFolders(path)) : posixPathText(posixAbsoluteFolders(path));
-}
-// The spot functions: exact answers, each proved from the contracts above alone, and each run by path-folders.test.ts.
-// They sit here, beside the readers their contracts name: lsc 0.6.6 writes an imported function's contract into a test
-// module with those readers unqualified and without their module, so a spot in path-folders.test.ts can't build.
-// pdd_spot: Windows PATH's folders come out in PATH's order.
-//@ ensures \result === ["C:\\a", "D:\\b"]
-function spotWindowsOrder() {
-    return windowsAbsoluteFolders("C:\\a;D:\\b");
-}
-// pdd_spot: a semicolon inside double quotes stays inside its folder, and the quotes are no part of it.
-//@ ensures \result === ["D:\\x;y", "C:\\z"]
-function spotQuotedSemicolon() {
-    return windowsAbsoluteFolders("\"D:\\x;y\";C:\\z");
-}
-// pdd_spot: an empty or relative entry is never taken: ., tools, \tools, C:tools and empty ones.
-//@ ensures \result.length === 0
-function spotRelativeDropped() {
-    return windowsAbsoluteFolders(".;tools;\\tools;C:tools;;");
-}
-// pdd_spot: a server and share folder is taken.
-//@ ensures \result === ["\\\\server\\share\\bin"]
-function spotShareKept() {
-    return windowsAbsoluteFolders("\\\\server\\share\\bin");
-}
-// pdd_spot: a folder is read without the spaces around it.
-//@ ensures \result === ["C:\\a"]
-function spotFolderTrimmed() {
-    return windowsPathFolders(" C:\\a ;");
-}
-// pdd_spot: the trim takes tabs, spaces and line ends off both ends and nothing else.
-//@ ensures \result === "a b"
-function spotTrimmed() {
-    return trimmed("\t a b \n");
-}
-// pdd_spot: a drive with a forward slash is qualified.
-//@ ensures \result === true
-function spotDriveSlash() {
-    return qualified("C:/x");
-}
-// pdd_spot: a drive with no separator after it names a folder relative to that drive's current one.
-//@ ensures \result === false
-function spotDriveRelative() {
-    return qualified("C:x");
-}
-// pdd_spot: a server with no share isn't qualified.
-//@ ensures \result === false
-function spotServerOnly() {
-    return qualified("\\\\server");
-}
-// pdd_spot: a server whose share is empty isn't qualified.
-//@ ensures \result === false
-function spotShareEmpty() {
-    return qualified("//server//x");
-}
-// pdd_spot: POSIX PATH keeps only folders that start with /, in order, and doesn't trim them.
-//@ ensures \result === ["/usr/bin", "/opt/a b "]
-function spotPosixFolders() {
-    return posixAbsoluteFolders("/usr/bin::.:rel:/opt/a b ");
-}
-// pdd_spot: a POSIX PATH that ends in : has an empty folder last.
-//@ ensures \result === ["a", ""]
-function spotPosixTrailingColon() {
-    return posixPathFolders("a:");
-}
-// pdd_spot: the Windows writer quotes a folder with a semicolon and leaves the others as they are.
-//@ ensures \result === "C:\\a;\"D:\\x;y\""
-function spotWindowsText() {
-    return windowsPathText(["C:\\a", "D:\\x;y"]);
-}
-// pdd_spot: what the Windows writer writes reads back as the same folders.
-//@ ensures \result === ["C:\\a", "D:\\x;y"]
-function spotWindowsRoundTrip() {
-    return windowsAbsoluteFolders(windowsPathText(["C:\\a", "D:\\x;y"]));
-}
-// pdd_spot: the POSIX writer joins the folders with :.
-//@ ensures \result === "/a:/b"
-function spotPosixText() {
-    return posixPathText(["/a", "/b"]);
-}
-// pdd_spot: what the POSIX writer writes reads back, unfiltered, as the same folders and nothing else.
-//@ ensures \result === ["/a", "/b c"]
-function spotPosixRoundTrip() {
-    return posixPathFolders(posixPathText(["/a", "/b c"]));
-}
-// pdd_spot: one folder, so a PATH with no : at all, reads back as that folder.
-//@ ensures \result === ["/a"]
-function spotPosixOneFolder() {
-    return posixPathFolders(posixPathText(["/a"]));
-}
-// pdd_spot: no folders encode to an empty text; a caller with no admissible folder refuses PATH lookup instead.
-//@ ensures \result === ""
-function spotPosixEmpty() {
-    return posixPathText([]);
-}
-// pdd_spot: a started program's PATH on Windows keeps the absolute folders, the quoted one quoted again, and nothing else.
-//@ ensures \result === "C:\\a;\"D:\\x;y\""
-function spotChildPathWindows() {
-    return absolutePathText("C:\\a;tools;\"D:\\x;y\";;", true);
-}
-// pdd_spot: a started program's PATH elsewhere keeps the folders that start with /, and nothing else.
-//@ ensures \result === "/usr/bin:/opt/a"
-function spotChildPathPosix() {
-    return absolutePathText("/usr/bin::.:rel:/opt/a", false);
-}
-// pdd_spot: a PATH with no absolute folder gives a started program none, on Windows or elsewhere.
-//@ ensures \result === ""
-function spotChildPathNone() {
-    return absolutePathText(".;tools;C:tools", true) + absolutePathText("bin::.", false);
-}
-return { isTrimSpace, firstKept, lastKept, trimSpec, trimmed, keptFolder, readWindowsFrom, windowsPathFolders, readPosixFrom, posixPathFolders, isSeparator, isDriveLetter, qualified, rooted, keptQualified, keptRooted, windowsAbsoluteFolders, posixAbsoluteFolders, plainFolder, quotedFolder, windowsText, windowsPathText, posixText, posixPathText, absolutePathText, spotWindowsOrder, spotQuotedSemicolon, spotRelativeDropped, spotShareKept, spotFolderTrimmed, spotTrimmed, spotDriveSlash, spotDriveRelative, spotServerOnly, spotShareEmpty, spotPosixFolders, spotPosixTrailingColon, spotWindowsText, spotWindowsRoundTrip, spotPosixText, spotPosixRoundTrip, spotPosixOneFolder, spotPosixEmpty, spotChildPathWindows, spotChildPathPosix, spotChildPathNone };
-})();
-
-// launch-args-rules.ts
-const module_launch_args_rules = (() => {
-/**
- * How the door starts Git for Windows' sh with an `sh -c` script (`launchArgs` in program-launch.ts). The script goes
- * to sh in its environment, and sh's own command line holds `-c`, `scriptFromVariable`, a script of pdd-kit's own, and
- * then every argument that came after the script, each as it was given, in order. sh reads those arguments only as its
- * positional parameters: none of them, a path read from the environment among them, is ever text sh runs as code.
- */
-/**
- * What sh runs in place of a script `launchArgs` passes in `PDD_KIT_SH_SCRIPT`: the script as a new sh's own `-c`
- * script, with this sh's `$0` and arguments, once the variable is unset, so it is never in the new sh's environment.
- * One MSYS2 program passes another its arguments whole, with no Windows command line between them.
- */
-const scriptFromVariable = 'set -- "$PDD_KIT_SH_SCRIPT" "$0" "$@"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c "$@"';
-/**
- * Whether a start hands its script to sh in the environment: on Windows (`windows`), to the sh pdd-kit selects
- * (`toSh`), with `-c` and a script as its first two arguments.
- */
-function scriptViaVariable(windows, toSh, args) {
-    //@ ensures \result <==> (windows && toSh && args.length >= 2 && args[0] === "-c")
-    return windows && toSh && args.length >= 2 && args[0] === "-c";
-}
-/**
- * The arguments sh starts with once its script is in the environment: `-c` and `scriptFromVariable` in place of `-c`
- * and the script, and every argument after the script as it was, at the same place, so sh reads each as the same
- * positional parameter the script would have read.
- */
-function argsAfterScript(args) {
-    //@ type i nat
-    //@ requires args.length >= 2
-    //@ ensures \result.length === args.length
-    //@ ensures \result[0] === "-c" && \result[1] === scriptFromVariable
-    //@ ensures forall(k: nat, 2 <= k && k < args.length ==> \result[k] === args[k])
-    const out = ["-c", scriptFromVariable];
-    let i = 2;
-    while (i < args.length) {
-        //@ invariant 2 <= i && i <= args.length
-        //@ invariant out.length === i
-        //@ invariant out[0] === "-c" && out[1] === scriptFromVariable
-        //@ invariant forall(k: nat, 2 <= k && k < i ==> out[k] === args[k])
-        //@ decreases args.length - i
-        out.push(args[i]);
-        i = i + 1;
-    }
-    return out;
-}
-// pdd_spot: on Windows, to the sh pdd-kit selects, a script goes in the environment.
-//@ ensures \result === true
-function spotScriptViaVariable() {
-    return scriptViaVariable(true, true, ["-c", "echo \"$1\"", "C:\\x"]);
-}
-// pdd_spot: a start that isn't on Windows keeps its script on the command line.
-//@ ensures \result === false
-function spotKeptOffWindows() {
-    return scriptViaVariable(false, true, ["-c", "echo \"$1\"", "/x"]);
-}
-// pdd_spot: a start of another program keeps its arguments.
-//@ ensures \result === false
-function spotKeptForAnotherProgram() {
-    return scriptViaVariable(true, false, ["-c", "echo", "x"]);
-}
-// pdd_spot: an sh run with no -c script keeps its arguments.
-//@ ensures \result === false
-function spotKeptWithoutScript() {
-    return scriptViaVariable(true, true, ["-l", "x"]);
-}
-// pdd_spot: a path the script takes, shell syntax in its name, stays the first positional parameter, as given.
-//@ ensures \result === "C:\\Users\\x\\$(touch y);z"
-function spotPathStaysParameter() {
-    const args = argsAfterScript(["-c", "cd \"$1\"", "C:\\Users\\x\\$(touch y);z"]);
-    return args.length > 2 ? args[2] : "";
-}
-// pdd_spot: sh's own command line holds pdd-kit's script, never the one it is handed.
-//@ ensures \result === "set -- \"$PDD_KIT_SH_SCRIPT\" \"$0\" \"$@\"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c \"$@\""
-function spotOwnScriptOnly() {
-    const args = argsAfterScript(["-c", "rm -rf \"$1\"", "x"]);
-    return args.length > 1 ? args[1] : "";
-}
-return { scriptFromVariable, scriptViaVariable, argsAfterScript, spotScriptViaVariable, spotKeptOffWindows, spotKeptForAnotherProgram, spotKeptWithoutScript, spotPathStaysParameter, spotOwnScriptOnly };
-})();
-
-// program-environment-rules.ts
-const module_program_environment_rules = (() => {
-/**
- * The decisions program-launch.ts makes about the environment every program pdd-kit starts gets, kept apart from the
- * environment object and the spawn calls so that they are proved: which variable is a shell's startup state, which of
- * PATH's spellings a program gets, and which variables a started program keeps as they are.
- * program-launch.ts and path-program.ts read the environment's names, spell each as the platform compares it (upper
- * case on Windows, as JavaScript's toUpperCase writes it, and as it is elsewhere), and build the child's environment
- * from these answers, each variable they keep with its value untouched. What a started program's PATH becomes is
- * path-folders.ts's proved absolutePathText.
- *
- * Value domain: any strings. The rules compare strings whole, test single characters against fixed text, and order
- * only names spelled PATH, which are ASCII, so Lean's characters and Node's UTF-16 code units give the same answers;
- * test/program-environment-rules-domain.test.ts holds them to the code they replace.
- */
-/** Whether `c` ends a line where a regular expression's `.` stops: a line feed, a carriage return, U+2028 or U+2029. */
-function isLineEnd(c) {
-    // Note: a call is the rule itself, this one expression, which a test compares with what a regular expression's . stops at on every code unit.
-    //@ ensures \result === isLineEnd(c)
-    return c === "\n" || c === "\r" || c === "\u2028" || c === "\u2029";
-}
-/** Whether no character of `name` from `i` up to `end` ends a line: what `.+` matches there. */
-//@ pure
-function noLineEndFrom(name, i, end) {
-    //@ type i nat
-    //@ type end nat
-    //@ decreases end - i
-    if (i >= end)
-        return true;
-    if (isLineEnd(name.slice(i, i + 1)))
-        return false;
-    return noLineEndFrom(name, i + 1, end);
-}
-/** A shell's startup state as `/^BASH_FUNC_.+(%%|\(\))$/` and the three names read it: the rule shellState is held to. */
-//@ pure
-function startupState(name) {
-    return name === "BASH_ENV" || name === "SHELLOPTS" || name === "BASHOPTS" || (name.length >= 13 && name.slice(0, 10) === "BASH_FUNC_" && (name.slice(name.length - 2, name.length) === "%%" || name.slice(name.length - 2, name.length) === "()") && noLineEndFrom(name, 10, name.length - 2));
-}
-/**
- * Whether the variable `name` is state bash reads when it starts, whatever it was started to run: BASH_ENV, a file it
- * runs first; SHELLOPTS and BASHOPTS, options it turns on; and an exported function (`BASH_FUNC_git%%`, or
- * `BASH_FUNC_git()` from older bash), which runs in place of the program of that name. bash started as sh reads the
- * functions too. It reads `name` a character at a time where program-launch.ts matched `/^BASH_FUNC_.+(%%|\(\))$/`.
- */
-function shellState(name) {
-    //@ type i nat
-    // A shell's startup state is exactly BASH_ENV, SHELLOPTS, BASHOPTS and each exported function: BASH_FUNC_, then a name with no line end, then %% or ()
-    //@ ensures \result === startupState(name)
-    if (name === "BASH_ENV" || name === "SHELLOPTS" || name === "BASHOPTS")
-        return true;
-    if (name.length < 13 || name.slice(0, 10) !== "BASH_FUNC_")
-        return false;
-    const last = name.length - 2;
-    const end = name.slice(last, name.length);
-    if (end !== "%%" && end !== "()")
-        return false;
-    let i = 10;
-    while (i < last) {
-        //@ invariant i <= last
-        //@ invariant noLineEndFrom(name, i, last) === noLineEndFrom(name, 10, last)
-        //@ done_with i === last || isLineEnd(name.slice(i, i + 1))
-        //@ decreases last - i
-        if (isLineEnd(name.slice(i, i + 1)))
-            break;
-        i = i + 1;
-    }
-    return i === last;
-}
-/**
- * Which of an environment's variables is PATH, from `names` and `spelled`, each name as the platform compares it: of
- * those spelled PATH, the first in sort order of their names, the one Node hands a child and a program is looked up
- * in; -1 when none is.
- */
-function pathIndex(names, spelled) {
-    //@ type i nat
-    //@ requires names.length === spelled.length
-    // Of PATH's spellings a program gets exactly one, the first in sort order, and when the environment spells none it gets no PATH from it
-    //@ ensures \result === -1 <==> forall(k: nat, k < spelled.length ==> spelled[k] !== "PATH")
-    //@ ensures \result >= 0 ==> (\result < spelled.length && spelled[\result] === "PATH" && forall(k: nat, k < names.length && spelled[k] === "PATH" ==> names[\result] <= names[k]))
-    // Note: of names spelled PATH that sort alike, the first place; an environment's names never repeat, so this decides nothing there.
-    //@ ensures \result >= 0 && \result < names.length ==> forall(k: nat, k < \result && k < names.length && spelled[k] === "PATH" ==> names[\result] < names[k])
-    //@ ensures \result >= -1
-    let at = -1;
-    let first = "";
-    let i = 0;
-    while (i < names.length) {
-        //@ invariant i <= names.length
-        //@ invariant at >= -1 && at < i
-        //@ invariant at === -1 <==> forall(k: nat, k < i ==> spelled[k] !== "PATH")
-        //@ invariant at >= 0 ==> (spelled[at] === "PATH" && first === names[at] && forall(k: nat, k < i && spelled[k] === "PATH" ==> first <= names[k]))
-        //@ invariant at >= 0 ==> forall(k: nat, k < at && spelled[k] === "PATH" ==> first < names[k])
-        //@ decreases names.length - i
-        const name = names[i];
-        if (spelled[i] === "PATH" && (at === -1 || name < first)) {
-            at = i;
-            first = name;
-        }
-        i = i + 1;
-    }
-    return at;
-}
-/** Whether a program pdd-kit starts keeps the variable spelled `spelled` as it is. */
-function programKeeps(spelled) {
-    // A program pdd-kit starts keeps every variable as it is but PATH, which it gets rewritten, and a shell's startup state, which it never gets
-    //@ ensures \result <==> (spelled !== "PATH" && !startupState(spelled))
-    return spelled !== "PATH" && !shellState(spelled);
-}
-/** Whether a program pdd-kit starts on Windows keeps the variable spelled `spelled`, in upper case, as it is. */
-function childKeeps(spelled) {
-    // On Windows a child keeps every variable as it is but PATH and NoDefaultCurrentDirectoryInExePath, which it gets once each, in any case
-    //@ ensures \result <==> (spelled !== "PATH" && spelled !== "NODEFAULTCURRENTDIRECTORYINEXEPATH")
-    return spelled !== "PATH" && spelled !== "NODEFAULTCURRENTDIRECTORYINEXEPATH";
-}
-// The spot functions of the rules whose contracts name startupState, each proved from the contracts above alone and
-// run by program-environment-rules.test.ts. They sit here: lsc writes an imported function's contract into another
-// module with its helpers unqualified and without their module, so such a spot in program-environment-rules.test.ts
-// can't build. The refuted spots there call these.
-// pdd_spot: an exported function, as bash 4.4 and later write it, is a shell's startup state.
-//@ ensures \result === true
-function spotShellStateFunction() {
-    return shellState("BASH_FUNC_git%%");
-}
-// pdd_spot: an exported function, as older bash writes it, is a shell's startup state too.
-//@ ensures \result === true
-function spotShellStateOlderFunction() {
-    return shellState("BASH_FUNC_git()");
-}
-// pdd_spot: BASH_ENV, a file bash runs first, is a shell's startup state.
-//@ ensures \result === true
-function spotShellStateEnv() {
-    return shellState("BASH_ENV");
-}
-// pdd_spot: SHELLOPTS, options bash turns on, is a shell's startup state.
-//@ ensures \result === true
-function spotShellStateShellOptions() {
-    return shellState("SHELLOPTS");
-}
-// pdd_spot: BASHOPTS, options bash turns on, is a shell's startup state.
-//@ ensures \result === true
-function spotShellStateBashOptions() {
-    return shellState("BASHOPTS");
-}
-// pdd_spot: an exported function needs a name.
-//@ ensures \result === false
-function spotShellStateNoName() {
-    return shellState("BASH_FUNC_%%");
-}
-// pdd_spot: a name with a line feed in it is no exported function.
-//@ ensures \result === false
-function spotShellStateLineFeed() {
-    return shellState("BASH_FUNC_a\nb%%");
-}
-// pdd_spot: a name with a carriage return in it is no exported function either.
-//@ ensures \result === false
-function spotShellStateReturn() {
-    return shellState("BASH_FUNC_a\rb()");
-}
-// pdd_spot: a name without the ending is no exported function.
-//@ ensures \result === false
-function spotShellStateNoEnding() {
-    return shellState("BASH_FUNC_git");
-}
-// pdd_spot: a name that only starts like BASH_ENV is no shell state.
-//@ ensures \result === false
-function spotShellStateLonger() {
-    return shellState("BASH_ENVX");
-}
-// pdd_spot: HOME is no shell state.
-//@ ensures \result === false
-function spotShellStateHome() {
-    return shellState("HOME");
-}
-// pdd_spot: a started program keeps HOME as it is.
-//@ ensures \result === true
-function spotProgramKeepsHome() {
-    return programKeeps("HOME");
-}
-// pdd_spot: a started program never keeps PATH as it is.
-//@ ensures \result === false
-function spotProgramDropsPath() {
-    return programKeeps("PATH");
-}
-// pdd_spot: a started program never gets an exported function.
-//@ ensures \result === false
-function spotProgramDropsFunction() {
-    return programKeeps("BASH_FUNC_ls%%");
-}
-return { isLineEnd, noLineEndFrom, startupState, shellState, pathIndex, programKeeps, childKeeps, spotShellStateFunction, spotShellStateOlderFunction, spotShellStateEnv, spotShellStateShellOptions, spotShellStateBashOptions, spotShellStateNoName, spotShellStateLineFeed, spotShellStateReturn, spotShellStateNoEnding, spotShellStateLonger, spotShellStateHome, spotProgramKeepsHome, spotProgramDropsPath, spotProgramDropsFunction };
-})();
-
-// backends/path-program.ts
-const module_backends_path_program = (() => {
-const { posixAbsoluteFolders, qualified, windowsAbsoluteFolders, windowsPathFolders } = module_backends_path_folders;
-const { pathIndex } = module_program_environment_rules;
-/**
- * The one of `env`'s spellings of PATH a program started with it gets, and the one a program is looked up in: on
- * Windows, where PATH's name has any case, the first in sort order, as Node hands it on (program-environment-rules.ts's
- * `pathIndex`, with each name in upper case).
- */
-function pathName(env, platform) {
-    const names = Object.keys(env);
-    const at = pathIndex(names, names.map(name => platform === "win32" ? name.toUpperCase() : name));
-    return at < 0 ? undefined : names[at];
-}
-/**
- * The folders of `env`'s PATH that a program may come from, in their order: on Windows those that name their drive or
- * share (see `qualified`; `\folder` names neither), of the PATH spelling a program started with `env` gets
- * (`pathName`), elsewhere those that start with `/`. Never a relative or empty entry, which names a folder the command
- * runs in.
- */
-function absolutePathFolders(env = process.env, platform = process.platform) {
-    if (platform !== "win32")
-        return posixAbsoluteFolders(env.PATH ?? "");
-    const key = pathName(env, platform);
-    return windowsAbsoluteFolders(key === undefined ? "" : env[key] ?? "");
-}
-/**
- * Where the program `name` is in `env`'s PATH, as a command run anywhere finds it, reading only `absolutePathFolders`,
- * so a folder the command runs in can't put a program of its own in its place: the first executable file `name`, or
- * `name.exe` on Windows. Undefined when there is none. Run it by the path this gives, never by its name: Windows looks
- * in the current folder first for a name.
- */
-function programOnPath(name, env = process.env, platform = process.platform) {
-    const paths = platform === "win32" ? win32 : posix;
-    const file = platform === "win32" ? `${name}.exe` : name;
-    for (const folder of absolutePathFolders(env, platform)) {
-        const path = paths.join(folder, file);
-        try {
-            if (!statSync(path).isFile())
-                continue;
-            if (platform !== "win32")
-                accessSync(path, constants.X_OK);
-            return path;
-        }
-        catch {
-            continue;
-        }
-    }
-    return undefined;
-}
-/**
- * Shell lines that keep only PATH's absolute folders, in their order, and export it, so every program the lines after
- * them name, such as `git` or `lsc`, comes from one of those folders, never from a relative or empty entry that names a
- * folder the command runs in. They use only the shell's own commands while PATH changes. With no absolute folder they
- * stop: an empty PATH would search the current folder. Git for Windows' shell writes PATH with `/` folders too.
- */
-const absolutePathLines = [
-    'path_left="${PATH:-}:"',
-    "path_kept=",
-    'while [ -n "$path_left" ]; do',
-    '  path_folder="${path_left%%:*}"',
-    '  path_left="${path_left#*:}"',
-    '  case "$path_folder" in /*) path_kept="${path_kept:+$path_kept:}$path_folder" ;; esac',
-    "done",
-    `[ -n "$path_kept" ] || { printf '%s\\n' "PATH names no absolute folder, so no program can be found outside the folder this runs in: nothing ran" >&2; exit 1; }`,
-    'PATH="$path_kept"',
-    "export PATH",
-    "unset path_left path_kept path_folder",
-];
-return { qualified, windowsPathFolders, pathName, absolutePathFolders, programOnPath, absolutePathLines };
-})();
-
-// backends/sh.ts
-const module_backends_sh = (() => {
-const { absolutePathFolders, qualified } = module_backends_path_program;
-/**
- * The sh every POSIX system has, Git for Windows' shell included, by the path that no PATH lookup can change: a command
- * names it so, never `sh` alone, which a relative or empty PATH entry could find in the folder the command runs in.
- */
-const posixSh = "/bin/sh";
-/**
- * The sh that runs a backend's own command line, which is an sh script on every system: `posixSh` on Linux and macOS. On
- * Windows, Git for Windows' sh.exe by its absolute path, never cmd: the one in the Git folder of the git.exe on PATH
- * (Git's `cmd`, `bin` or `mingw64\bin` folder), else in Git's usual install folders. PATH is the spelling a program
- * started with `env` gets (`absolutePathFolders`), so the sh is the same one `launchArgs` finds in that program's
- * environment. Only a path that names its drive or its share counts, so a relative one is never found again in the
- * folder the check runs in. Undefined on Windows with none.
- */
-function shProgram(platform = process.platform, env = process.env, exists = existsSync) {
-    if (platform !== "win32")
-        return posixSh;
-    const roots = [];
-    for (const folder of absolutePathFolders(env, platform)) {
-        if (!exists(win32.join(folder, "git.exe")))
-            continue;
-        const parent = win32.dirname(folder);
-        const name = win32.basename(folder).toLowerCase();
-        if (name === "bin" && win32.basename(parent).toLowerCase() === "mingw64")
-            roots.push(win32.dirname(parent));
-        else if (name === "cmd" || name === "bin")
-            roots.push(parent);
-    }
-    for (const programs of [env.ProgramW6432, env.ProgramFiles, env["ProgramFiles(x86)"]])
-        if (programs)
-            roots.push(win32.join(programs, "Git"));
-    if (env.LOCALAPPDATA)
-        roots.push(win32.join(env.LOCALAPPDATA, "Programs", "Git"));
-    for (const root of roots.filter(qualified)) {
-        for (const sh of [win32.join(root, "bin", "sh.exe"), win32.join(root, "usr", "bin", "sh.exe")])
-            if (exists(sh))
-                return sh;
-    }
-    return undefined;
-}
-/** The argv that runs the command line `line` in sh, as `shProgram` finds it; undefined on a Windows with no sh. */
-function shArgv(line, platform = process.platform, env = process.env, exists = existsSync) {
-    const sh = shProgram(platform, env, exists);
-    return sh === undefined ? undefined : [sh, "-c", line];
-}
-return { posixSh, shProgram, shArgv };
-})();
-
-// backends/windows-folder.ts
-const module_backends_windows_folder = (() => {
-/**
- * Where Windows' own programs are. It imports only Node's own modules, since the committed Verus gate carries it.
- */
-/**
- * Windows' own programs' folder, `System32` in SystemRoot as `env` names it, in any spelling of its name; undefined
- * when SystemRoot isn't an absolute folder on a drive letter, `X:\…`: a UNC path (`\\server\share`), a device or
- * namespace path (`\\?\`, `\\.\`), a relative one, one with a `.` or `..` part or a `/`, and one holding `;` or `"`,
- * which PATH would read as more than one folder, are never it. pdd-kit takes it from the caller's own environment, as
- * it takes PATH: whoever can set it already runs programs as the caller. Every pdd-kit start of a Windows program finds
- * the folder here.
- */
-function windowsFolder(env) {
-    const name = Object.keys(env).filter(key => key.toUpperCase() === "SYSTEMROOT").sort()[0];
-    const root = name === undefined ? undefined : env[name];
-    if (root === undefined || !/^[A-Za-z]:\\[^\\]/.test(root) || /[;"/]/.test(root))
-        return undefined;
-    // Windows' own reading of the path takes out each `.` and `..` part and each doubled `\`: one it changes had them.
-    if (win32.normalize(root) !== root)
-        return undefined;
-    return win32.join(root, "System32");
-}
-return { windowsFolder };
-})();
-
-// program-launch.ts
-const module_program_launch = (() => {
-const { absolutePathText } = module_backends_path_folders;
-const { argsAfterScript, scriptViaVariable } = module_launch_args_rules;
-const { pathName, programOnPath, qualified } = module_backends_path_program;
-const { shProgram } = module_backends_sh;
-const { windowsFolder } = module_backends_windows_folder;
-const { childKeeps, programKeeps } = module_program_environment_rules;
-/** The environment variable that carries an `sh -c` script to sh on Windows (`launchArgs`). */
-const scriptVariable = "PDD_KIT_SH_SCRIPT";
-/**
- * The arguments and environment a start gives `file`, the program the door starts. They are `args` and `env` as
- * given, except for an `sh -c` script on Windows when `file` is the sh pdd-kit runs its scripts in, the Git for Windows
- * sh `shProgram` selects. Every other program keeps its arguments. Git for Windows' sh, an MSYS2 program, rebuilds its
- * arguments from the single command line Windows passes it, and reads a quoted word as a glob pattern (msys2-runtime's
- * `build_argv` and `globify`, winsup/cygwin/dcrt0.cc). That keeps at most 8,191 characters (MAXPATHLEN in
- * winsup/cygwin/glob.cc) and turns each `\\` not before a `"` into one backslash, so pulse-c's check, longer than that,
- * reached sh cut short. The script goes to sh in an environment variable instead, which Windows passes whole, as the
- * only variable of that name in any case, and sh runs `scriptFromVariable`. The script, and every program it runs, sees
- * the same environment, `$0` and arguments as anywhere else. Which starts move their script, and the arguments sh then
- * gets, are the proved rules of launch-args-rules.ts, which holds `scriptFromVariable` too: every argument after the
- * script reaches sh as the same positional parameter, never as text sh runs.
- */
-function launchArgs(file, args, env, platform = process.platform, exists) {
-    const sh = platform === "win32" ? shProgram(platform, env, exists) : undefined;
-    const toSh = sh !== undefined && win32.normalize(file).toLowerCase() === win32.normalize(sh).toLowerCase();
-    if (!scriptViaVariable(platform === "win32", toSh, [...args]))
-        return { args: [...args], env };
-    const others = Object.entries(env).filter(([name]) => name.toUpperCase() !== scriptVariable);
-    return { args: argsAfterScript([...args]), env: { ...Object.fromEntries(others), [scriptVariable]: args[1] } };
-}
-/** Why a launch started nothing, when {@link resolveProgram} or {@link commandProgram} found no program for `program`. */
-const notOnPath = (program) => `${program} isn't in any absolute folder of PATH, so it wasn't started`;
-/**
- * `env` for a program pdd-kit starts. On Windows it sets NoDefaultCurrentDirectoryInExePath, which Microsoft documents
- * for this: a program that looks up another by its bare name, as cmd.exe does for each command of a .cmd or .bat file
- * (`node` in npm's shims), then searches PATH only, never first the folder it runs in, which can hold a program of the
- * same name. pdd-kit's plugin launchers and installer set it for the same reason. Its PATH keeps only the folders that
- * name their drive or share, as `resolveProgram` reads it: the variable keeps the search out of the folder only where
- * PATH doesn't name it, and a relative entry names a folder wherever the program runs. `absolutePathText` writes them,
- * so the child's PATH reads back as exactly those folders. Each of the two is kept once (program-environment-rules.ts's
- * `childKeeps`): of PATH's spellings, the one {@link pathName} picks, which Node hands a child on Windows. A PATH with
- * no such folder, or none at all, becomes Windows' own folder (`windowsFolder`, else `C:\\Windows\\System32`): an empty
- * or missing PATH names the folder a shell such as Git for Windows' sh runs in, and Node hands a child with none the
- * parent's own.
- */
-function childEnv(env = process.env, platform = process.platform) {
-    if (platform !== "win32")
-        return env;
-    const path = pathName(env, platform) ?? "Path";
-    const others = Object.entries(env).filter(([name]) => childKeeps(name.toUpperCase()));
-    const text = absolutePathText(env[path] ?? "", true);
-    return { ...Object.fromEntries(others), [path]: text !== "" ? text : windowsFolder(env) ?? "C:\\Windows\\System32", NoDefaultCurrentDirectoryInExePath: "1" };
-}
-/**
- * Sets {@link childEnv}'s variable in `env`, pdd-kit's own environment unless another is given. Node's own search for a
- * program pdd-kit starts by a bare name reads it from there, so on Windows that search then skips the folder pdd-kit
- * runs in too, and so does every program that inherits the environment. The `pdd-kit` command sets it first.
- */
-function searchPathOnly(env = process.env, platform = process.platform) {
-    if (platform !== "win32")
-        return;
-    for (const name of Object.keys(env))
-        if (name.toUpperCase() === "NODEFAULTCURRENTDIRECTORYINEXEPATH")
-            delete env[name];
-    env.NoDefaultCurrentDirectoryInExePath = "1";
-}
-const absolute = (path, platform) => platform === "win32" ? qualified(path) : path.startsWith("/");
-/**
- * The program `command` names: itself when it is an absolute path on `platform`, else the program of that name where
- * PATH's absolute folders in `env` have it (see programOnPath), with or without `.exe` on Windows. Undefined when they
- * have none, and for a relative path, such as `./git` or `bin/git`, which names a file in the folder a command runs in.
- */
-function resolveProgram(command, env = process.env, platform = process.platform) {
-    if (absolute(command, platform))
-        return command;
-    if (command === "" || /[\\/]/.test(command) || (platform === "win32" && command.includes(":")))
-        return undefined;
-    const path = pathName(env, platform);
-    const name = platform === "win32" ? command.replace(/\.exe$/i, "") : command;
-    return programOnPath(name, path === undefined ? {} : { [path]: env[path] }, platform);
-}
-/**
- * The program a command's first word names, as a command run in `cwd` starts it: an absolute path as it is; a relative
- * path such as `./gradlew` after `cwd`, as written, which the command's caller named, so the file system reads it as
- * it would from `cwd`; and a bare name from PATH's absolute folders in `env` ({@link resolveProgram}), never from
- * `cwd`. Undefined when those folders hold none, for a Windows
- * path that names a drive but no folder on it (`C:tools\x.exe`), which Windows reads from that drive's own current
- * folder rather than `cwd`, and when the path from `cwd` still names no drive.
- */
-function commandProgram(command, cwd, env = process.env, platform = process.platform) {
-    if (absolute(command, platform) || !(platform === "win32" ? /[\\/:]/.test(command) : command.includes("/")))
-        return resolveProgram(command, env, platform);
-    if (platform === "win32" && /^[A-Za-z]:(?![\\/])/.test(command))
-        return undefined;
-    const path = platform === "win32" ? win32.resolve(cwd, command) : followed(cwd, command);
-    return absolute(path, platform) ? path : undefined;
-}
-/**
- * `command` after `cwd`, joined as written, never normalized: the file system reads the whole path when the program
- * starts, so a `..` after a link goes up from where the link led, as it would from `cwd`, and a trailing `/` still
- * names a folder.
- */
-function followed(cwd, command) {
-    return `${posix.isAbsolute(cwd) ? cwd : `${process.cwd()}/${cwd}`}/${command}`;
-}
-/** `path` as a program to start: a tool pdd-kit installed, or a file it placed. Refused unless it is absolute on `platform`. */
-function programAt(path, platform = process.platform) {
-    if (!absolute(path, platform))
-        throw new TypeError(`pdd-kit starts a program only by an absolute path, not ${JSON.stringify(path)}`);
-    return path;
-}
-/** The Node that runs pdd-kit. */
-const thisNode = programAt(process.execPath);
-/**
- * The environment a program pdd-kit starts gets: PATH keeps only its absolute folders, in their order, as the shell
- * lines pdd-kit writes do (absolutePathLines), so a program the started one looks up by its bare name can't come from
- * the folder it runs in either. `absolutePathText` writes them, so PATH reads back as exactly those folders; with none,
- * PATH is left out and the system's own default applies. Of PATH's spellings on Windows, the one {@link pathName} picks
- * is read and kept, the one a program is looked up in. A shell's startup state (program-environment-rules.ts's
- * `shellState`: BASH_ENV, SHELLOPTS, BASHOPTS and each exported function) is left out, so a shell it starts runs what it
- * is given and nothing else; every other variable is kept as it is (`programKeeps`), its name compared in upper case
- * on Windows. On Windows it also gets {@link childEnv}'s variable, which keeps cmd.exe's lookups out of the current
- * folder.
- */
-function programEnvironment(env = process.env, platform = process.platform) {
-    const spelled = (name) => platform === "win32" ? name.toUpperCase() : name;
-    const kept = Object.fromEntries(Object.entries(env).filter(([name]) => programKeeps(spelled(name))));
-    const path = pathName(env, platform);
-    if (path === undefined)
-        return childEnv(kept, platform);
-    const text = absolutePathText(env[path] ?? "", platform === "win32");
-    if (text !== "")
-        kept[path] = text;
-    return childEnv(kept, platform);
-}
-/** Windows' command interpreter by an absolute path: ComSpec when it names one, else cmd.exe in SystemRoot's System32. */
-function commandInterpreter(env) {
-    const named = (wanted) => Object.entries(env).find(([name]) => name.toUpperCase() === wanted)?.[1];
-    const comSpec = named("COMSPEC");
-    if (comSpec !== undefined && qualified(comSpec))
-        return comSpec;
-    return win32.join(windowsFolder(env) ?? "C:\\Windows\\System32", "cmd.exe");
-}
-/**
- * How `program` starts with `args` on `platform`: as itself, except for a .cmd or .bat file on Windows, which only
- * cmd.exe runs. cmd reads its own command line, so it gets one as is: `/d /v:off /s /c` and the whole command in quotes.
- * A word of letters, digits and `_ . - + @ # $ ~ : / \` alone goes as it is, since the batch file sees a word's quotes
- * too, as in `%1`; any other word, an empty one or one with a space, `,`, `;`, `=`, `(` or `)` among others, is in
- * quotes of its own, where neither cmd nor the batch file's own arguments split it. A word cmd could read as more than
- * a word is refused rather than escaped: one with a
- * quote, `%`, `!`, `^`, `&`, `|`, `<`, `>` or a line break, or a trailing backslash, which a program reading its
- * arguments the C runtime's way takes as escaping the closing quote. bash starts only with --norc and --noprofile as its
- * first two arguments, where no option before them can take one as its value: Debian's and Ubuntu's bash runs ~/.bashrc
- * first when it isn't interactive but its stdin is a socket, as Node's default stdio is, or SSH_CLIENT is set. On
- * Windows a name is read as Windows reads it, without trailing dots and spaces.
- */
-function invocation(program, args, env = process.env, platform = process.platform) {
-    if (!absolute(program, platform))
-        throw new TypeError(`pdd-kit starts a program only by an absolute path, not ${JSON.stringify(program)}`);
-    const name = platform === "win32" ? win32.basename(program).toLowerCase().replace(/[. ]+$/, "") : posix.basename(program);
-    if ((platform === "win32" ? name.replace(/\.(exe|com)$/, "") : name) === "bash" && !(args.slice(0, 2).includes("--norc") && args.slice(0, 2).includes("--noprofile"))) {
-        throw new TypeError("bash starts only with --norc and --noprofile as its first two arguments: without them a bash started with a socket for stdin, or in an SSH session, runs the person's ~/.bashrc first");
-    }
-    if (platform !== "win32" || !/\.(cmd|bat)$/.test(name))
-        return { file: program, args: [...args], verbatim: false };
-    const words = [program, ...args];
-    const unsafe = words.find(word => /["%!^&|<>\r\n]|\\$/.test(word));
-    if (unsafe !== undefined) {
-        throw new TypeError(`cmd.exe could read ${JSON.stringify(unsafe)} as more than one word, so ${win32.basename(program)} wasn't started: a word handed to a .cmd or .bat file has no quote, %, !, ^, &, |, <, >, line break or trailing backslash`);
-    }
-    const word = (text) => /^[\w.\-+@#$~:/\\]+$/.test(text) ? text : `"${text}"`;
-    return { file: commandInterpreter(env), args: ["/d", "/v:off", "/s", "/c", `"${words.map(word).join(" ")}"`], verbatim: true };
-}
-/**
- * The options a start runs with: the caller's, with the environment {@link programEnvironment} gives, no shell, and
- * Windows' quoting as {@link invocation} decided it. On Windows, the sh pdd-kit selects gets an `sh -c` script as
- * {@link launchArgs} passes it. A shell, a different argv[0] or a caller's own quoting is refused, since each would
- * change what was checked: a program reads its name from argv[0], as bash does to act as sh.
- */
-function prepared(program, args, options) {
-    if (options.shell)
-        throw new TypeError("pdd-kit never starts a program through a shell: start the shell itself as the program");
-    if (options.argv0 !== undefined)
-        throw new TypeError("pdd-kit starts a program under its own name: argv0 isn't taken");
-    if (options.windowsVerbatimArguments !== undefined)
-        throw new TypeError("the door decides how Windows hands a program its arguments: windowsVerbatimArguments isn't taken");
-    const launch = launchArgs(program, args, programEnvironment(options.env ?? process.env, process.platform));
-    const started = invocation(program, launch.args, launch.env);
-    return { file: started.file, args: started.args, options: { ...options, env: launch.env, shell: false, windowsVerbatimArguments: started.verbatim } };
-}
-function spawnProgram(program, args, options = {}) {
-    const started = prepared(program, args, options);
-    return spawn(started.file, started.args, started.options);
-}
-function spawnProgramSync(program, args, options = {}) {
-    const started = prepared(program, args, options);
-    return spawnSync(started.file, started.args, started.options);
-}
-/** child_process.execFile of `program`, started as {@link spawnProgram} starts it, with its output as text. */
-function execProgram(program, args, options, callback) {
-    const started = prepared(program, args, options);
-    return execFile(started.file, started.args, { ...started.options, encoding: "utf8" }, callback);
-}
-function execProgramSync(program, args, options = {}) {
-    const started = prepared(program, args, options);
-    return execFileSync(started.file, started.args, started.options);
-}
-return { launchArgs, notOnPath, childEnv, searchPathOnly, resolveProgram, commandProgram, programAt, thisNode, programEnvironment, invocation, spawnProgram, spawnProgramSync, execProgram, execProgramSync };
-})();
-
 // mcp/protocol-rules.ts
 const module_mcp_protocol_rules = (() => {
 /** The decisions `pdd-kit mcp` makes on plain values, kept apart from its I/O so that they are proved. */
@@ -5956,354 +7422,6 @@ async function realPathWithin(folder, path) {
     return leavesFolder(within) ? undefined : within;
 }
 return { leavesFolder, realPathWithin };
-})();
-
-// trust/ledger-record-rules.ts
-const module_trust_ledger_record_rules = (() => {
-/**
- * `ledger` with the obligation `fact` recorded: something the account has to check, of its kind and key, enumerated
- * from its source; and, when that source isn't one the ledger holds, `unknown`, the line refusing it.
- */
-function withObligation(fact, ledger, unknown) {
-    // Recording an obligation adds it with the kind, key and source given, so only evidence of that kind and key covers it, and a refusal exactly when its source wasn't given
-    //@ ensures \result.obligations === ledger.obligations.concat([fact])
-    //@ ensures ledger.sources.includes(fact.source) ==> \result.refusals === ledger.refusals
-    //@ ensures !ledger.sources.includes(fact.source) ==> \result.refusals === ledger.refusals.concat([unknown])
-    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.evidence === ledger.evidence && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
-    const refusals = !ledger.sources.includes(fact.source) ? ledger.refusals.concat([unknown]) : ledger.refusals;
-    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations.concat([fact]), evidence: ledger.evidence, refusals: refusals, unread: ledger.unread, incomplete: ledger.incomplete };
-}
-/** `ledger` with evidence recorded: what the tools' own output shows was checked, of `fact`'s kind and key, seen at its where. */
-function withEvidence(fact, ledger) {
-    // Recording evidence adds it with the kind and key given and no source, so it covers only an obligation of that kind and key, whatever source the obligation came from
-    //@ ensures \result.evidence === ledger.evidence.concat([{ kind: fact.kind, key: fact.key, source: "", where: fact.where }])
-    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.refusals === ledger.refusals && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
-    const recorded = { kind: fact.kind, key: fact.key, source: "", where: fact.where };
-    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence.concat([recorded]), refusals: ledger.refusals, unread: ledger.unread, incomplete: ledger.incomplete };
-}
-/** `ledger` with `name` recorded as a source the account was given: added at the end, unless the ledger holds it. */
-function withSource(name, ledger) {
-    // Recording a source adds it at the end only when the ledger doesn't hold it, so each source is recorded once
-    //@ ensures \result.sources.includes(name)
-    //@ ensures ledger.sources.includes(name) ==> \result === ledger
-    //@ ensures !ledger.sources.includes(name) ==> \result.sources === ledger.sources.concat([name])
-    //@ ensures \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.refusals === ledger.refusals && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
-    // Note: a ledger whose sources are each recorded once keeps them so.
-    //@ ensures forall(i: nat, forall(j: nat, i < j && j < ledger.sources.length ==> ledger.sources[i] !== ledger.sources[j])) ==> forall(i: nat, forall(j: nat, i < j && j < \result.sources.length ==> \result.sources[i] !== \result.sources[j]))
-    if (!ledger.sources.includes(name)) {
-        return { sources: ledger.sources.concat([name]), empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals, unread: ledger.unread, incomplete: ledger.incomplete };
-    }
-    return ledger;
-}
-/**
- * `ledger` with the source `name` declared to hold nothing to check, by its obligation source; and, when `name` isn't a
- * source the ledger holds, `unknown`, the line refusing it.
- */
-function withNothingToCheck(name, ledger, unknown) {
-    // Note: the declaration accounts for the source as ledger-rules' accountedFor reads it, and refuses a source the account wasn't given, as an obligation does.
-    //@ ensures \result.empty === ledger.empty.concat([name])
-    //@ ensures ledger.sources.includes(name) ==> \result.refusals === ledger.refusals
-    //@ ensures !ledger.sources.includes(name) ==> \result.refusals === ledger.refusals.concat([unknown])
-    //@ ensures \result.sources === ledger.sources && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
-    const refusals = !ledger.sources.includes(name) ? ledger.refusals.concat([unknown]) : ledger.refusals;
-    return { sources: ledger.sources, empty: ledger.empty.concat([name]), obligations: ledger.obligations, evidence: ledger.evidence, refusals: refusals, unread: ledger.unread, incomplete: ledger.incomplete };
-}
-/** `ledger` with `line`, a problem the account found, recorded as a refusal. */
-function withRefusal(line, ledger) {
-    // Recording a refusal, an unread record or an incomplete read adds its line and changes nothing else, so it only adds a problem and never removes one
-    //@ ensures \result.refusals === ledger.refusals.concat([line])
-    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
-    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals.concat([line]), unread: ledger.unread, incomplete: ledger.incomplete };
-}
-/** `ledger` with `line`, a tool record the account can't read, recorded as unread. */
-function withUnread(line, ledger) {
-    // Recording a refusal, an unread record or an incomplete read adds its line and changes nothing else, so it only adds a problem and never removes one
-    //@ ensures \result.unread === ledger.unread.concat([line])
-    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.refusals === ledger.refusals && \result.incomplete === ledger.incomplete
-    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals, unread: ledger.unread.concat([line]), incomplete: ledger.incomplete };
-}
-/** `ledger` with `line`, a source the account couldn't read whole, recorded as incomplete. */
-function withIncomplete(line, ledger) {
-    // Recording a refusal, an unread record or an incomplete read adds its line and changes nothing else, so it only adds a problem and never removes one
-    //@ ensures \result.incomplete === ledger.incomplete.concat([line])
-    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.refusals === ledger.refusals && \result.unread === ledger.unread
-    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals, unread: ledger.unread, incomplete: ledger.incomplete.concat([line]) };
-}
-return { withObligation, withEvidence, withSource, withNothingToCheck, withRefusal, withUnread, withIncomplete };
-})();
-
-// trust/ledger-rules.ts
-const module_trust_ledger_rules = (() => {
-/**
- * The decision behind every trust account's verdict, on plain data. An account records the inputs it was given
- * (sources), what it had to check in them (obligations), what the tools' own output shows was checked (evidence), what
- * it found wrong (refusals), the tool records it couldn't read (unread) and the sources it couldn't read whole
- * (incomplete). It is justified only on positive evidence for every obligation, with every source accounted for:
- * noticing nothing wrong is never enough. ledger.ts prints the lines; this file only decides, so LemmaScript proves it.
- */
-/** Whether `among` holds a fact of `fact`'s kind and key. */
-function hasMatch(fact, among) {
-    //@ type k nat
-    // Note: the match rule itself, by kind and key, so a proof that imports this file can apply it.
-    //@ ensures \result <==> exists(j: nat, j < among.length && among[j].kind === fact.kind && among[j].key === fact.key)
-    let found = false;
-    let k = 0;
-    while (k < among.length) {
-        //@ invariant k <= among.length
-        //@ invariant found <==> exists(j: nat, j < k && among[j].kind === fact.kind && among[j].key === fact.key)
-        //@ decreases among.length - k
-        if (among[k].kind === fact.kind && among[k].key === fact.key)
-            found = true;
-        k = k + 1;
-    }
-    return found;
-}
-/** How many of `facts` have no fact of their kind and key in `among`. */
-function unmatchedCount(facts, among) {
-    //@ type i nat
-    // Note: a count, never negative, that is 0 exactly when every fact has a match, which problemCount's proof uses.
-    //@ ensures \result >= 0
-    //@ ensures \result === 0 <==> forall(m: nat, m < facts.length ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
-    let count = 0;
-    let i = 0;
-    while (i < facts.length) {
-        //@ invariant i <= facts.length
-        //@ invariant count >= 0
-        //@ invariant count === 0 <==> forall(m: nat, m < i ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
-        //@ decreases facts.length - i
-        if (!hasMatch(facts[i], among))
-            count = count + 1;
-        i = i + 1;
-    }
-    return count;
-}
-/** Whether the source `name` is accounted for: an obligation was enumerated from it, or `empty` lists it. */
-function accountedFor(name, obligations, empty) {
-    //@ type k nat
-    //@ type d nat
-    // Note: the rule itself, so a proof that imports this file can apply it.
-    //@ ensures \result <==> (exists(j: nat, j < obligations.length && obligations[j].source === name) || exists(d: nat, d < empty.length && empty[d] === name))
-    let found = false;
-    let k = 0;
-    while (k < obligations.length) {
-        //@ invariant k <= obligations.length
-        //@ invariant found <==> exists(j: nat, j < k && obligations[j].source === name)
-        //@ decreases obligations.length - k
-        if (obligations[k].source === name)
-            found = true;
-        k = k + 1;
-    }
-    let listed = false;
-    let d = 0;
-    while (d < empty.length) {
-        //@ invariant d <= empty.length
-        //@ invariant listed <==> exists(e: nat, e < d && empty[e] === name)
-        //@ decreases empty.length - d
-        if (empty[d] === name)
-            listed = true;
-        d = d + 1;
-    }
-    return found || listed;
-}
-/** How many of `sources` aren't accounted for. */
-function unaccountedCount(sources, obligations, empty) {
-    //@ type i nat
-    // Note: a count, never negative, that is 0 exactly when every source is accounted for, which problemCount's proof uses.
-    //@ ensures \result >= 0
-    //@ ensures \result === 0 <==> forall(s: nat, s < sources.length ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
-    let count = 0;
-    let i = 0;
-    while (i < sources.length) {
-        //@ invariant i <= sources.length
-        //@ invariant count >= 0
-        //@ invariant count === 0 <==> forall(s: nat, s < i ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
-        //@ decreases sources.length - i
-        if (!accountedFor(sources[i], obligations, empty))
-            count = count + 1;
-        i = i + 1;
-    }
-    return count;
-}
-/**
- * How many problems the account's verdict names: each refusal, unread record and incomplete source, a missing set of
- * sources, each source not accounted for, each obligation with no evidence of its kind and key, and each piece of
- * evidence with no obligation.
- */
-function problemCount(ledger) {
-    // Note: a count, never negative, which the verdict's last line names.
-    //@ ensures \result >= 0
-    // A trust account counts no problem when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
-    //@ ensures \result === 0 <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
-    let missing = 0;
-    if (ledger.sources.length === 0)
-        missing = 1;
-    const unaccounted = unaccountedCount(ledger.sources, ledger.obligations, ledger.empty);
-    const uncovered = unmatchedCount(ledger.obligations, ledger.evidence);
-    const stray = unmatchedCount(ledger.evidence, ledger.obligations);
-    return ledger.refusals.length + ledger.unread.length + ledger.incomplete.length + missing + unaccounted + uncovered + stray;
-}
-/** Whether the account is justified: it has no problem at all. */
-function justified(ledger) {
-    // A trust account is justified when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
-    //@ ensures \result <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
-    return problemCount(ledger) === 0;
-}
-return { hasMatch, unmatchedCount, accountedFor, unaccountedCount, problemCount, justified };
-})();
-
-// trust/ledger.ts
-const module_trust_ledger = (() => {
-/**
- * The ledger a trust account fills as it reads, and the verdict it ends with. An account records each input it was
- * given (a source), each obligation it has to check, which names the source it was enumerated from, and each piece of
- * evidence the tools' own output shows; each problem it finds, each tool record it can't read and each source it can't
- * read whole, printing their lines as it goes. The verdict adds a line for a missing set of sources, each source not
- * accounted for, each obligation with no evidence and each piece of evidence with no obligation, then the last line,
- * which ledger-rules.ts decides: `trust account: justified` only on positive evidence for every obligation, with every
- * source accounted for. A ledger's facts are private to it, so only this module adds to them or reads them, and only a
- * ledger this module made can be judged. Each record goes through ledger-record-rules.ts, which says what it adds. It
- * imports only those two rule files, so the committed trust gate can carry it.
- */
-const { withEvidence, withIncomplete, withNothingToCheck, withObligation, withRefusal, withSource, withUnread } = module_trust_ledger_record_rules;
-const { accountedFor, hasMatch, justified, problemCount } = module_trust_ledger_rules;
-const { printedPath } = module_workflows_lib_printed_path;
-/** The last line of an account that holds, which the prove command and CI read. */
-const justifiedLine = "trust account: justified";
-/** The line for an obligation no evidence covers. */
-const uncoveredLine = (fact) => `UNPROVEN   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
-/**
- * An entry a reader couldn't read, as an account prints it: without the control sequences and characters a terminal acts
- * on (an ESC or 8-bit CSI sequence whole, then each C0 or C1 control and DEL), and at most 300 code points, ending in `…`
- * when cut, so a line a tool printed can neither drive the terminal nor flood the account.
- */
-function displayed(entry) {
-    // One pass that keeps at most 300 code points and stops at the 301st, so an entry's size never sets what it allocates.
-    const csi = /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/y;
-    let shown = "";
-    let kept = 0;
-    for (let at = 0; at < entry.length;) {
-        csi.lastIndex = at;
-        if (csi.test(entry)) {
-            at = csi.lastIndex;
-            continue;
-        }
-        const point = entry.codePointAt(at);
-        const width = point > 0xffff ? 2 : 1;
-        if (point > 0x1f && (point < 0x7f || point > 0x9f)) {
-            if (kept === 300)
-                return `${shown}…`;
-            shown += entry.slice(at, at + width);
-            kept++;
-        }
-        at += width;
-    }
-    return shown;
-}
-/** The line refusing a source the account wasn't given, which an obligation or a declaration named. */
-const unknownLine = (name) => `UNKNOWN    ${name}: not a source the account was given`;
-/** The line for evidence that covers no obligation. */
-const strayLine = (fact) => `STRAY      ${fact.where}  ${fact.kind} ${fact.key}: evidence for nothing the account had to check`;
-/** One trust account's ledger. A new one has no source, so nothing it could be justified on. */
-class TrustLedger {
-    #facts = { sources: [], empty: [], obligations: [], evidence: [], refusals: [], unread: [], incomplete: [] };
-    /**
-     * Records `name`, an input the account was given, which it must account for: by an obligation enumerated from it, or
-     * by its obligation source's word that it holds nothing to check. A name given again is recorded once.
-     */
-    source(name) {
-        this.#facts = withSource(name, this.#facts);
-    }
-    /**
-     * Records something the account has to check, enumerated from the source `from`: `kind` names what checks it, `key`
-     * which one, so that evidence of the same kind and key, and only that, covers it; `where` is only shown. A source the
-     * account wasn't given is a problem, and the line naming it comes back for the account to print.
-     */
-    obligation(from, kind, key, where) {
-        const line = unknownLine(from);
-        const known = this.#facts.sources.includes(from);
-        this.#facts = withObligation({ kind, key, source: from, where }, this.#facts, line);
-        return known ? undefined : line;
-    }
-    /** Records what the tools' own output shows was checked, for the obligation of the same kind and key. */
-    evidence(kind, key, where) {
-        this.#facts = withEvidence({ kind, key, source: "", where }, this.#facts);
-    }
-    /** Records a problem the account found, and gives back `line`, its line, for the account to print. */
-    refusal(line) {
-        this.#facts = withRefusal(line, this.#facts);
-        return line;
-    }
-    /** Records a tool record the account can't read, and gives back `line`, its line, for the account to print. */
-    unread(line) {
-        this.#facts = withUnread(line, this.#facts);
-        return line;
-    }
-    /** Records a source the account couldn't read whole, and gives back `line`, its line, for the account to print. */
-    incomplete(line) {
-        this.#facts = withIncomplete(line, this.#facts);
-        return line;
-    }
-    /**
-     * The records a tool-output reader read, after recording each record it couldn't read as unread, its line, `UNREAD`
-     * and `subject` before the reader's own words, added to `lines` for the account to print.
-     */
-    records(read, subject, lines) {
-        return this.readWhole(read, subject, lines).records;
-    }
-    /**
-     * What a tool-output reader read, whole but for the entries it couldn't read, for a reader whose result holds more than
-     * its records: each such entry is recorded as unread, its line, `UNREAD` and `subject` before the reader's own words as
-     * an account can show them (`displayed`), added to `lines` for the account to print, and the rest of the result comes
-     * back without them, so no account can count or fold them into another reason, with `complete`, whether there was
-     * none: a caller that must not build on a reading in part stops on it.
-     */
-    readWhole(read, subject, lines) {
-        const { unread, ...rest } = read;
-        for (const entry of unread)
-            lines.push(this.unread(`UNREAD     ${subject}: ${displayed(entry)}`));
-        return { ...rest, complete: unread.length === 0 };
-    }
-    /**
-     * Says that the obligation source read all of the source `name` and found nothing in it to check. Only that source
-     * calls it, after reading everything: a read that fails records the source as incomplete instead. A source the account
-     * wasn't given is a problem, and the line naming it comes back for the account to print.
-     */
-    nothingToCheck(name) {
-        const line = unknownLine(name);
-        const known = this.#facts.sources.includes(name);
-        this.#facts = withNothingToCheck(name, this.#facts, line);
-        return known ? undefined : line;
-    }
-    /**
-     * The lines the verdict adds after the account's own, ending with its last line, and whether the account holds: a
-     * line for a missing set of sources, each source not accounted for, each obligation no evidence of its kind and key
-     * covers, and each piece of evidence that covers no obligation, then `trust account: justified` only when the ledger
-     * has no problem at all, else how many. An account compared with a trust list (`against`, the list's file, as Verus's
-     * earlier layout keeps one) ends `trust account: matches <file>` where it holds, else `trust account: DIFFERS from <file>`.
-     */
-    verdict(against) {
-        const facts = this.#facts;
-        const lines = [];
-        if (facts.sources.length === 0)
-            lines.push("EMPTY      the account was given nothing to check: an account with no source proves nothing");
-        for (const name of facts.sources)
-            if (!accountedFor(name, facts.obligations, facts.empty))
-                lines.push(`SKIPPED    ${name}: no obligation was enumerated from it, and nothing says it holds none`);
-        for (const fact of facts.obligations)
-            if (!hasMatch(fact, facts.evidence))
-                lines.push(uncoveredLine(fact));
-        for (const fact of facts.evidence)
-            if (!hasMatch(fact, facts.obligations))
-                lines.push(strayLine(fact));
-        const holds = justified(facts);
-        if (against !== undefined)
-            lines.push(holds ? `trust account: matches ${printedPath(against)}` : `trust account: DIFFERS from ${printedPath(against)}`);
-        else
-            lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
-        return { lines, justified: holds };
-    }
-}
-return { justifiedLine, TrustLedger };
 })();
 
 // backends/link-walk.ts
@@ -22756,12 +23874,14 @@ const module_backends_trust_kit_main = (() => {
  * justified`, 1 when it doesn't, and 2 on a mistake in its arguments. `--help` or `-h`, alone or right after the
  * backend, prints how to call it, for that backend or for every one, and returns 0; anywhere else it is a mistake.
  */
+const { gobraTrust } = module_backends_gobra_trust;
 const { lemmascriptTrust } = module_backends_lemmascript_trust;
 const { resolveProgram, spawnProgramSync } = module_program_launch;
 const { palTrust } = module_backends_pulse_c_trust;
 const { csharpProjectFiles, palcsTrust } = module_backends_pulse_csharp_trust;
 /** How the gate is called for each backend it runs; each also takes --root <dir>, the repository, by default git's top level. */
 const trustGateUsages = {
+    "gobra": "node .github/pdd-kit/trust-gate.mjs gobra [--root <dir>] [--stats <stats.json>] [--log <gobra.log>] [--no-build] [--no-refute] <file.go>...",
     "lemmascript": "node .github/pdd-kit/trust-gate.mjs lemmascript [--root <dir>] [--audit <PddKitAudit.lean>] <file.ts>...",
     "pulse-c": "node .github/pdd-kit/trust-gate.mjs pulse-c [--root <dir>] [--whole] --run <out> <file.c>... [--spec <pal_specs.h> [--spec-out <out>]]... [--run <out> ...]...",
     "pulse-csharp": "node .github/pdd-kit/trust-gate.mjs pulse-csharp [--root <dir>] --out <out> --palcs <pal-csharp checkout> [--project <project.csproj>] <file.cs>...",
@@ -22841,6 +23961,45 @@ async function trustGate(args, auditProgram) {
             return refused(backend, "--root needs the repository's folder.");
     }
     const top = resolve(root ?? repositoryRoot());
+    if (backend === "gobra") {
+        const takeValue = (name) => {
+            const idx = words.indexOf(name);
+            if (idx < 0)
+                return undefined;
+            const value = words[idx + 1];
+            words.splice(idx, 2);
+            return value ?? "";
+        };
+        const takeFlag = (name) => {
+            const idx = words.indexOf(name);
+            if (idx < 0)
+                return false;
+            words.splice(idx, 1);
+            return true;
+        };
+        const statsPath = takeValue("--stats");
+        const logPath = takeValue("--log");
+        const noBuild = takeFlag("--no-build");
+        const noRefute = takeFlag("--no-refute");
+        if (statsPath === "")
+            return refused(backend, "--stats needs the path to Gobra's stats.json.");
+        if (logPath === "")
+            return refused(backend, "--log needs the path to Gobra's output log.");
+        const unknown = words.find(word => word.startsWith("--"));
+        if (unknown !== undefined)
+            return refused(backend, `trust-gate gobra has no option ${unknown}.`);
+        if (!words.length)
+            return refused(backend, "trust-gate gobra needs the .go or .gobra files to check.");
+        const result = await gobraTrust({
+            files: words.map(file => resolve(file)),
+            root: top,
+            ...statsPath === undefined ? {} : { statsPath: resolve(statsPath) },
+            ...logPath === undefined ? {} : { logPath: resolve(logPath) },
+            noBuild,
+            noRefute,
+        });
+        return { text: result.text, exitCode: result.ok ? 0 : 1 };
+    }
     if (backend === "lemmascript") {
         const audit = words.indexOf("--audit");
         const program = audit >= 0 ? words[audit + 1] : auditProgram;
@@ -36633,7 +37792,7 @@ else if (served.includes(backend) || (backend === "pulse-csharp-files" && served
   else console.log(gateResult.text);
   process.exitCode = gateResult.exitCode;
 } else {
-  const add = ["lemmascript","pulse-c","pulse-csharp","verus"].includes(backend) ? ` Add it with \`pdd-kit tool ${backend} trust-gate\` and commit the file it writes.` : "";
+  const add = ["gobra","lemmascript","pulse-c","pulse-csharp","verus"].includes(backend) ? ` Add it with \`pdd-kit tool ${backend} trust-gate\` and commit the file it writes.` : "";
   console.error(`${backend === undefined ? "trust-gate.mjs needs the backend to check first." : `trust-gate.mjs serves ${served.join(", ")}, not ${backend}.${add}`}\nusage: ${usage.replaceAll("\n", "\n       ")}`);
   process.exitCode = 2;
 }

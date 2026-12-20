@@ -12,6 +12,9 @@ export const isGoSource = (path: string): boolean => /\.go$/i.test(path) && !/_t
 /** Whether `path` is a PDD Kit SPOT file (`*_spots_test.go`), verified by Gobra without importing `testing`. */
 export const isGoSpotFile = (path: string): boolean => /_spots_test\.go$/i.test(path);
 
+/** Whether `path` is a PDD Kit refuted SPOT file (`*_refute_*.go`), guarded by `//go:build pdd_refute_<name>`. */
+export const isGoRefuteFile = (path: string): boolean => /_refute_[^/\\]*\.go$/i.test(path);
+
 /** The nearest folder at or above `file` (stopping at `stop`) that holds `go.mod`, or `stop` when none does. */
 export function goModuleRoot(file: string, stop: string): string {
   const top = resolve(stop);

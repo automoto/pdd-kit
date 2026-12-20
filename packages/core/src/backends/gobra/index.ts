@@ -1,6 +1,7 @@
 import { unitSource } from "../layout.ts";
 import { sourceTool } from "../source.ts";
 import { specQualityTools } from "../spec-quality-tools.ts";
+import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
 import type { ProjectLayout, ProofBackend, ToolPin, Unit } from "../types.ts";
 import { verifierHost, verifierInstall, verifierInstallCommand } from "../verifier-archives.ts";
 import { gobraCommand, gobraReady } from "./gobra-run.ts";
@@ -73,10 +74,17 @@ export const gobra = {
         cacheKey: [gobraPin.version, gobraZ3Pin.version, javaRuntimePin.version],
       },
     ],
+    files: [
+      {
+        path: `${trustGateFolder}/${trustGateFile}`,
+        write: { argv: ["pdd-kit", "tool", "gobra", "trust-gate"] },
+        describe: "the trust gate `pdd-kit tool gobra trust` runs, as one script that runs with Node.js 18 or later: refuses Gobra soundness hazards (##(...), outline(...), backend[...], float32/float64, cgo, unsafe, assume, inhale), requires `// TRUSTED: <why>` directly above each `//@ trusted` item, bodyless declaration, and domain axiom, checks Gobra's stats.json, checks go list and go build parity, and checks positive and refuted SPOTs. Write it again whenever pdd-kit changes",
+      },
+    ],
     steps: [
       {
-        name: "Verify Go sources with Gobra (--overflow, --noassumeInjectivityOnInhale, --checkConsistency)",
-        run: gobraCommand([], true),
+        name: `Verify Go sources with Gobra (--overflow, --noassumeInjectivityOnInhale, --checkConsistency) and run ${trustGateFolder}/${trustGateFile}`,
+        run: gobraCommand([], true, undefined, true),
       },
     ],
   },

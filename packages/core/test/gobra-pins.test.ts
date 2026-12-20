@@ -4,7 +4,7 @@ import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { ensureGobra, gobraJar, gobraJarInstalled, gobraPin, gobraZ3Binary, gobraZ3Installed, gobraZ3Pin } from "../src/backends/gobra-kit/pins.ts";
+import { ensureGobra, gobraJar, gobraJarInstalled, gobraJavaPin, gobraPin, gobraZ3Binary, gobraZ3Installed, gobraZ3Pin } from "../src/backends/gobra-kit/pins.ts";
 import { javaBinary, javaRelease, javaRuntimePin } from "../src/backends/java-kit/pins.ts";
 import { setVariables, temporary } from "./support/hermetic.ts";
 
@@ -12,6 +12,8 @@ test("gobra-kit pins exact commit, ANTLR, sbt, and 5-platform Z3 4.16.0 SHA-256 
   assert.match(gobraPin.commit, /^[0-9a-f]{40}$/);
   assert.equal(gobraPin.version, gobraPin.commit);
   assert.equal(gobraPin.javaRelease, 21);
+  assert.equal(gobraJavaPin.tool, javaRuntimePin.tool);
+  assert.equal(gobraJavaPin.version, javaRuntimePin.version);
   assert.match(gobraPin.antlr.sha256, /^[0-9a-f]{64}$/);
   assert.match(gobraPin.sbt.sha256, /^[0-9a-f]{64}$/);
   assert.equal(gobraZ3Pin.version, "4.16.0");

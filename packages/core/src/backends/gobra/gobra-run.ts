@@ -8,36 +8,13 @@ import { runProcess, shellQuote } from "../../workflows/lib/processes.ts";
 import { javaBinary } from "../java-kit/pins.ts";
 import { absolutePathLines } from "../path-program.ts";
 import { posixSh } from "../sh.ts";
+import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
 import type { Command } from "../types.ts";
 import { ensureGobra, gobraPin, gobraZ3Pin, javaRuntimePin } from "./pins.ts";
+import { gobraErrorLines, parseGobraStats, type GobraMemberStat, type GobraViperMemberStat } from "./stats.ts";
 import { goModuleName, goModuleRoot } from "./unit.ts";
 
-/** One Viper member entry inside Gobra's `stats.json`. */
-export interface GobraViperMemberStat {
-  name: string;
-  taskName: string;
-  time: number;
-  nodeType: string;
-  success: boolean;
-  cached: boolean;
-  fromImport: boolean;
-  hasBody: boolean;
-  verified: boolean;
-}
-
-/** One Gobra member entry inside Gobra's `stats.json`. */
-export interface GobraMemberStat {
-  id: string;
-  pkgId: string;
-  pkg: string;
-  name: string;
-  args: string;
-  nodeType: string;
-  trusted: boolean;
-  abstract: boolean;
-  viperMembers: GobraViperMemberStat[];
-  dependencies: string[];
-}
+export { gobraErrorLines, parseGobraStats, type GobraMemberStat, type GobraViperMemberStat };
 
 export interface GobraRunOptions {
   cwd: string;
@@ -55,30 +32,6 @@ export interface GobraRunResult {
   output: string;
   stats?: GobraMemberStat[];
   statsError?: string;
-}
-
-/** Extracts Gobra error lines from combined output for refusal reasons and summaries. */
-export function gobraErrorLines(output: string): string[] {
-  const lines = output.replace(/\r\n?/g, "\n").split("\n");
-  const errors: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (line.includes("Error at:") || line.includes("ERROR viper.gobra.") || line.includes("Exception:") || line.includes("LogicException")) {
-      errors.push(line.trim());
-      const next = lines[i + 1]?.trim();
-      if (line.includes("Error at:") && next && !next.startsWith("0") && !next.startsWith("1") && !next.startsWith("2")) {
-        errors.push(next);
-      }
-    }
-  }
-  return errors;
-}
-
-/** Parses `stats.json` written by Gobra's `--gobraDirectory`. */
-export function parseGobraStats(text: string): GobraMemberStat[] {
-  const parsed: unknown = JSON.parse(text);
-  if (!Array.isArray(parsed)) throw new Error("Gobra stats.json is not a JSON array");
-  return parsed as GobraMemberStat[];
 }
 
 /** Runs the pinned Gobra jar on `files` with mandatory `--overflow` and `--noassumeInjectivityOnInhale`. */
@@ -194,10 +147,12 @@ export const gobraReady: Command = {
 };
 
 /**
- * Builds the `check` or `prove` shell command for a unit's Go files. Neither carries a wall-clock timeout.
+ * Builds the `check`, `prove`, or CI shell command for a unit's Go files. Neither carries a wall-clock timeout.
  * When `files` is empty (as in repository-wide CI), verifies every tracked non-refute `.go` file (excluding plain `*_test.go`).
+ * When `strict` is true, also runs Gobra's trust gate (`pdd-kit tool gobra trust` locally, or the committed
+ * `.github/pdd-kit/trust-gate.mjs gobra` when `forCi` is true).
  */
-export function gobraCommand(files: readonly string[], strict: boolean, project?: string): Command {
+export function gobraCommand(files: readonly string[], strict: boolean, project?: string, forCi = false): Command {
   const targetWords = files.length ? files.map(file => sh.path(file)) : [sh.raw('"$@"')];
   const moduleSetup = files.length
     ? [
@@ -232,6 +187,17 @@ export function gobraCommand(files: readonly string[], strict: boolean, project?
     "fi",
   ];
 
+  const gateLines = !strict
+    ? []
+    : forCi
+      ? [
+          sh`node ${`${trustGateFolder}/${trustGateFile}`} gobra --stats "$stats_dir/stats.json" ${targetWords}`.text,
+        ]
+      : [
+          sh`pdd-kit tool gobra trust --stats "$stats_dir/stats.json" ${targetWords}`.text,
+          sh`case "\${CI:-}" in "" | 0 | false) ;; *) pdd-kit tool gobra trust-gate --check --dir "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/"${trustGateFolder} ;; esac`.text,
+        ];
+
   const discover = files.length
     ? []
     : [
@@ -251,6 +217,7 @@ export function gobraCommand(files: readonly string[], strict: boolean, project?
         ...moduleSetup,
         ...statsSetup,
         ...invoke,
+        ...gateLines,
       ].join("\n"),
     ],
     ...(project ? { cwd: project } : {}),

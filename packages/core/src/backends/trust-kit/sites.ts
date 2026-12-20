@@ -10,10 +10,11 @@
  */
 import { shownPath } from "../../workflows/lib/repository-paths.ts";
 import { agreeReadings, commentLines } from "./c-rules.ts";
+import { maskGoSource } from "./go-lex.ts";
 import { attributeLineFlags, maskText } from "./trust-mask-rules.ts";
 import { anchorIndex, blockStart, commentOnlyLine, isTrustedText, siteOrder, siteStanding, strayComments, strayInSource } from "./site-rules.ts";
 
-export type Language = "typescript" | "c" | "csharp";
+export type Language = "typescript" | "c" | "csharp" | "go";
 
 /** One line comment: the line it is on (1-based) and its text, `//` included. */
 export type LineComment = { line: number; text: string };
@@ -37,6 +38,7 @@ export function maskSource(text: string, language: Language): { code: string; un
     const lines = commentLines(text, agreed.starts);
     return { code: agreed.code, uncommented: agreed.uncommented, comments: agreed.starts.map((start, index) => ({ line: lines[index]!, text: text.slice(start, agreed.ends[index]) })) };
   }
+  if (language === "go") return maskGoSource(text);
   const masked = maskText(text, language !== "typescript", language === "csharp");
   const comments = masked.starts.map((start, index) => ({ line: masked.lines[index]!, text: text.slice(start, masked.ends[index]) }));
   return { code: masked.code, uncommented: masked.uncommented, comments };

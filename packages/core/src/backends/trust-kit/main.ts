@@ -17,6 +17,7 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { isAbsolute, resolve, sep } from "node:path";
 
+import { gobraTrust } from "../gobra/trust.ts";
 import { lemmascriptTrust } from "../lemmascript/trust.ts";
 import { resolveProgram, spawnProgramSync } from "../../program-launch.ts";
 import { palTrust, type PalRun } from "../pulse-c/trust.ts";
@@ -24,6 +25,7 @@ import { csharpProjectFiles, palcsTrust } from "../pulse-csharp/trust.ts";
 
 /** How the gate is called for each backend it runs; each also takes --root <dir>, the repository, by default git's top level. */
 export const trustGateUsages = {
+  "gobra": "node .github/pdd-kit/trust-gate.mjs gobra [--root <dir>] [--stats <stats.json>] [--log <gobra.log>] [--no-build] [--no-refute] <file.go>...",
   "lemmascript": "node .github/pdd-kit/trust-gate.mjs lemmascript [--root <dir>] [--audit <PddKitAudit.lean>] <file.ts>...",
   "pulse-c": "node .github/pdd-kit/trust-gate.mjs pulse-c [--root <dir>] [--whole] --run <out> <file.c>... [--spec <pal_specs.h> [--spec-out <out>]]... [--run <out> ...]...",
   "pulse-csharp": "node .github/pdd-kit/trust-gate.mjs pulse-csharp [--root <dir>] --out <out> --palcs <pal-csharp checkout> [--project <project.csproj>] <file.cs>...",
@@ -101,6 +103,39 @@ export async function trustGate(args: readonly string[], auditProgram: string): 
     if (root === undefined) return refused(backend, "--root needs the repository's folder.");
   }
   const top = resolve(root ?? repositoryRoot());
+  if (backend === "gobra") {
+    const takeValue = (name: string) => {
+      const idx = words.indexOf(name);
+      if (idx < 0) return undefined;
+      const value = words[idx + 1];
+      words.splice(idx, 2);
+      return value ?? "";
+    };
+    const takeFlag = (name: string) => {
+      const idx = words.indexOf(name);
+      if (idx < 0) return false;
+      words.splice(idx, 1);
+      return true;
+    };
+    const statsPath = takeValue("--stats");
+    const logPath = takeValue("--log");
+    const noBuild = takeFlag("--no-build");
+    const noRefute = takeFlag("--no-refute");
+    if (statsPath === "") return refused(backend, "--stats needs the path to Gobra's stats.json.");
+    if (logPath === "") return refused(backend, "--log needs the path to Gobra's output log.");
+    const unknown = words.find(word => word.startsWith("--"));
+    if (unknown !== undefined) return refused(backend, `trust-gate gobra has no option ${unknown}.`);
+    if (!words.length) return refused(backend, "trust-gate gobra needs the .go or .gobra files to check.");
+    const result = await gobraTrust({
+      files: words.map(file => resolve(file)),
+      root: top,
+      ...statsPath === undefined ? {} : { statsPath: resolve(statsPath) },
+      ...logPath === undefined ? {} : { logPath: resolve(logPath) },
+      noBuild,
+      noRefute,
+    });
+    return { text: result.text, exitCode: result.ok ? 0 : 1 };
+  }
   if (backend === "lemmascript") {
     const audit = words.indexOf("--audit");
     const program = audit >= 0 ? words[audit + 1] : auditProgram;
