@@ -212,6 +212,16 @@ const clampProof = (base: string, name: string) => `import «${base}.def»\n\nse
 
 const incC = (ensures: string) => `#include "pal.h"\n#include <stdint.h>\n\nint32_t inc(int32_t x) _requires(x < 100) _ensures(${ensures}) { return x + 1; }\n`;
 const incCs = (ensures: string) => `using PalLang;\n\npublic static class Counter\n{\n    [Requires("x < 100")]\n    [Ensures("${ensures}")]\n    public static int Inc(int x) => x + 1;\n}\n`;
+const goMidpoint = (pkg: string, expr: string) => [
+  `package ${pkg}`,
+  "",
+  "//@ requires 0 <= lo && lo <= hi",
+  "//@ ensures lo <= res && res <= hi",
+  "func Midpoint(lo, hi int) (res int) {",
+  `\treturn ${expr}`,
+  "}",
+  "",
+].join("\n");
 
 /** One cell for each backend in the registry: a backend without one fails the matrix until it has one. */
 export const cells: Readonly<Record<string, Cell>> = {
@@ -277,6 +287,20 @@ export const cells: Readonly<Record<string, Cell>> = {
       env: () => ({ PDD_KIT_REAL_PALCS: "1", PDD_KIT_PALCS_HOME: join(toolsHome(), palcsPin.tool, palcsPin.version) }),
       // The pinned .NET SDK the install put in the tools folder, which pdd-kit's own .NET projects build with.
       path: env => [dotnetSdkHome(env)],
+    },
+  },
+  gobra: {
+    files: {
+      "go.mod": "module example.com/installmatrix\n\ngo 1.24\n",
+      "safe/safe.go": goMidpoint("safe", "lo + (hi-lo)/2"),
+      "bad/bad.go": goMidpoint("bad", "(lo + hi) / 2"),
+    },
+    proved: ["safe/safe.go"],
+    refuted: { files: ["bad/bad.go"], says: /might cause integer overflow/ },
+    realTests: {
+      file: "packages/core/test/gobra-backend.test.ts",
+      names: "^real Gobra: ",
+      env: () => ({ PDD_KIT_REAL_GOBRA: "1" }),
     },
   },
   tla: {

@@ -32,6 +32,7 @@ toolchain is missing, set it up with `pdd-setup` without asking.
 | --- | --- | --- |
 | `verus` | The crate itself, its contracts and its spec module erased by the plain build. | Every crate with `[package.metadata.verus]`, with `.github/pdd-kit/trust-gate.mjs verus`: each assumption's `// TRUSTED:` comment, the same items for build and verifier, the SPOTs in the crate's tests. |
 | `lemmascript` | The TypeScript itself, `//@` annotations included. | The Lean files regenerated and compared, and built in each package's Lake package (beside its `package.json`) with no `sorry`. |
+| `gobra` | The Go package itself, `//@` and `/*@ ... @*/` comments erased by `go build`. | Gobra with `--overflow`, `--noassumeInjectivityOnInhale`, and `--checkConsistency` on the module's Go source files, plus `go build` and `go test`. |
 | `pulse-c` | The annotated C itself, or the C a Pulse rewrite beside it produces. | Each library's `pal.h` copy against the installed PAL's, then PAL and F* on every C file that includes `pal.h`. |
 | `pulse-csharp` | The annotated C# itself, `[Lemma]` calls erased. | Every `[Lemma]` erased, then palcs and F* on every C# file that uses PalLang. |
 | `tla` | The host's own code, unchanged: the proof is about a model, tied to the code by trace replay tests. | Run TLC on every configuration directly in each `<Module>.model/` folder and in any older units. Replay implementation traces. |
