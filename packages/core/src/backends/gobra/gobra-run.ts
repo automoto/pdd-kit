@@ -163,27 +163,74 @@ export const gobraReady: Command = {
 /**
  * Builds the `check`, `prove`, or CI shell command for a unit's Go files. Neither carries a wall-clock timeout or a
  * pinned `cwd` (so `mutate` runs cleanly in temporary mutant copies).
- * When `files` is empty (repository-wide CI), discovers tracked `.go` (including `*_spots_test.go`, excluding plain
- * `*_test.go` and `*_refute_*.go`) and `.gobra` files safely via NUL-delimited `git ls-files -z`.
+ * When `files` is empty (repository-wide CI), discovers tracked `.gobra` files and annotated `.go` files (carrying
+ * `//@`, `/*@`, or `// pdd_spot`, excluding plain `*_test.go` and `*_refute_*.go`) via NUL-delimited `git ls-files -z`,
+ * groups them by package directory (Bash 3.2+ portable), and runs Gobra + the trust gate per package.
  */
 export function gobraCommand(files: readonly string[], strict: boolean, forCi = false): Command {
-  const targetWords = files.length ? files.map(file => sh.path(file)) : [sh.raw('"$@"')];
+  if (files.length === 0) {
+    const ciGateLines = forCi
+      ? [sh`  node ${`${trustGateFolder}/${trustGateFile}`} gobra --stats ${sh.raw('"$stats_dir/stats.json"')} ${sh.raw('"${pkg_files[@]}"')}`.text]
+      : [
+          '  pdd-kit tool gobra trust --stats "$stats_dir/stats.json" "${pkg_files[@]}"',
+          sh`  case "\${CI:-}" in "" | 0 | false) ;; *) pdd-kit tool gobra trust-gate --check --dir "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/"${trustGateFolder} ;; esac`.text,
+        ];
 
-  const discover = files.length
-    ? []
-    : [
-        "set --",
-        'while IFS= read -r -d "" f; do',
-        '  base="${f##*/}"',
-        '  case "$base" in *_refute_*.go) continue ;; *_spots_test.go) ;; *_test.go) continue ;; esac',
-        '  case "$f" in -*) f="./$f" ;; esac',
-        '  set -- "$@" "$f"',
-        'done < <(git ls-files -z -- "*.go" "*.gobra")',
-        '[ "$#" -gt 0 ] || { echo "no Go or Gobra source files found to verify" >&2; exit 1; }',
-      ];
+    const script = [
+      "set -eu",
+      ...absolutePathLines,
+      ...pinnedGobraLines,
+      "all_files=()",
+      "pkg_dirs=()",
+      'while IFS= read -r -d "" f; do',
+      '  base="${f##*/}"',
+      '  case "$base" in *_refute_*.go) continue ;; *_spots_test.go) ;; *_test.go) continue ;; esac',
+      '  case "$base" in',
+      '    *.gobra) ;;',
+      '    *) grep -Eq \'(//@|/\\*@|//[[:space:]]*pdd_spot([[:space:]]|$))\' "$f" || continue ;;',
+      "  esac",
+      '  case "$f" in -*) f="./$f" ;; esac',
+      '  all_files+=("$f")',
+      '  dir="$(dirname "$f")"',
+      "  seen=0",
+      '  for existing in "${pkg_dirs[@]+"${pkg_dirs[@]}"}"; do',
+      '    if [ "$existing" = "$dir" ]; then seen=1; break; fi',
+      "  done",
+      '  [ "$seen" -eq 1 ] || pkg_dirs+=("$dir")',
+      'done < <(git ls-files -z -- "*.go" "*.gobra")',
+      '[ "${#all_files[@]}" -gt 0 ] || { echo "no annotated Go or Gobra source files found to verify" >&2; exit 1; }',
+      'top="$(pwd)"',
+      'work_root="$(mktemp -d)"',
+      "trap 'rm -rf \"$work_root\"' EXIT",
+      "pkg_idx=0",
+      'for pkg_dir in "${pkg_dirs[@]}"; do',
+      "  pkg_files=()",
+      '  for f in "${all_files[@]}"; do',
+      '    [ "$(dirname "$f")" = "$pkg_dir" ] && pkg_files+=("$f")',
+      "  done",
+      '  mod_root="$(cd "$pkg_dir" && pwd)"',
+      '  while [ ! -f "$mod_root/go.mod" ] && [ "$mod_root" != "$top" ] && [ "$mod_root" != / ]; do mod_root="$(dirname "$mod_root")"; done',
+      '  [ -f "$mod_root/go.mod" ] || mod_root="$top"',
+      '  mod_name="$(sed -n \'s/^[[:space:]]*module[[:space:]]*"\\{0,1\\}\\([^[:space:]"]*\\).*/\\1/p\' "$mod_root/go.mod" 2>/dev/null | head -n 1 || true)"',
+      '  pkg_idx=$((pkg_idx + 1))',
+      '  stats_dir="$work_root/pkg-$pkg_idx"',
+      '  mkdir -p "$stats_dir"',
+      '  if [ -n "$mod_name" ]; then',
+      '    "$JAVA" -Xss128m -Dfile.encoding=UTF-8 -jar "$GOBRA_JAR" --backend SILICON --z3Exe "$GOBRA_Z3" --overflow --noassumeInjectivityOnInhale --include "$mod_root" --checkConsistency --gobraDirectory "$stats_dir" --module "$mod_name" -i "${pkg_files[@]}"',
+      "  else",
+      '    "$JAVA" -Xss128m -Dfile.encoding=UTF-8 -jar "$GOBRA_JAR" --backend SILICON --z3Exe "$GOBRA_Z3" --overflow --noassumeInjectivityOnInhale --include "$mod_root" --checkConsistency --gobraDirectory "$stats_dir" -i "${pkg_files[@]}"',
+      "  fi",
+      ...(strict ? ciGateLines : []),
+      "done",
+    ].join("\n");
+
+    return { argv: ["bash", "--norc", "--noprofile", "-c", script] };
+  }
+
+  const targetWords = files.map(file => sh.path(file));
 
   const moduleSetup = [
-    files.length ? sh`first=${sh.path(files[0]!)}`.text : 'first="$1"',
+    sh`first=${sh.path(files[0]!)}`.text,
     'top="$(pwd)"',
     'mod_root="$(cd "$(dirname "$first")" && pwd)"',
     'while [ ! -f "$mod_root/go.mod" ] && [ "$mod_root" != "$top" ] && [ "$mod_root" != / ]; do mod_root="$(dirname "$mod_root")"; done',
@@ -221,16 +268,14 @@ export function gobraCommand(files: readonly string[], strict: boolean, forCi = 
           sh`case "\${CI:-}" in "" | 0 | false) ;; *) pdd-kit tool gobra trust-gate --check --dir "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/"${trustGateFolder} ;; esac`.text,
         ];
 
-  const shellArgv = files.length ? [posixSh, "-c"] : ["bash", "--norc", "--noprofile", "-c"];
-
   return {
     argv: [
-      ...shellArgv,
+      posixSh,
+      "-c",
       [
         "set -eu",
         ...absolutePathLines,
         ...pinnedGobraLines,
-        ...discover,
         ...moduleSetup,
         ...statsSetup,
         ...invoke,

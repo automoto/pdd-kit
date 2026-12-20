@@ -1,10 +1,12 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
+import { delimiter, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
+
+import { resolveProgram } from "../src/program-launch.ts";
 
 import type { GobraMemberStat } from "../src/backends/gobra/stats.ts";
 import { gobraTrust, scanGoTopLevelFuncs, type GobraGateRun } from "../src/backends/gobra/trust.ts";
@@ -17,6 +19,7 @@ import { sourceCovers } from "../src/progress/step-rules.ts";
 import { temporary } from "./support/hermetic.ts";
 
 const execFileAsync = promisify(execFile);
+const hasGo = resolveProgram("go") !== undefined;
 
 async function makeGoProject(t: TestContext, files: Record<string, string>): Promise<string> {
   const root = temporary("pdd-kit-gobra-trust-");
@@ -196,8 +199,18 @@ test("gobraTrust passes on a verified Go package with real go build, go test -c,
 
   const fakeRun: GobraGateRun = async (argv, cwd) => {
     if (argv[0] === "go") {
-      const { stdout, stderr } = await execFileAsync("go", [...argv.slice(1)], { cwd });
-      return { code: 0, stdout, stderr };
+      if (hasGo) {
+        const { stdout, stderr } = await execFileAsync("go", [...argv.slice(1)], { cwd });
+        return { code: 0, stdout, stderr };
+      }
+      if (argv[1] === "list") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({ GoFiles: ["arith.go"], TestGoFiles: ["arith_spots_test.go"], CgoFiles: [], Imports: [], TestImports: [] }),
+          stderr: "",
+        };
+      }
+      return { code: 0, stdout: "", stderr: "" };
     }
     await writeRefuteStats(argv, "RefuteWrongMid", true);
     return { code: 1, stdout: "Error at: <arith_refute_wrong_mid.go:5:1> Postcondition might not hold.\n", stderr: "" };
@@ -363,7 +376,17 @@ test("gobraTrust refuses security bypasses: inline axiom, .gobra assume, abstrac
     "arith/other.go": "package arith\nfunc Other() int { return 1 }\n",
   });
   await writeFile(join(driftRoot, "stats.json"), JSON.stringify([verifiedMember("SafeMidpoint")]), "utf8");
-  const driftRes = await gobraTrust({ files: [join(driftRoot, "arith/arith.go")], root: driftRoot, statsPath: join(driftRoot, "stats.json"), noRefute: true });
+  const driftRes = await gobraTrust({
+    files: [join(driftRoot, "arith/arith.go")],
+    root: driftRoot,
+    statsPath: join(driftRoot, "stats.json"),
+    noRefute: true,
+    ...(hasGo ? {} : {
+      run: async argv => argv[1] === "list"
+        ? { code: 0, stdout: JSON.stringify({ GoFiles: ["other.go"], TestGoFiles: [], CgoFiles: [], Imports: [], TestImports: [] }), stderr: "" }
+        : { code: 0, stdout: "", stderr: "" },
+    }),
+  });
   assert.equal(driftRes.ok, false);
   assert.match(driftRes.text, /DRIFT.*not in go list GoFiles/);
 });
@@ -397,6 +420,19 @@ test("trustGate CLI rejects --no-build/--no-refute and missing option values, an
   assert.equal(callReaches("go", false, "", true), false);
   assert.equal(callReaches("go", false, "", false), true);
 
-  const run = await execFileAsync(process.execPath, [scriptPath, "gobra", "--root", root, "--stats", join(root, "stats.json"), join(root, "arith/arith.go")], { cwd: root });
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  if (!hasGo) {
+    const fakeBin = join(root, "fakebin");
+    await mkdir(fakeBin, { recursive: true });
+    if (process.platform === "win32") {
+      await writeFile(join(fakeBin, "go.cmd"), '@echo off\r\nif "%1"=="list" (echo {"GoFiles":["arith.go"],"TestGoFiles":[],"CgoFiles":[],"Imports":[],"TestImports":[]})\r\nexit /b 0\r\n', "utf8");
+    } else {
+      const goStub = join(fakeBin, "go");
+      await writeFile(goStub, '#!/bin/sh\nif [ "$1" = "list" ]; then printf \'%s\\n\' \'{"GoFiles":["arith.go"],"TestGoFiles":[],"CgoFiles":[],"Imports":[],"TestImports":[]}\'; fi\nexit 0\n', "utf8");
+      await chmod(goStub, 0o755);
+    }
+    env.PATH = `${fakeBin}${delimiter}${env.PATH ?? ""}`;
+  }
+  const run = await execFileAsync(process.execPath, [scriptPath, "gobra", "--root", root, "--stats", join(root, "stats.json"), join(root, "arith/arith.go")], { cwd: root, env });
   assert.match(run.stdout, /trust account: justified/);
 });

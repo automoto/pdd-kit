@@ -147,10 +147,15 @@ build_gobra() {
   # Resolve sbt/Coursier dependencies and compiler bridges across every loaded subproject into isolated scratch caches,
   # then remove the helper file and assemble gobra.jar offline.
   cat > "$src/.pdd-prefetch.sbt" <<'EOF'
-lazy val pddPrefetchAll = taskKey[Unit]("Fetch dependencies and Scala compiler bridges for every loaded project")
-pddPrefetchAll := {
-  val _ = update.all(ScopeFilter(inAnyProject)).value
-  val __ = (Compile / scalaCompilerBridgeBinaryJar).all(ScopeFilter(inAnyProject)).value
+Global / commands += Command.command("pddPrefetchAll") { initialState =>
+  val extracted = Project.extract(initialState)
+  extracted.structure.allProjectRefs.foldLeft(initialState) { (s0, ref) =>
+    val (s1, r1) = extracted.runTask(ref / Keys.update, s0)
+    r1.toEither.left.foreach(throw _)
+    val (s2, r2) = extracted.runTask(ref / Compile / Keys.scalaCompilerBridgeBinaryJar, s1)
+    r2.toEither.left.foreach(throw _)
+    s2
+  }
 }
 EOF
   (cd "$src" && COURSIER_CACHE="$work/coursier" "$sbt_home/bin/sbt" "${sbt_opts[@]}" -batch pddPrefetchAll)
